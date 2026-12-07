@@ -100,6 +100,7 @@ function renderSetup() {
   const notes = [];
   if (su.days && su.days.nonMedia && su.days.nonMedia.files) notes.push('Non-media files (' + su.days.nonMedia.files + ') are always copied.');
   if (su.ticked.length && su.ticked.length < days.length) notes.push('This roll will be marked PARTIAL. Do not format the card from this result.');
+  if (days.length > 2) notes.push('Shift-click ticks a range, Option-click only one date (again: all), Control-click inverts.');
   setText('su-days-notes', notes.join(' '));
   const someIngested = su.ticked.some(d => check[d] && check[d].ingested > 0);
   show('su-only-new-row', someIngested);

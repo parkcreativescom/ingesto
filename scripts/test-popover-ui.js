@@ -118,6 +118,27 @@ console.log('\nthe start payload');
   ok(one.destinations.length === 1, 'no backup set: one destination');
 }
 
+console.log('\nticking dates with the modifier keys');
+{
+  const D = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05'];
+  const click = (t, d, m, a) => L('dayClick')(D, t, d, m || {}, a);
+  let r = click(D, '2026-12-02');
+  ok(r.ticked.join() === '2026-12-01,2026-12-03,2026-12-04,2026-12-05' && r.anchor === '2026-12-02', 'a click unticks that date and sets the anchor');
+  r = click(r.ticked, '2026-12-04', { shift: true }, r.anchor);
+  ok(r.ticked.join() === '2026-12-01,2026-12-05', 'Shift-click unticks the range from the anchor (02 to 04)');
+  r = click(r.ticked, '2026-12-02', { shift: true }, '2026-12-05');
+  ok(r.ticked.join() === D.join(), 'Shift-click backwards ticks 02 to 05 again');
+  r = click(D, '2026-12-03', { alt: true });
+  ok(r.ticked.join() === '2026-12-03', 'Option-click: only this date');
+  r = click(r.ticked, '2026-12-03', { alt: true }, r.anchor);
+  ok(r.ticked.join() === D.join(), 'Option-click on the date ticked alone: all dates');
+  r = click(['2026-12-01', '2026-12-02'], '2026-12-05', { invert: true });
+  ok(r.ticked.join() === '2026-12-03,2026-12-04,2026-12-05', 'Control-click inverts');
+  r = click(['2026-12-01'], '2026-12-03', { shift: true }, '');
+  ok(r.ticked.join() === '2026-12-01,2026-12-03', 'Shift-click with no anchor yet is a plain click');
+  ok(click(['2026-12-01'], '1999-01-01').ticked.join() === '2026-12-01', 'a date not on the card changes nothing');
+}
+
 console.log('\nauto-start (opt-in)');
 {
   const on = Object.assign({}, PREFS, { autoStart: true });
