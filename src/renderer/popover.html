@@ -73,9 +73,29 @@
       <div id="su-new" class="new-proj">
         <div id="su-project-preview" class="preview" aria-live="polite"></div>
         <div class="three">
-          <div><div class="label">Date</div><input id="su-new-date" class="input" type="date" aria-label="Project date"></div>
+          <div><div class="label" id="su-new-date-label">Date</div>
+            <button id="su-new-date" class="dd-btn date-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="su-cal" aria-labelledby="su-new-date-label su-new-date-text">
+              <span id="su-new-date-text"></span>
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+            </button></div>
           <div><div class="label">Client</div><input id="su-new-client" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="CLIENT" aria-label="Client"></div>
           <div><div class="label">Project</div><input id="su-new-title" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="PROJECT" aria-label="Project"></div>
+        </div>
+        <div id="su-cal" class="cal-pop" role="dialog" aria-label="Project date" hidden>
+          <div class="cal-side">
+            <div class="label">Suggested</div>
+            <ul id="su-cal-sugg" class="cal-sugg"></ul>
+            <div class="cal-key"><span class="cal-dot" aria-hidden="true"></span>On the card</div>
+          </div>
+          <div class="cal-main">
+            <div class="cal-hd">
+              <div id="su-cal-month" class="cal-month" aria-live="polite"></div>
+              <button id="su-cal-prev" class="icon-btn cal-nav" type="button" aria-label="Previous month"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" d="m10 4-4 4 4 4"/></svg></button>
+              <button id="su-cal-next" class="icon-btn cal-nav" type="button" aria-label="Next month"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" d="m6 4 4 4-4 4"/></svg></button>
+            </div>
+            <div class="cal-wd" aria-hidden="true"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>
+            <div id="su-cal-grid" class="cal-grid" role="grid" aria-labelledby="su-cal-month"></div>
+          </div>
         </div>
       </div>
       <div id="su-project-hint" class="hint"></div>

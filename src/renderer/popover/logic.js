@@ -172,6 +172,65 @@ function newProjectName(date, client, title) {
   return S.cleanProjectName([d, c, t].filter(Boolean).join('_'));
 }
 
+// ── The new project's date: suggestions and a month calendar ────────────────
+// The calendar opens beside its suggestions: every recording date on the card
+// and today, latest first. days: cardDays().days; today 'YYYY-MM-DD'.
+// Returns [{ day, files, today }] (files: media files recorded that day).
+function dateSuggestions(days, today) {
+  const out = (days || []).filter(d => d && /^\d{4}-\d{2}-\d{2}$/.test(d.day))
+    .map(d => ({ day: d.day, files: Number(d.mediaFiles != null ? d.mediaFiles : d.files) || 0, today: d.day === today }));
+  if (today && !out.some(s => s.day === today)) out.push({ day: today, files: 0, today: true });
+  return out.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
+}
+// What a suggestion says under its date.
+function suggestionSub(s) {
+  const n = s.files ? s.files + (s.files === 1 ? ' file' : ' files') : '';
+  return s.today ? (n ? 'Today, ' + n : 'Today') : n;
+}
+
+const pad2 = n => String(n).padStart(2, '0');
+// Local noon, so a change to or from summer time never moves the day.
+function dayDate(day) { const [y, m, d] = String(day).split('-').map(Number); return new Date(y, m - 1, d, 12); }
+function isoOf(dt) { return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()); }
+function addDays(day, n) { const dt = dayDate(day); dt.setDate(dt.getDate() + n); return isoOf(dt); }
+// month 'YYYY-MM'
+function monthOf(day) { return String(day).slice(0, 7); }
+function addMonths(month, n) { const [y, m] = month.split('-').map(Number); return isoOf(new Date(y, m - 1 + n, 1, 12)).slice(0, 7); }
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function monthTitle(month) { const [y, m] = month.split('-').map(Number); return MONTHS[m - 1] + ' ' + y; }
+// The same day number in another month, or that month's last day (31 Jan + 1 month: 28 Feb).
+function sameDayIn(day, month) {
+  const [y, m] = month.split('-').map(Number);
+  const last = new Date(y, m, 0, 12).getDate();
+  return month + '-' + pad2(Math.min(Number(String(day).slice(8, 10)) || 1, last));
+}
+// Six weeks, Monday first: [{ day, inMonth }] x 42; the days of the months
+// either side fill the first and last rows.
+function monthGrid(month) {
+  const [y, m] = month.split('-').map(Number);
+  const lead = (new Date(y, m - 1, 1, 12).getDay() + 6) % 7;
+  const out = [];
+  for (let i = 0; i < 42; i++) {
+    const dt = new Date(y, m - 1, 1 - lead + i, 12);
+    out.push({ day: isoOf(dt), inMonth: dt.getMonth() === m - 1 });
+  }
+  return out;
+}
+// A key in the calendar: the day it moves to, or '' for a key it does not use.
+function calendarKey(day, key) {
+  switch (key) {
+    case 'ArrowLeft': return addDays(day, -1);
+    case 'ArrowRight': return addDays(day, 1);
+    case 'ArrowUp': return addDays(day, -7);
+    case 'ArrowDown': return addDays(day, 7);
+    case 'PageUp': return sameDayIn(day, addMonths(monthOf(day), -1));
+    case 'PageDown': return sameDayIn(day, addMonths(monthOf(day), 1));
+    case 'Home': return addDays(day, -((dayDate(day).getDay() + 6) % 7));
+    case 'End': return addDays(day, 6 - ((dayDate(day).getDay() + 6) % 7));
+    default: return '';
+  }
+}
+
 // ── Ticking dates, with the modifier keys ───────────────────────────────────
 // all: every date on the card, in order; ticked: the dates ticked now; day:
 // the date clicked; mods: { shift, alt, invert }; anchor: the date clicked
