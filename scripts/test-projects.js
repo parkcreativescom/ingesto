@@ -109,8 +109,9 @@ console.log('\nthe Shooting Day, the free camera letter, the default name (share
   ok(firstFreeLetter({ A: 3, B: 1 }, { 'Sony FX3': 'C' }) === 'D', 'letters used by rolls and by remembered cameras are skipped');
   ok(firstFreeLetter({ A: 1, B: 1, C: 1, D: 1, E: 1, F: 1, G: 1, H: 1, I: 1, J: 1, K: 1, L: 1, M: 1, N: 1, O: 1, P: 1, Q: 1, R: 1 }, {}) === 'T',
      'S (sound) is never given to a camera');
-  ok(defaultProjectName(new Date(2026, 11, 7, 9)) === '2026-12-07_PROJECT', 'the default project name is YYYY-MM-DD_PROJECT');
-  ok(cleanProjectName(defaultProjectName(new Date(2026, 11, 7, 9))) === '2026-12-07_PROJECT', 'and cleaning leaves it as it is');
+  ok(defaultProjectName(new Date(2026, 11, 7, 9)) === '2026-12-07_CLIENT_PROJECT', 'the suggested project name is YYYY-MM-DD_CLIENT_PROJECT');
+  ok(defaultProjectName('2026-12-05') === '2026-12-05_CLIENT_PROJECT', 'from a recording date');
+  ok(cleanProjectName(defaultProjectName('2026-12-05')) === '2026-12-05_CLIENT_PROJECT', 'and cleaning leaves it as it is');
 }
 
 console.log('\nproject state: days, rolls and cameras over the main and the backup drive');

@@ -4,7 +4,7 @@
 // the panel shows while typing is the folder main creates.
 //
 //   cleanProjectName(name) -> 'Night_Market' ('' when nothing usable is left)
-//   defaultProjectName(date) -> 'YYYY-MM-DD_PROJECT' (bp 2026-12-07: hyphenated date)
+//   defaultProjectName(date) -> 'YYYY-MM-DD_CLIENT_PROJECT' (bp 2026-12-07); date: a Date or 'YYYY-MM-DD'
 //   rollFromVolumeName(label) -> { letter, n, reel } | null   a card whose name
 //                         already is a roll (A003, ARRI A003R2VJ, RED A001_C001,
 //                         Venice A001C001)
@@ -23,9 +23,10 @@ function cleanProjectName(name) {
 }
 
 function defaultProjectName(date) {
+  if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) return date + '_CLIENT_PROJECT';
   const d = date instanceof Date ? date : new Date();
   const p = n => String(n).padStart(2, '0');
-  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '_PROJECT';
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '_CLIENT_PROJECT';
 }
 
 const ROLL_NAMES = [
