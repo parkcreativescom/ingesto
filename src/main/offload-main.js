@@ -18,7 +18,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { app, ipcMain } = require('electron');
+const { app, ipcMain, dialog } = require('electron');
 const tray = require('./tray');
 const cardWatch = require('./card-watch');
 const offloadPrefs = require('./offload-prefs');
@@ -30,6 +30,9 @@ const { cardDays } = require('./card-days');
 
 let ctx = { createWindow: () => {}, getMainWindow: () => null, sendUI: () => {} };
 let run = null;   // the ingest in progress: { plan, state, pct }
+// The last ingest started, kept after it ends: the reports are written for
+// its destinations only. { dests: [{ path, name }], skipKeys, mode }
+let lastRun = null;
 
 const isMac = process.platform === 'darwin';
 
@@ -119,9 +122,28 @@ function init(c) {
 
 
   // -- reports (phase 7b) --
+  // After copy-complete: the roll's reports, the history, the notification
+  // and the eject (offload-finish.js), for the destinations of the run main.js
+  // started; and opening a report it wrote, nothing else.
+  require('./offload-finish').register(ipcMain, { userData, lastRun: () => lastRun, appVersion: () => app.getVersion() });
 
 
   // -- end of the panel's IPC --
+  // A folder picker for Settings. Its dialog takes the focus, so the panel
+  // holds itself open (and off "always on top") while it is up.
+  ipcMain.handle('offload-browse-folder', async () => {
+    tray.setHold(true);
+    try {
+      const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
+      return r.canceled || !r.filePaths || !r.filePaths[0] ? null : r.filePaths[0];
+    } catch (_) { return null; }
+    finally { tray.setHold(false); tray.showPopover('dialog'); }
+  });
+  // Start at login: read, or set and read back.
+  ipcMain.handle('offload-login-item', async (_, on) => {
+    try { if (typeof on === 'boolean') app.setLoginItemSettings({ openAtLogin: on }); } catch (_) {}
+    try { return !!app.getLoginItemSettings().openAtLogin; } catch (_) { return false; }
+  });
 }
 
 function userData() { return app.getPath('userData'); }
@@ -201,6 +223,11 @@ function fullWindowClosed() {
 // the panel must never reach it.
 function runStarted(event, options, destinations) {
   const o = options || {};
+  lastRun = {
+    dests: (Array.isArray(destinations) ? destinations : []).filter(d => d && typeof d.path === 'string').map(d => ({ path: d.path, name: String(d.name || '') })),
+    skipKeys: Array.isArray(o.skipKeys) ? o.skipKeys.slice() : [],
+    mode: typeof o.mode === 'string' ? o.mode : null,
+  };
   run = {
     plan: {
       destinations: Array.isArray(destinations) ? destinations.length : 1,

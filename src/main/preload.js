@@ -148,9 +148,14 @@ Object.assign(ingestoAPI, {
 
 
   // -- reports (phase 7b) --
+  offloadFinish:        (payload)       => ipcRenderer.invoke('offload-finish', payload),
+  openReport:           (p)             => ipcRenderer.invoke('open-report', p),
 
 
   // -- end of the panel's calls --
+  browseFolderHeld:     ()              => ipcRenderer.invoke('offload-browse-folder'),
+  getLoginItem:         ()              => ipcRenderer.invoke('offload-login-item'),
+  setLoginItem:         (on)            => ipcRenderer.invoke('offload-login-item', !!on),
 });
 
 // main.js always creates the window with contextIsolation: true, so the API

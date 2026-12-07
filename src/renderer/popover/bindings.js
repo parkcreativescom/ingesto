@@ -1,38 +1,405 @@
 // Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
 //
-// Every handler of the panel, bound here (popover.html holds no code), and the
-// start-up: first screen, events from main, then "rendered" so main may show
-// the window.
+// Every handler of the panel, bound here (popover.html holds no code), the
+// flow from a card to a finished roll, and the start-up: first screen, events
+// from main, then "rendered" so main may show the window.
 'use strict';
+
+const API = window.ingesto;
 
 function bind(selector, type, handler) {
   const els = document.querySelectorAll(selector);
   if (!els.length) console.error('popover bindings: nothing matches ' + selector);
-  for (const el of els) el.addEventListener(type, handler);
+  for (const e of els) e.addEventListener(type, handler);
+}
+const today = () => window.OffloadShared.dayOf(Date.now(), P.prefs ? P.prefs.rolloverHour : 4);
+
+// ── Dropdowns: positioned lists inside the page, never a native select ──────
+let openDD = null;
+function openDropdown(list, items, onPick) {
+  closeDropdown();
+  list.textContent = '';
+  for (const it of items) {
+    const li = el('li', null, null);
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', String(!!it.selected));
+    li.appendChild(el('span', null, it.label));
+    if (it.sub) li.appendChild(el('span', 'sub', it.sub));
+    li.addEventListener('click', (e) => { e.stopPropagation(); closeDropdown(); onPick(it.value); });
+    list.appendChild(li);
+  }
+  list.hidden = false;
+  const btn = list.parentElement.querySelector('.dd-btn');
+  if (btn) btn.setAttribute('aria-expanded', 'true');
+  openDD = list;
+  API.popoverHold(true);
+  // A list near the bottom would be cut by the window edge: ask for the room.
+  const over = list.getBoundingClientRect().bottom - $('panel').getBoundingClientRect().bottom;
+  if (over > 0) API.popoverResize(Math.ceil($('panel').getBoundingClientRect().height + over + 8));
+}
+function closeDropdown() {
+  if (!openDD) return;
+  openDD.hidden = true;
+  const btn = openDD.parentElement.querySelector('.dd-btn');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+  openDD = null;
+  API.popoverHold(false);
+  reportHeight();
+}
+document.addEventListener('click', (e) => { if (openDD && !openDD.parentElement.contains(e.target)) closeDropdown(); });
+
+// ── Setup ───────────────────────────────────────────────────────────────────
+async function openSetup(card, auto) {
+  stopCountdown();
+  P.su = newSetup(card);
+  const su = P.su;
+  showScreen('setup');
+  const seq = ++su.seq;
+  try { P.projects = await API.projectsList(); } catch (_) { P.projects = []; }
+  // The last project used, when it still exists; else a new one.
+  const last = P.projects.find(p => p.name === P.prefs.lastProject);
+  if (last) { su.projectMode = 'existing'; su.projectName = last.name; su.projectExists = true; }
+  else { su.projectMode = 'new'; su.newName = window.OffloadShared.defaultProjectName(new Date()); su.projectName = su.newName; }
+  const [facts, days] = await Promise.all([
+    API.cardFacts(card.path).catch(() => null),
+    API.cardDays(card.path, P.prefs.rolloverHour).catch(() => null),
+  ]);
+  if (P.su !== su || seq !== su.seq) return;
+  su.facts = facts; su.days = days; su.allDays = (days && days.days) || [];
+  await loadProject(true);
+  if (P.su !== su) return;
+  if (auto) maybeAutoStart();
 }
 
-bind('#btn-settings', 'click', () => window.ingesto.openFullWindow());
+// (Re)reads the chosen project and proposes the naming again. `fresh`: every
+// field follows the proposal; otherwise what the operator changed is kept.
+async function loadProject(fresh) {
+  const su = P.su; if (!su) return;
+  const seq = ++su.seq;
+  let state = null, check = null;
+  if (su.projectName) {
+    try { state = await API.projectState(su.projectName); } catch (_) { state = null; }
+    if (state && state.exists) {
+      try { check = await API.projectCardCheck(su.projectName, su.card.path, P.prefs.rolloverHour); } catch (_) { check = null; }
+    }
+  }
+  if (P.su !== su || seq !== su.seq) return;
+  su.state = state || { days: {}, byLetter: {}, cameras: {} };
+  su.projectExists = !!(state && state.exists);
+  su.check = check;
+  const prop = proposeFor({ card: su.card, days: su.days, state: su.state, check, today: today() });
+  su.ticked = prop.ticked; su.fileUnder = prop.fileUnder;
+  if (fresh || !su.dayTouched) { su.dayNo = prop.dayNo; su.dayConflict = prop.dayConflict; }
+  if (fresh || !su.rollTouched) {
+    su.media = prop.media; su.letter = prop.letter; su.letterSource = prop.letterSource;
+    su.rollNo = prop.rollNo; su.rollSource = prop.rollSource; su.reel = prop.reel;
+  }
+  renderSetup();
+  checkCollision();
+}
 
-// Escape closes the panel, as it closes a menu.
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { e.preventDefault(); window.ingesto.popoverHide(); }
+// Re-proposes the roll number for the current letter (after a letter or media change).
+function reproposeRoll() {
+  const su = P.su;
+  const L = su.media === 'sound' ? 'S' : su.letter;
+  su.rollNo = ((su.state.byLetter && su.state.byLetter[L]) || 0) + 1;
+  su.rollSource = 'M';
+}
+
+let collisionTimer = null;
+function checkCollision() {
+  clearTimeout(collisionTimer);
+  collisionTimer = setTimeout(async () => {
+    const su = P.su; if (!su || !su.state) return;
+    const roots = [su.state.path, su.state.backupPath].filter(Boolean);
+    let hit = null;
+    if (roots.length && su.projectExists) {
+      try { hit = await API.checkRollCollision(roots, su.media === 'sound' ? 'S' : su.letter, su.rollNo, templateFor(su, P.prefs)); } catch (_) { hit = null; }
+    }
+    if (P.su !== su) return;
+    su.collision = hit;
+    renderStartButton();
+  }, 150);
+}
+
+function edited() { stopCountdown(); renderSetup(); checkCollision(); }
+
+bind('#su-project-btn', 'click', (e) => {
+  e.stopPropagation();
+  const su = P.su;
+  if (openDD === $('su-project-list')) { closeDropdown(); return; }
+  const items = [{ label: 'New project', value: '', selected: su.projectMode === 'new' }]
+    .concat(P.projects.map(p => ({ label: p.name, value: p.name, selected: su.projectMode === 'existing' && su.projectName === p.name })));
+  openDropdown($('su-project-list'), items, (v) => {
+    stopCountdown();
+    if (!v) { su.projectMode = 'new'; su.newName = su.newName || window.OffloadShared.defaultProjectName(new Date()); su.projectName = window.OffloadShared.cleanProjectName(su.newName); }
+    else { su.projectMode = 'existing'; su.projectName = v; }
+    loadProject(true);
+  });
 });
+let nameTimer = null;
+bind('#su-project-name', 'input', function () {
+  const su = P.su; stopCountdown();
+  su.newName = this.value;
+  su.projectName = window.OffloadShared.cleanProjectName(this.value);
+  renderSetup();
+  clearTimeout(nameTimer);
+  nameTimer = setTimeout(() => loadProject(false), 300);
+});
+bind('#su-days', 'change', (e) => {
+  const cb = e.target; if (!cb || !cb.dataset.day) return;
+  const su = P.su;
+  su.ticked = su.allDays.map(d => d.day).filter(d => d === cb.dataset.day ? cb.checked : su.ticked.includes(d));
+  // The Shooting Date stays among the ticked dates.
+  if (su.ticked.length && !su.ticked.includes(su.fileUnder)) su.fileUnder = su.ticked[su.ticked.length - 1];
+  if (!su.dayTouched) { const dn = window.OffloadShared.nextDayNumber(su.state.days || {}, su.fileUnder); su.dayNo = dn.n; su.dayConflict = dn.conflict; }
+  edited();
+});
+bind('#su-only-new', 'change', function () { P.su.onlyNew = this.checked; edited(); });
+bind('#su-date-btn', 'click', (e) => {
+  e.stopPropagation();
+  const su = P.su;
+  if (openDD === $('su-date-list')) { closeDropdown(); return; }
+  // Any date of the card, or today: a card shot before midnight and offloaded
+  // the next morning is filed under the day it was shot.
+  const opts = [...new Set(su.allDays.map(d => d.day).concat([today()]))].sort();
+  openDropdown($('su-date-list'), opts.map(d => ({ label: window.OffloadShared.displayDay(d), value: d, selected: d === su.fileUnder,
+    sub: d === today() ? 'today' : '' })), (v) => {
+    su.fileUnder = v;
+    if (!su.dayTouched) { const dn = window.OffloadShared.nextDayNumber(su.state.days || {}, v); su.dayNo = dn.n; su.dayConflict = dn.conflict; }
+    edited();
+  });
+});
+bind('.step', 'click', function () {
+  const d = Number(this.dataset.d), what = this.dataset.step;
+  if (what === 'rollover') { P.prefs.rolloverHour = Math.max(0, Math.min(11, P.prefs.rolloverHour + d)); savePrefs({ rolloverHour: P.prefs.rolloverHour }); renderSettings(); return; }
+  const su = P.su; if (!su) return;
+  if (what === 'day') { su.dayNo = Math.max(1, su.dayNo + d); su.dayTouched = true; su.dayConflict = false; }
+  if (what === 'letter') {
+    let c = su.letter.charCodeAt(0) + d;
+    if (c === 83) c += d;                       // S is sound
+    if (c < 65) c = 90; if (c > 90) c = 65;
+    su.letter = String.fromCharCode(c); su.letterSource = 'manual'; su.rollTouched = true; reproposeRoll();
+  }
+  if (what === 'roll') { su.rollNo = Math.max(1, su.rollNo + d); su.rollSource = 'M'; su.rollTouched = true; }
+  edited();
+});
+bind('.seg-btn', 'click', function () {
+  const su = P.su; if (!su || su.media === this.dataset.media) return;
+  su.media = this.dataset.media; su.rollTouched = true; reproposeRoll();
+  edited();
+});
+bind('#su-eject', 'click', async () => {
+  const p = P.su && P.su.card.path; if (!p) return;
+  const r = await API.ejectVolume(p).catch(() => null);
+  if (r && r.ok) { stopCountdown(); P.su = null; showScreen('idle'); }
+  else setText('su-reason', 'The card could not be ejected' + (r && r.error ? ': ' + r.error : '.'));
+});
+bind('#su-close', 'click', () => {
+  if (P.su && P.su.countdown > 0) { stopCountdown(); renderStartButton(); return; }
+  P.su = null; showScreen('idle');
+});
+bind('#su-go', 'click', () => startOffload(false));
+bind('#su-space-cancel', 'click', () => { show('su-space', false); });
+bind('#su-space-go', 'click', () => { show('su-space', false); startOffload(true); });
 
-window.ingesto.onIngestBusy((on) => { P.busy = !!on; });
+// ── Auto-start (opt-in): a 10 second countdown, cancelled by any edit ───────
+function maybeAutoStart() {
+  const su = P.su;
+  if (!su || !autoStartOk(su, P.prefs, { days: su.days, check: su.check, collision: su.collision, today: today(), busy: P.busy })) return;
+  su.countdown = 10; su.autoStarted = true;
+  renderStartButton();
+  su.countdownTimer = setInterval(() => {
+    if (P.su !== su) { clearInterval(su.countdownTimer); return; }
+    su.countdown--;
+    renderStartButton();
+    if (su.countdown <= 0) { clearInterval(su.countdownTimer); su.countdownTimer = null; startOffload(false); }
+  }, 1000);
+}
+function stopCountdown() {
+  const su = P.su; if (!su || !su.countdownTimer) return;
+  clearInterval(su.countdownTimer); su.countdownTimer = null; su.countdown = 0; su.autoStarted = false;
+}
 
-// Cards: the list main keeps, kept in step by its events.
+// ── Start ───────────────────────────────────────────────────────────────────
+async function startOffload(spaceConfirmed) {
+  const su = P.su; if (!su) return;
+  stopCountdownKeepFlag();
+  const go = $('su-go'); go.disabled = true;
+  const fail = (t) => { renderStartButton(); setText('su-reason', t); };
+  if (startReasons(su, P.prefs, { busy: P.busy, collision: su.collision }).length) { renderStartButton(); return; }
+  // The project folders, on both drives: the engine refuses a destination that
+  // does not exist, and it must never create one by itself.
+  const ens = await API.projectEnsure(su.projectName).catch(e => ({ ok: false, error: String(e) }));
+  if (!ens || !ens.ok) return fail('The project folder could not be made' + (ens && ens.error ? ': ' + ens.error : '.'));
+  const roots = ens.paths || [];
+  // Card and destinations still there.
+  const checks = await API.checkPaths([{ path: su.card.path, isMount: true }].concat(roots.map(p => ({ path: p })))).catch(() => null);
+  if (!checks || !checks[0] || !checks[0].ok) { su.cardGone = true; renderStartButton(); go.disabled = true; return; }
+  const deadRoot = checks.slice(1).findIndex(c => !c || !c.ok);
+  if (deadRoot >= 0) { su.destMissing = roots[deadRoot]; renderStartButton(); return; }
+  // The roll folder must not exist yet, on either drive.
+  const hit = await API.checkRollCollision(roots, su.media === 'sound' ? 'S' : su.letter, su.rollNo, templateFor(su, P.prefs)).catch(() => null);
+  if (hit) { su.collision = hit; renderStartButton(); return; }
+  // Room on every destination, unless the operator said start anyway.
+  const skipKeys = su.onlyNew && su.check && su.check.skipKeysByDay ? su.ticked.flatMap(d => su.check.skipKeysByDay[d] || []) : [];
+  const need = su.facts ? su.facts.bytes : 0;
+  if (!spaceConfirmed && need > 0) {
+    const short = [];
+    for (const r of roots) { const f = await API.diskFree(r).catch(() => null); if (f && f.free < need) short.push(r + ': ' + fmtBytes(f.free) + ' free'); }
+    if (short.length) {
+      setText('su-space-text', 'The card holds ' + fmtBytes(need) + '. Not enough room on ' + short.join(', ') + '. Files that do not fit will fail and the card must not be formatted.');
+      show('su-space', true); go.disabled = false; return;
+    }
+  }
+  const cam = cameraLabel(su.card.camera);
+  if (cam && su.media === 'camera') API.projectRememberCamera(su.projectName, cam, su.letter).catch(() => {});
+  savePrefs({ lastProject: su.projectName });
+  const payload = startPayload(su, P.prefs, { appVersion: P.appVersion, autoStarted: su.autoStarted, skipKeys });
+  const lv = LEVEL_ENGINE[levelOf(P.prefs)];
+  P.run = { su, payload, started: Date.now(), state: {}, plan: { destinations: payload.destinations.length, verifies: lv.verifies, reread: lv.proDoubleRead } };
+  showScreen('running');
+  renderRunning(null);
+  API.setPowerBlock(true).catch(() => {});
+  let results = null;
+  try { results = await API.startCopy(payload); }
+  catch (e) { results = [{ refused: true, refusalCode: '', errorList: [{ error: String((e && e.message) || e) }] }]; }
+  finally { API.setPowerBlock(false).catch(() => {}); }
+  await finish(results);
+}
+function stopCountdownKeepFlag() {
+  const su = P.su; if (!su || !su.countdownTimer) return;
+  clearInterval(su.countdownTimer); su.countdownTimer = null; su.countdown = 0;
+}
+
+// ── Running ─────────────────────────────────────────────────────────────────
+API.onCopyProgress((d) => { if (P.run && P.screen === 'running') renderRunning(d); });
+bind('#rn-cancel', 'click', () => { show('rn-stop', true); $('rn-stop-no').focus(); });
+bind('#rn-stop-no', 'click', () => show('rn-stop', false));
+bind('#rn-stop-yes', 'click', () => { show('rn-stop', false); API.cancelCopy(); setText('rn-phase', 'Stopping'); });
+
+// ── Done ────────────────────────────────────────────────────────────────────
+async function finish(results) {
+  const run = P.run; P.run = null;
+  const su = run.su;
+  const R = Array.isArray(results) ? results : [];
+  const summary = summarize(R, su, P.prefs);
+  P.done = { results: R, summary, finish: null, cardPath: su.card.path };
+  show('rn-stop', false);
+  showScreen('done');
+  renderDone();
+  // Reports, the history, the notification and the eject, done by main.
+  if (R.length && !R.every(r => r.refused)) {
+    try {
+      P.done.finish = await API.offloadFinish({
+        results: R, summary: { kind: summary.kind, title: summary.title, lead: summary.lead },
+        project: su.projectName, roll: rollName(su), media: su.media, dayNo: su.dayNo, shootDate: su.fileUnder,
+        camera: cameraLabel(su.card.camera), operator: run.payload.options.offload.operator, role: run.payload.options.offload.role,
+        verifyLevel: levelOf(P.prefs), verifyLabel: levelLabel(P.prefs), partialDays: su.ticked.length < su.allDays.length ? su.ticked : null,
+        autoStarted: su.autoStarted, startedAt: run.started, endedAt: Date.now(), source: { path: su.card.path, name: su.card.label || su.card.name },
+        eject: !!P.prefs.ejectAfterVerified && summary.kind === 'verified',
+      });
+    } catch (e) { P.done.finish = { errors: ['The report could not be written: ' + String((e && e.message) || e)] }; }
+    if (P.done && P.done.results === R) renderDone();
+  }
+}
+bind('#dn-finder', 'click', () => { const r = P.done && P.done.results.find(x => x && x.destPath); if (r) API.revealPath(r.destPath); });
+bind('#dn-report', 'click', () => { const f = P.done && P.done.finish; if (f && f.reports) API.openReport(f.reports.rollPdf || f.reports.rollHtml); });
+bind('#dn-eject', 'click', async () => {
+  const p = P.done && P.done.cardPath; if (!p) return;
+  const r = await API.ejectVolume(p).catch(() => null);
+  if (r && r.ok) { P.done.finish = Object.assign({}, P.done.finish, { ejected: true }); renderDone(); }
+});
+bind('#dn-done', 'click', () => { P.done = null; P.su = null; showScreen('idle'); });
+
+// ── Settings ────────────────────────────────────────────────────────────────
+async function savePrefs(part) {
+  try { P.prefs = await API.offloadPrefsSave(part); } catch (_) {}
+  if (P.screen === 'settings') renderSettings();
+}
+bind('#btn-settings', 'click', () => { P.back = P.screen; showScreen('settings'); });
+// Back to where Settings was opened from; a setup is re-read, since a
+// changed root, template or rollover changes what it proposes.
+bind('#btn-back', 'click', () => {
+  if (P.back === 'setup' && P.su) { showScreen('setup'); loadProject(false); return; }
+  if (P.back === 'done' && P.done) { showScreen('done'); renderDone(); return; }
+  showScreen('idle');
+});
+async function chooseFolder(key) {
+  const p = await API.browseFolderHeld().catch(() => null);
+  if (p) await savePrefs({ [key]: p });
+}
+bind('#idle-set-root', 'click', async () => { await chooseFolder('projectsRoot'); renderIdle(); });
+bind('#st-root-btn', 'click', () => chooseFolder('projectsRoot'));
+bind('#st-backup-btn', 'click', () => chooseFolder('backupRoot'));
+bind('#st-backup-rm', 'click', () => savePrefs({ backupRoot: '' }));
+bind('#st-verify', 'change', (e) => { if (e.target && e.target.name === 'verify') savePrefs({ verifyLevel: e.target.value }); });
+bind('#st-auto-open', 'change', function () { savePrefs({ autoOpen: this.checked }); });
+bind('#st-auto-start', 'change', function () { savePrefs({ autoStart: this.checked }); });
+bind('#st-eject', 'change', function () { savePrefs({ ejectAfterVerified: this.checked }); });
+bind('#st-login', 'change', async function () { P.loginItem = await API.setLoginItem(this.checked).catch(() => P.loginItem); renderSettings(); });
+bind('#st-operator', 'change', function () { savePrefs({ operator: this.value.trim() }); });
+bind('#st-role', 'change', function () { savePrefs({ role: this.value.trim() || 'DIT' }); });
+function templateError(t) {
+  const S = window.IngestoShared;
+  if (!t.trim()) return 'Empty.';
+  const segs = String(t).split('/');
+  if (segs.length > 4) return 'Four folder levels at most.';
+  if (!S.templateHasCardToken || !S.templateHasCardToken(t)) return 'The last level needs {roll}.';
+  const sample = S.buildFolderSegments(t, { shootDate: '20261206', dayNo: 3, camLetter: 'A', rollNo: 2, name: 'CARD', counter: '002' }, new Date());
+  if (sample.length !== segs.length || !sample.every(s => S.isSafeFolderName(s))) return 'A level resolves to an empty or unsafe folder name.';
+  return '';
+}
+function bindTemplate(inputId, errId, key, resetId, def) {
+  bind(inputId, 'input', function () { setText(errId, templateError(this.value)); });
+  bind(inputId, 'change', function () { if (!templateError(this.value)) savePrefs({ [key]: this.value.trim() }); });
+  bind(resetId, 'click', () => { setText(errId, ''); savePrefs({ [key]: def }); });
+}
+bindTemplate('#st-cam-tpl', 'st-cam-err', 'cameraTemplate', '#st-cam-reset', '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}');
+bindTemplate('#st-snd-tpl', 'st-snd-err', 'soundTemplate', '#st-snd-reset', '{shootdate}_Day{day}/Sound_Media/{roll}');
+bind('#st-full', 'click', () => API.openFullWindow());
+
+// ── Cards ───────────────────────────────────────────────────────────────────
+bind('#idle-cards', 'click', (e) => {
+  const row = e.target.closest('.card-row'); if (!row) return;
+  const card = P.cards.find(c => c.path === row.dataset.path);
+  if (card && !P.run) openSetup(card, false);
+});
 function upsertCard(v) {
   if (!v || !v.path) return;
   P.cards = P.cards.filter(c => c.path !== v.path).concat([v]);
 }
-window.ingesto.onCardInserted((v) => { upsertCard(v); if (P.screen === 'idle') renderIdle(); });
-window.ingesto.onCardGone((p) => {
-  P.cards = P.cards.filter(c => c.path !== p);
-  if (P.screen === 'idle') renderIdle();
+API.onCardInserted((v) => {
+  upsertCard(v);
+  // A new card opens its setup unless a run, a result or another setup is on screen.
+  if (!P.run && (P.screen === 'idle' || (P.screen === 'done' && P.done && P.done.cardPath !== v.path))) openSetup(v, true);
+  else if (P.screen === 'idle') renderIdle();
 });
-window.ingesto.cardsCurrent().then((list) => { (list || []).forEach(upsertCard); if (P.screen === 'idle') renderIdle(); }).catch(() => {});
+API.onCardGone((p) => {
+  P.cards = P.cards.filter(c => c.path !== p);
+  if (P.su && P.su.card.path === p && P.screen === 'setup') { stopCountdown(); P.su = null; showScreen('idle'); return; }
+  if (P.screen === 'idle') renderIdle();
+  if (P.screen === 'done') renderDone();
+});
+API.onIngestBusy((on) => { P.busy = !!on; if (P.screen === 'idle') renderIdle(); if (P.screen === 'setup') renderStartButton(); });
 
-showScreen('idle');
-new ResizeObserver(() => reportHeight()).observe(document.getElementById('panel'));
-reportHeight();
-window.ingesto.popoverRendered();
+// Escape closes a menu first, then the panel, as it closes a menu.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  e.preventDefault();
+  if (openDD) { closeDropdown(); return; }
+  API.popoverHide();
+});
+
+// ── Start-up ────────────────────────────────────────────────────────────────
+(async () => {
+  try { P.prefs = await API.offloadPrefsLoad(); } catch (_) { P.prefs = { projectsRoot: '', backupRoot: '', autoOpen: true, verifyLevel: 'reread', rolloverHour: 4, role: 'DIT', cameraTemplate: '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}', soundTemplate: '{shootdate}_Day{day}/Sound_Media/{roll}' }; }
+  try { P.appVersion = await API.getVersion(); } catch (_) {}
+  try { P.loginItem = await API.getLoginItem(); } catch (_) { P.loginItem = false; }
+  try { P.busy = await API.ingestRunning(); } catch (_) {}
+  try { (await API.cardsCurrent() || []).forEach(upsertCard); } catch (_) {}
+  showScreen('idle');
+  new ResizeObserver(() => { if (!openDD) reportHeight(); }).observe($('panel'));
+  reportHeight();
+  API.popoverRendered();
+})();

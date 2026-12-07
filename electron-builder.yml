@@ -50,6 +50,10 @@ mac:
   # while it is open, see src/main/offload-main.js).
   extendInfo:
     LSUIElement: true
+    NSRemovableVolumesUsageDescription: "Offload reads camera cards to copy them."
+    NSDocumentsFolderUsageDescription: "Offload writes your projects where you choose."
+    NSDesktopFolderUsageDescription: "Offload writes your projects where you choose, including the Desktop."
+    NSNetworkVolumesUsageDescription: "Offload can write projects to a network drive you choose."
   hardenedRuntime: true
   gatekeeperAssess: false
   entitlements: build-resources/entitlements.mac.plist
@@ -68,7 +72,7 @@ dmg:
   # Signed here, notarized and stapled afterwards by scripts/build-mac.sh —
   # that is the order Apple's own workflow uses.
   sign: true
-  title: "ingesto"
+  title: "Offload"   # Offload: the disk image name
   writeUpdateInfo: false
   icon: null
   window:

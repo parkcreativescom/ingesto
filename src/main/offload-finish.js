@@ -1,0 +1,419 @@
+// Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
+//
+// What happens after a roll offloaded from the panel has finished copying:
+// its reports, its line in the history, the notification and the eject.
+//
+//   finishRoll(payload, deps) -> { reports: { rollHtml, rollPdf, rollCsv, dayHtml,
+//                     dayPdf, projectReport }, historyAdded, notified, ejected,
+//                     ejectError, errors: [], notes: [] }
+//                     payload: what popover/bindings.js finish() sends.
+//                     deps: { userData, runDests: [{ path, name }] of the run
+//                     main.js started, mode (that run's engine mode: the
+//                     copies count as verified only when it reads them back;
+//                     the renderer's verifyLevel is a label, never trusted
+//                     for this), skipKeys, historyLocal (false: the
+//                     full window's "keep a history on this computer" is
+//                     off, so the roll is not recorded there), appVersion, fontUrl,
+//                     printPdf(htmlPath) -> Buffer, notify({ title, body }),
+//                     eject(cardPath) -> { ok, error } }
+//   openReport(p, open) -> true only for a report this process wrote
+//   register(ipcMain, ctx)   the IPC: 'offload-finish' and 'open-report'
+//
+// Where things go, on every destination that wrote something:
+//   <project>/<YYYYMMDD>_Day<NN>/Reports/<roll>_<stamp>.html|.csv|.pdf
+//   <project>/<YYYYMMDD>_Day<NN>/Reports/<YYYYMMDD>_Day<NN>_report.html|.pdf
+//   <project>/INGESTO_report.html (upstream's history of the drive)
+// (<project>/Reports when the template has no day folder). Never inside a roll
+// folder (Netflix: the roll is an exact copy of the card) and never on the
+// card. Every step is best effort: a failure goes into errors and the next
+// step still runs; nothing here throws.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { pathToFileURL } = require('url');
+const report = require('./offload-report');
+const upstream = require('./upstream-report');
+const localHistory = require('./local-history');
+const { writeFileAtomic } = require('./manifests');
+const { modeVerifiesContents } = require('../shared/modes');
+
+const FONT = path.join(__dirname, '..', 'renderer', 'fonts', 'Poppins-Bold.ttf');
+const ROLL_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const DAY_RE = /^\d{4}-?\d{2}-?\d{2}$/;
+
+// Every report this process wrote, so 'open-report' opens nothing else.
+const written = new Set();
+
+function msg(e) { return String((e && e.message) || e); }
+function real(p) { try { return fs.realpathSync.native(p); } catch (_) { return path.resolve(p); } }
+// child is parent or lies under it.
+function within(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel));
+}
+function str(v, max) { return typeof v === 'string' ? v.slice(0, max || 200) : (typeof v === 'number' && Number.isFinite(v) ? String(v) : ''); }
+function isDir(p) { try { return fs.statSync(p).isDirectory(); } catch (_) { return false; } }
+
+// The destination root (the project folder) of an engine result: its roll
+// folder minus relFolder. null when the result does not say, or when the roll
+// IS the root (its reports would then land inside it).
+function rootOf(r) {
+  if (!r || typeof r.destPath !== 'string' || !r.destPath) return null;
+  const segs = String(r.relFolder || '').split(/[\\/]/).filter(Boolean);
+  if (!segs.length || segs.some(s => s === '.' || s === '..')) return null;
+  const dest = path.resolve(r.destPath);
+  const root = path.resolve(dest, ...segs.map(() => '..'));
+  return path.join(root, ...segs) === dest ? root : null;
+}
+
+// What one destination ended as, in the words of the reports.
+function destStateOf(r, verifies) {
+  if (!r || r.refused) return 'Not started';
+  if (r.canceled) return 'Stopped';
+  if (r.success && !(r.errors > 0)) return verifies ? 'Verified' : 'Copied, not verified';
+  return 'Failed';
+}
+
+// options.skipKeys ('rel|size|mtimeSec', engine.js) of the run, minus what was
+// copied anyway: the files the engine passed over as already offloaded.
+function skippedOf(skipKeys, results) {
+  const copied = new Set();
+  for (const r of results) {
+    for (const f of (r.fileList || [])) copied.add(String(f.path));
+    for (const f of (r.failedFiles || [])) copied.add(String(f));
+  }
+  const out = [], seen = new Set();
+  for (const k of (Array.isArray(skipKeys) ? skipKeys : [])) {
+    const parts = String(k).split('|');
+    if (parts.length < 3) continue;
+    const mt = Number(parts.pop()), size = Number(parts.pop()), rel = parts.join('|');
+    if (!rel || copied.has(rel) || seen.has(rel)) continue;
+    seen.add(rel);
+    out.push({ path: rel, size: Number.isFinite(size) ? size : '', mtime: Number.isFinite(mt) ? mt : null });
+  }
+  return out;
+}
+
+// A full window ingest in the day folder of this project: one of its
+// destinations is the project folder or lies inside it, and its roll folder,
+// seen from the project folder, starts with the day folder. Its record says
+// how the card went, not each drive, so every destination gets that result:
+// 'Verified' only when the card is OK and its mode read the copies back.
+// Returns the entry with destResults, or null.
+const VERIFYING_CLASS = new Set(['m-secure', 'm-pro']);
+function fullWindowEntry(e, roots, dayFolder) {
+  if (!e || !e.rec || !Array.isArray(e.dests)) return null;
+  const rec = e.rec;
+  const results = [];
+  for (const x of e.dests) {
+    if (!x || typeof x.path !== 'string') continue;
+    const dp = real(x.path);
+    const hit = roots.find(t => within(t.root, dp));
+    if (!hit) continue;
+    const rel = path.relative(hit.root, path.join(dp, String(rec.folder || ''))).split(path.sep).join('/');
+    if (report.dayFolderOf(rel) !== dayFolder) continue;
+    const state = rec.rclass === 'r-ok' ? (VERIFYING_CLASS.has(rec.modeClass) ? 'Verified' : 'Copied, not verified')
+      : rec.result === 'canceled' ? 'Stopped' : 'Failed';
+    results.push({ name: hit.role, state });
+  }
+  return results.length ? Object.assign({}, e, { destResults: results }) : null;
+}
+
+function copyLine(n, verified) {
+  const c = n === 1 ? '1 copy' : n + ' copies';
+  return verified ? c + ' verified.' : c + ', not verified.';
+}
+
+function writeReport(file, content) {
+  writeFileAtomic(file, content);
+  written.add(path.resolve(file));
+  return file;
+}
+
+async function finishRoll(payload, deps) {
+  const out = {
+    reports: { rollHtml: null, rollPdf: null, rollCsv: null, dayHtml: null, dayPdf: null, projectReport: null },
+    historyAdded: false, notified: false, ejected: false, ejectError: null, errors: [], notes: [],
+  };
+  const err = (what, e) => out.errors.push(what + ': ' + msg(e));
+  const D = deps || {};
+  try {
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const R = Array.isArray(p.results) ? p.results.filter(r => r && typeof r === 'object') : [];
+    const runDests = (Array.isArray(D.runDests) ? D.runDests : []).filter(d => d && typeof d.path === 'string');
+    const verifies = typeof D.mode === 'string' && modeVerifiesContents(D.mode);
+    const roll = str(p.roll, 64);
+    const project = str(p.project);
+    const summary = p.summary && typeof p.summary === 'object' ? p.summary : {};
+    const kind = str(summary.kind, 32);
+    const media = p.media === 'sound' ? 'sound' : 'camera';
+    const cameraLetter = media === 'camera' && /^[A-Z]/.test(roll) ? roll[0] : '';
+    const startedAt = Number(p.startedAt) || Date.now(), endedAt = Number(p.endedAt) || Date.now();
+    const source = p.source && typeof p.source === 'object' ? { path: str(p.source.path, 4096), name: str(p.source.name) } : { path: '', name: '' };
+    const card = source.path ? real(source.path) : '';
+    const partialDays = (Array.isArray(p.partialDays) ? p.partialDays : []).filter(d => typeof d === 'string' && DAY_RE.test(d));
+    const partial = R.some(r => r.partial) || partialDays.length > 0;
+    const shootDate = typeof p.shootDate === 'string' && DAY_RE.test(p.shootDate) ? p.shootDate : '';
+    const dayNo = str(p.dayNo, 8);
+    if (!ROLL_RE.test(roll)) { err('Reports', 'the roll name "' + roll + '" cannot name a file'); return out; }
+
+    // The destinations that wrote something, each checked against the run
+    // main.js started: a path the run did not write to gets nothing.
+    const rollDirs = R.filter(r => r.destPath).map(r => real(path.resolve(String(r.destPath))));
+    const allowed = runDests.map(d => real(path.resolve(d.path)));
+    const dests = [];
+    R.forEach((r, i) => {
+      if (r.refused || !r.destPath) return;
+      const root0 = rootOf(r);
+      if (!root0) { err('Reports', 'no project folder for ' + r.destPath); return; }
+      // Compared resolved (/var is /private/var on a Mac), written as the
+      // run named them.
+      const di = allowed.indexOf(real(root0));
+      if (di < 0) { err('Reports', root0 + ' is not a destination of this offload'); return; }
+      const root = path.resolve(runDests[di].path), rollDir = path.resolve(r.destPath);
+      if (!isDir(rollDir) || !isDir(root)) { err('Reports', r.destPath + ' is not there'); return; }
+      const dayFolder = report.dayFolderOf(r.relFolder);
+      const reportsDir = dayFolder ? path.join(root, dayFolder, 'Reports') : path.join(root, 'Reports');
+      const realReports = dayFolder ? path.join(real(root), dayFolder, 'Reports') : path.join(real(root), 'Reports');
+      if (rollDirs.some(rd => within(rd, realReports)) || (card && within(card, realReports))) {
+        err('Reports', reportsDir + ' is inside a roll folder or on the card; nothing written there'); return;
+      }
+      dests.push({ r, i, root, rollDir, dayFolder, reportsDir, role: di === 0 ? 'Main' : 'Backup', name: str(runDests[di].name) || path.basename(root) });
+    });
+    const states = R.map(r => destStateOf(r, verifies));
+    const allVerified = R.length > 0 && states.every(s => s === 'Verified');
+    // The renderer's verdict, unless it says verified where main does not.
+    const overruled = kind === 'verified' && !allVerified;
+    const verdict = overruled ? { kind: 'copied', title: 'Copied, not verified', lead: '' }
+      : { kind, title: str(summary.title), lead: str(summary.lead) };
+    if (!dests.length && R.some(r => !r.refused && r.destPath)) {
+      err('Reports', 'no report and no history entry were written for ' + roll + ': none of its folders belongs to the offload this app started'
+        + ' (was the app restarted?). The copies themselves are not affected.');
+    }
+
+    if (dests.length) {
+      const main = dests[0];
+      const when = endedAt;
+      const nm = report.names(roll, when);
+      const fontUrl = D.fontUrl !== undefined ? D.fontUrl : (fs.existsSync(FONT) ? pathToFileURL(FONT).href : '');
+      const algo = (R[0] && (R[0].proAlgoUsed || R[0].proAlgo)) || (verifies ? 'xxh64' : '');
+      const skipped = skippedOf(D.skipKeys, R);
+      const skippedCount = (R[0] && R[0].skippedFiles) || 0;
+      const destinations = R.map((r, i) => {
+        const d = dests.find(x => x.i === i);
+        return { role: i === 0 ? 'Main' : 'Backup', name: d ? d.name : '', path: r.destPath || '' };
+      });
+      const common = {
+        project, roll, camera: str(p.camera), cameraLetter, media, operator: str(p.operator), role: str(p.role) || 'DIT',
+        shootDate, dayNo, verifyLabel: str(p.verifyLabel), algo, appName: 'Offload', appVersion: str(D.appVersion, 32),
+        fontUrl,
+      };
+
+      // 1. The roll report, HTML and CSV, the same bytes on every destination.
+      let html = null, csv = null;
+      try {
+        html = report.rollReportHtml(Object.assign({}, common, {
+          startedAt, endedAt, source, results: R, destinations, states, verifies,
+          verdict,
+          partial, partialDays: partialDays.length ? partialDays : null,
+          skipped, skippedCount, autoStarted: !!p.autoStarted, note: str(p.note, 2000),
+          manifest: isDir(path.join(main.rollDir, 'ascmhl')), csvName: nm.csv,
+        }));
+      } catch (e) { err('Roll report', e); }
+      try {
+        csv = report.rollCsv({ results: R, destinations, algo, verifies, hashes: report.manifestHashes(main.rollDir), skipped });
+      } catch (e) { err('Roll CSV', e); }
+      for (const d of dests) {
+        try { fs.mkdirSync(d.reportsDir, { recursive: true }); } catch (e) { err('Reports folder on ' + d.root, e); continue; }
+        if (html != null) {
+          try { const f = writeReport(path.join(d.reportsDir, nm.html), html); if (d === main) out.reports.rollHtml = f; }
+          catch (e) { err('Roll report on ' + d.root, e); }
+        }
+        if (csv != null) {
+          try { const f = writeReport(path.join(d.reportsDir, nm.csv), csv); if (d === main) out.reports.rollCsv = f; }
+          catch (e) { err('Roll CSV on ' + d.root, e); }
+        }
+      }
+      // 2. Its PDF, printed once from the first HTML written.
+      const firstHtml = dests.map(d => path.join(d.reportsDir, nm.html)).find(f => written.has(path.resolve(f)));
+      if (firstHtml && typeof D.printPdf === 'function') {
+        let pdf = null;
+        try { pdf = await D.printPdf(firstHtml); } catch (e) { err('Roll PDF', e); }
+        if (pdf && pdf.length) {
+          for (const d of dests) {
+            try { const f = writeReport(path.join(d.reportsDir, nm.pdf), Buffer.from(pdf)); if (d === main) out.reports.rollPdf = f; }
+            catch (e) { err('Roll PDF on ' + d.root, e); }
+          }
+        } else if (pdf != null) err('Roll PDF', 'empty');
+      }
+
+      // 3. upstream's report of the drive, at the project root, and the
+      // record the history keeps.
+      let newRecs = null, current = null;
+      try {
+        newRecs = upstream.buildRecords(R, {
+          roll, source, operator: str(p.operator), camera: str(p.camera), note: str(p.note, 2000),
+          dests: R.map((r, i) => runDests[i] || { path: rootOf(r) || '', name: '' }),
+        }).newRecs;
+      } catch (e) { err('Project report record', e); }
+      if (newRecs && newRecs.length) {
+        for (const d of dests) {
+          const w = await upstream.writeProjectReport(d.root, newRecs);
+          if (w.ok) { written.add(path.resolve(w.path)); if (d === main) out.reports.projectReport = w.path; }
+          else err('Project report on ' + d.root, w.error);
+        }
+        // 4. This computer's history, with what the Day report needs.
+        try {
+          const rec = Object.assign({}, newRecs[0]);
+          rec.offload = {
+            project, roll, dayFolder: main.dayFolder, shootDate, dayNo, cameraLetter, media, partial,
+            destResults: R.map((r, i) => ({ name: i === 0 ? 'Main' : 'Backup', state: states[i] })),
+          };
+          current = { ts: endedAt, rec, dests: dests.map(d => ({ name: d.name, path: d.root })) };
+          if (D.historyLocal === false) {
+            out.notes.push('The history on this computer is off (full window, Settings), so this roll was not added to it. The Day report lists it this time only.');
+          } else {
+            out.historyAdded = localHistory.append(D.userData, [current]) !== false;
+            if (!out.historyAdded) err('History', 'could not be written');
+          }
+        } catch (e) { err('History', e); }
+      }
+
+      // 5. The Day report, from every roll of that day of that project in the
+      // history: the panel's rolls, and a full window ingest that wrote into
+      // this day folder of this project.
+      if (main.dayFolder && D.userData) {
+        let dayHtml = null;
+        const dn = report.dayNames(main.dayFolder);
+        try {
+          const roots = dests.map((d, k) => ({ root: real(d.root), role: k === 0 ? 'Main' : 'Backup' }));
+          const entries = [];
+          const all = localHistory.readEntries(D.userData);
+          if (current && !out.historyAdded) all.push(current);
+          for (const e of all) {
+            const o = e.rec && e.rec.offload;
+            if (o) { if (o.project === project && o.dayFolder === main.dayFolder) entries.push(e); continue; }
+            const fw = fullWindowEntry(e, roots, main.dayFolder);
+            if (fw) entries.push(fw);
+          }
+          dayHtml = report.dayReportHtml(Object.assign({}, common, { dayFolder: main.dayFolder, entries, now: Date.now() }));
+        } catch (e) { err('Day report', e); }
+        if (dayHtml != null) {
+          for (const d of dests) {
+            if (!d.dayFolder) continue;
+            try { const f = writeReport(path.join(d.reportsDir, dn.html), dayHtml); if (d === main) out.reports.dayHtml = f; }
+            catch (e) { err('Day report on ' + d.root, e); }
+          }
+          const first = dests.map(d => path.join(d.reportsDir, dn.html)).find(f => written.has(path.resolve(f)));
+          if (first && typeof D.printPdf === 'function') {
+            let pdf = null;
+            try { pdf = await D.printPdf(first); } catch (e) { err('Day PDF', e); }
+            if (pdf && pdf.length) {
+              for (const d of dests) {
+                if (!d.dayFolder) continue;
+                try { const f = writeReport(path.join(d.reportsDir, dn.pdf), Buffer.from(pdf)); if (d === main) out.reports.dayPdf = f; }
+                catch (e) { err('Day PDF on ' + d.root, e); }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 6. The notification.
+    if (typeof D.notify === 'function' && R.length) {
+      try {
+        const okN = states.filter(s => s === 'Verified' || s === 'Copied, not verified').length;
+        const title = kind === 'verified' && allVerified ? roll + ' verified' : roll + ': ' + (verdict.title || 'Finished');
+        const day = [dayNo ? 'Shooting Day ' + dayNo : '', shootDate].filter(Boolean).join(', ');
+        const tail = kind === 'verified' || kind === 'copied' ? copyLine(okN, kind === 'verified' && verifies) : 'Do not format this card.';
+        const body = [project, day].filter(Boolean).join(', ') + '. ' + tail + (partial ? ' PARTIAL.' : '');
+        out.notified = D.notify({ title, body }) !== false;
+      } catch (e) { err('Notification', e); }
+    }
+
+    // 7. The eject, asked for and only after every copy was read back.
+    if (p.eject === true) {
+      if (kind !== 'verified' || !allVerified) out.ejectError = 'Not every copy was verified; the card stays in.';
+      else if (!card || !/^\/Volumes\/[^/]+\/?$/.test(source.path)) out.ejectError = 'Not a card: ' + source.path;
+      else if (typeof D.eject === 'function') {
+        try {
+          const r = await D.eject(source.path);
+          out.ejected = !!(r && r.ok);
+          if (!out.ejected) out.ejectError = (r && r.error) || 'The card could not be ejected.';
+        } catch (e) { out.ejectError = msg(e); }
+      }
+    }
+  } catch (e) { err('Finishing the roll', e); }
+  return out;
+}
+
+// ── Electron side ───────────────────────────────────────────────────────────
+function withTimeout(pr, ms, what) {
+  let t;
+  return Promise.race([pr, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(what + ' took too long')), ms); })])
+    .finally(() => clearTimeout(t));
+}
+// A report page printed to A4 in a hidden window that runs no script.
+async function printPdfElectron(htmlPath) {
+  const { BrowserWindow } = require('electron');
+  const win = new BrowserWindow({ show: false, width: 794, height: 1123,
+    webPreferences: { javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  try {
+    win.webContents.on('will-navigate', (e) => e.preventDefault());
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    await withTimeout(win.loadFile(htmlPath), 30000, 'Loading the report');
+    return await withTimeout(win.webContents.printToPDF({ pageSize: 'A4', printBackground: true,
+      margins: { top: 1, bottom: 1, left: 1, right: 1 } }), 60000, 'Printing the PDF');
+  } finally { try { win.destroy(); } catch (_) {} }
+}
+function notifyElectron(o) {
+  const { Notification } = require('electron');
+  if (Notification.isSupported && !Notification.isSupported()) return false;
+  new Notification({ title: o.title, body: o.body, silent: false }).show();
+  return true;
+}
+function ejectDiskutil(cardPath) {
+  const { execFile } = require('child_process');
+  return new Promise((resolve) => {
+    if (process.platform !== 'darwin') return resolve({ ok: false, error: 'eject is macOS only here' });
+    execFile('diskutil', ['eject', cardPath], { encoding: 'utf8', timeout: 15000 }, (e, _out, stderr) => {
+      resolve(e ? { ok: false, error: String(stderr || e.message || e).trim() } : { ok: true });
+    });
+  });
+}
+
+async function openReport(p, open) {
+  if (typeof p !== 'string' || !p) return false;
+  const f = path.resolve(p);
+  if (!written.has(f) || !fs.existsSync(f)) return false;
+  try { const e = await open(f); return !e; } catch (_) { return false; }
+}
+
+// The full window's "keep a history on this computer" (S.historyLocal), read
+// from its preferences file as main.js writes it. Missing or not a boolean:
+// on, upstream's default.
+function historyLocalOn(userData) {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(userData, 'ingesto-prefs.json'), 'utf8')).historyLocal;
+    return v !== false;
+  } catch (_) { return true; }
+}
+
+// ctx: { userData() , lastRun() -> { dests, skipKeys, mode } | null, appVersion() }
+function register(ipcMain, ctx) {
+  ipcMain.handle('offload-finish', async (_, payload) => {
+    const run = (ctx.lastRun && ctx.lastRun()) || {};
+    const ud = ctx.userData();
+    return finishRoll(payload, {
+      userData: ud, runDests: run.dests || [], skipKeys: run.skipKeys || [], mode: run.mode,
+      historyLocal: historyLocalOn(ud),
+      appVersion: ctx.appVersion ? ctx.appVersion() : '',
+      printPdf: printPdfElectron, notify: notifyElectron, eject: ejectDiskutil,
+    });
+  });
+  ipcMain.handle('open-report', async (_, p) => openReport(p, (f) => require('electron').shell.openPath(f)));
+}
+
+module.exports = { finishRoll, openReport, register, printPdfElectron, rootOf, destStateOf, skippedOf, fullWindowEntry, historyLocalOn, wasWritten: (p) => written.has(path.resolve(String(p))) };

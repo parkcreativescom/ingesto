@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { MODE } = require('../shared/modes');
+const { safeRename } = require('./source-lock');
 
 const CAMERA_TEMPLATE = '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}';
 const SOUND_TEMPLATE = '{shootdate}_Day{day}/Sound_Media/{roll}';
@@ -72,7 +73,7 @@ function save(dir, prefs) {
   const target = path.join(dir, FILE), tmp = target + '.tmp';
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(tmp, JSON.stringify(p, null, 2));
-  fs.renameSync(tmp, target);
+  safeRename(tmp, target);
   return p;
 }
 

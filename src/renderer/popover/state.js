@@ -6,6 +6,27 @@
 
 const P = {
   screen: 'idle',      // idle | setup | running | done | settings
+  back: 'idle',        // where Settings goes back to
   busy: false,         // an ingest runs (started here or in the full window)
-  cards: [],           // mounted cards, from cards-current
+  cards: [],           // mounted cards, from cards-current and the card events
+  prefs: null,         // offload-prefs (with operatorDefault)
+  appVersion: '',
+  projects: [],        // projects-list
+  su: null,            // the setup of one card, see newSetup()
+  run: null,           // the offload in progress: { su, plan, state, started }
+  done: null,          // { results, summary, finish }
 };
+
+function newSetup(card) {
+  return {
+    card, facts: null, days: null, allDays: [],
+    projectName: '', projectMode: 'new', projectExists: false, newName: '',
+    state: null, check: null,
+    ticked: [], fileUnder: '', dayNo: 1, dayConflict: false, dayTouched: false,
+    media: 'camera', letter: 'A', letterSource: 'free', rollNo: 1, rollSource: 'M', reel: '',
+    rollTouched: false, onlyNew: false,
+    collision: null, cardGone: false, destMissing: '',
+    countdown: 0, countdownTimer: null, autoStarted: false,
+    seq: 0,            // bumped by every reload, so a late answer of an older one is dropped
+  };
+}
