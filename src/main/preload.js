@@ -140,6 +140,11 @@ Object.assign(ingestoAPI, {
 
 
   // -- projects (phase 5) --
+  projectsList:         ()              => ipcRenderer.invoke('projects-list'),
+  projectState:         (name)          => ipcRenderer.invoke('project-state', name),
+  projectCardCheck:     (name, card, rollover) => ipcRenderer.invoke('project-card-check', name, card, rollover),
+  projectEnsure:        (name)          => ipcRenderer.invoke('project-ensure', name),
+  projectRememberCamera: (name, label, letter) => ipcRenderer.invoke('project-remember-camera', name, label, letter),
 
 
   // -- reports (phase 7b) --

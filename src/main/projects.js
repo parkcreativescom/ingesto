@@ -1,0 +1,359 @@
+// Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
+//
+// Projects: the folders under the projects root (and the same name under the
+// backup root) that the panel offloads into. Main process only. Reads the
+// drives; writes nothing but the project folder itself (ensureProject) and
+// its .offload.json (rememberCamera). Never touches a card: the card is only
+// listed (card-days.js), read-only.
+//
+//   listProjects(root, historyEntries) -> [{ name, path, mtime }]   newest first, at most 15
+//   projectNameOk(name, roots) -> bool   the one rule for a name the IPC looks up
+//   projectState(projectPath, backupProjectPath, templates)
+//       -> { days: { 'YYYY-MM-DD': n }, byLetter: { A: 2, S: 3 }, cameras: { 'Sony FX3': 'A' } }
+//   rememberCamera(projectPath, label, letter) -> true
+//   ensureProject(roots, name) -> [paths]   throws with a message on refusal
+//   cardVsProject(projectPaths, cardPath, rolloverHour)   async
+//       -> { perDay: { day: { media, ingested, onSomeDrives, rolls: [{ roll, dayFolder }] } },
+//            totalMedia, totalIngested, totalOnSomeDrives,
+//            skipKeysByDay: { day: ['rel|size|mtimeSec'] } }
+//
+// Name rules, the roll from a volume name, the next Shooting Day and the free
+// camera letter live in src/shared/offload-projects.js, shared with the panel.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { writeFileAtomic, MANIFEST_MAX_BYTES } = require('./manifests');
+const { safeWriteTarget } = require('./source-lock');
+const { scanRollsInDests } = require('./counter-scan');
+const { cardFileList } = require('./card-days');
+const { cleanProjectName } = require('../shared/offload-projects');
+const { isSafeFolderName } = require('../shared/folder-names');
+
+const MAX_PROJECTS = 15;
+const MEMORY_FILE = '.offload.json';
+const MEMORY_MAX_BYTES = 1024 * 1024;
+// Day folders: 20261205_Day02. Case-insensitive so the _DAY folders of the
+// early tests still parse; two or three digits for the day number.
+const DAY_FOLDER = /^(\d{8})_Day(\d{2,3})/i;
+// How deep a roll can sit under a project: Day/Camera_Media/A_CAM/A001 is 4.
+// A little more for templates of the full window; the walk stops at a roll.
+const ROLL_DEPTH = 6;
+
+const hidden = (name) => name.startsWith('.') || name.startsWith('_');
+function isDir(p) { try { return fs.statSync(p).isDirectory(); } catch (_) { return false; } }
+function samePath(a, b) {
+  const n = (p) => path.resolve(String(p)).replace(/[\\/]+$/, '').normalize('NFC');
+  return n(a).toLowerCase() === n(b).toLowerCase();   // macOS and Windows ignore case
+}
+
+// ── Names ───────────────────────────────────────────────────────────────────
+// A folder already on a drive keeps the name it has, even one with a space or
+// an accent (made in the Finder, or by the full window): it only has to be one
+// plain folder name, so it cannot climb out of the root. A NEW name must be
+// clean (letters, digits, _ and -), which is what the panel makes of a typed
+// name. The list shows only names this rule accepts, so a project picked from
+// it can always be looked up and offloaded into.
+function plainFolderName(name) {
+  return typeof name === 'string' && name === name.trim() && !hidden(name)
+    && !/[\x00-\x1f\x7f]/.test(name) && isSafeFolderName(name);
+}
+function projectNameOk(name, roots) {
+  if (typeof name !== 'string' || !name) return false;
+  if (cleanProjectName(name) === name) return true;
+  if (!plainFolderName(name)) return false;
+  return (Array.isArray(roots) ? roots : [roots])
+    .some(r => typeof r === 'string' && r && path.isAbsolute(r) && isDir(path.join(r, name)));
+}
+
+// ── The list ────────────────────────────────────────────────────────────────
+// The folders on the drive, plus the projects the local history has offloaded
+// into this root: a project whose drive is not attached right now still
+// appears, under the name it had. The newer of the folder's date and the last
+// offload decides the order.
+function listProjects(root, historyEntries) {
+  const byName = new Map();
+  const add = (name, p, mtime) => {
+    const key = name.normalize('NFC').toLowerCase();
+    const cur = byName.get(key);
+    if (!cur) byName.set(key, { name, path: p, mtime });
+    else if (mtime > cur.mtime) cur.mtime = mtime;
+  };
+  const r = typeof root === 'string' && root && path.isAbsolute(root) ? root : '';
+  if (!r) return [];
+  let entries = [];
+  try { entries = fs.readdirSync(r, { withFileTypes: true }); } catch (_) {}
+  for (const e of entries) {
+    if (!plainFolderName(e.name)) continue;
+    const p = path.join(r, e.name);
+    if (!e.isDirectory() && !(e.isSymbolicLink() && isDir(p))) continue;
+    let mtime = 0;
+    try { mtime = fs.statSync(p).mtimeMs; } catch (_) { continue; }
+    add(e.name, p, mtime);
+  }
+  for (const h of (Array.isArray(historyEntries) ? historyEntries : [])) {
+    for (const d of ((h && Array.isArray(h.dests)) ? h.dests : [])) {
+      if (!d || typeof d.path !== 'string' || !d.path) continue;
+      const name = path.basename(d.path.replace(/[\\/]+$/, ''));
+      if (!name || hidden(name) || !samePath(path.dirname(d.path.replace(/[\\/]+$/, '')), r)) continue;
+      // A name from the history whose folder is not here must be a clean one,
+      // or the lookups would refuse it (see projectNameOk).
+      if (cleanProjectName(name) !== name && !byName.has(name.normalize('NFC').toLowerCase())) continue;
+      add(name, path.join(r, name), Number(h.ts) || 0);
+    }
+  }
+  return [...byName.values()]
+    .sort((a, b) => b.mtime - a.mtime || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .slice(0, MAX_PROJECTS);
+}
+
+// ── What a project holds ────────────────────────────────────────────────────
+// 'YYYYMMDD' -> 'YYYY-MM-DD', or '' for a date that does not exist.
+function dashedDay(compact) {
+  const y = +compact.slice(0, 4), m = +compact.slice(4, 6), d = +compact.slice(6, 8);
+  const t = new Date(y, m - 1, d);
+  if (t.getFullYear() !== y || t.getMonth() !== m - 1 || t.getDate() !== d) return '';
+  return compact.slice(0, 4) + '-' + compact.slice(4, 6) + '-' + compact.slice(6, 8);
+}
+function dayFoldersIn(root, into) {
+  let names = [];
+  try { names = fs.readdirSync(root); } catch (_) { return; }
+  for (const n of names.sort()) {
+    const m = DAY_FOLDER.exec(n);
+    if (!m) continue;
+    const day = dashedDay(m[1]);
+    // The first folder seen for a date keeps it (main before backup).
+    if (day && !(day in into) && isDir(path.join(root, n))) into[day] = parseInt(m[2], 10);
+  }
+}
+
+// The camera letters the project remembers, from <project>/.offload.json.
+function readMemory(projectPath) {
+  try {
+    const p = path.join(projectPath, MEMORY_FILE);
+    const st = fs.statSync(p);
+    if (!st.isFile() || st.size > MEMORY_MAX_BYTES) return null;
+    const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return (j && typeof j === 'object' && !Array.isArray(j)) ? j : null;
+  } catch (_) { return null; }
+}
+function camerasOf(memory) {
+  const out = {};
+  const c = memory && memory.cameras;
+  if (!c || typeof c !== 'object') return out;
+  for (const [label, letter] of Object.entries(c)) {
+    if (typeof letter === 'string' && /^[A-Z]$/.test(letter) && label.trim()) out[label] = letter;
+  }
+  return out;
+}
+
+function projectState(projectPath, backupProjectPath, templates) {
+  const roots = [projectPath, backupProjectPath].filter(p => typeof p === 'string' && p && isDir(p));
+  const days = {};
+  for (const r of roots) dayFoldersIn(r, days);
+  const tpls = (Array.isArray(templates) ? templates : [templates]).filter(t => typeof t === 'string' && t);
+  const byLetter = roots.length && tpls.length ? scanRollsInDests(roots, tpls).byLetter : {};
+  // The main drive's memory first; the backup's fills in what it lacks.
+  const cameras = {};
+  for (const r of roots.slice().reverse()) Object.assign(cameras, camerasOf(readMemory(r)));
+  return { days, byLetter, cameras };
+}
+
+// The letter given to a camera model in this project, so its next card gets
+// it again. Only into a project folder that already exists; other keys of the
+// file are kept.
+function rememberCamera(projectPath, label, letter) {
+  const l = String(letter || '').toUpperCase();
+  const name = String(label == null ? '' : label).trim().slice(0, 200);
+  if (!name || !/^[A-Z]$/.test(l)) throw new Error('A camera needs a name and a letter A to Z.');
+  if (!isDir(projectPath)) throw new Error('The project folder does not exist: ' + projectPath);
+  const mem = readMemory(projectPath) || {};
+  const cameras = (mem.cameras && typeof mem.cameras === 'object' && !Array.isArray(mem.cameras)) ? mem.cameras : {};
+  const out = Object.assign({}, mem, { v: 1, cameras: Object.assign({}, cameras, { [name]: l }) });
+  writeFileAtomic(path.join(projectPath, MEMORY_FILE), JSON.stringify(out, null, 2) + '\n');
+  return true;
+}
+
+// The project folder on every root. A root that is not there is refused, not
+// created: an unplugged drive's mount point would otherwise become a folder on
+// the system disk, and the offload would land there. Everything is checked
+// before anything is made, so with the backup drive unplugged nothing is made
+// on the main drive either: the operator plugs it in, or removes the backup
+// folder in Settings to offload to the main drive alone (fail closed, on
+// purpose: a run that silently drops the backup is one copy, not two).
+function ensureProject(roots, name) {
+  const n = typeof name === 'string' ? name : '';
+  const list = (Array.isArray(roots) ? roots : [roots]).filter(r => typeof r === 'string' && r);
+  if (!list.length) throw new Error('No projects folder is set.');
+  if (!projectNameOk(n, list)) throw new Error('Not a usable project name: "' + n + '". Use letters, digits, _ and -.');
+  const uniq = [];
+  for (const r of list) if (!uniq.some(u => samePath(u, r))) uniq.push(r);
+  for (const r of uniq) {
+    if (!path.isAbsolute(r)) throw new Error('Not a full path: ' + r);
+    if (!isDir(r)) throw new Error('This folder is not available: ' + r + '. Is the drive connected?');
+    const p = path.join(r, n);
+    if (fs.existsSync(p) && !isDir(p)) throw new Error('A file has the project name: ' + p);
+  }
+  return uniq.map(r => {
+    const p = path.join(r, n);
+    safeWriteTarget(p);
+    fs.mkdirSync(p, { recursive: true });
+    return p;
+  });
+}
+
+// ── Already offloaded? ──────────────────────────────────────────────────────
+// Every file an ASC MHL history lists: [{ rel, size, mtimeSec }]. The size and
+// the modification date (to the second, as the engine writes it) are what tell
+// a file from another card with the same name apart: cameras restart their
+// numbering after a format, and two takes can be the same length.
+// manifests.readAscMhlRels reads the paths only.
+function unescapeXml(s) {
+  return s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+}
+function parseAscMhl(xml) {
+  const out = [];
+  const re = /<path\b([^>]*)>([\s\S]*?)<\/path>/g;
+  let m;
+  while ((m = re.exec(xml))) {
+    const sz = /\bsize="(\d+)"/.exec(m[1]);
+    const lm = /\blastmodificationdate="([^"]+)"/.exec(m[1]);
+    if (!sz || !lm) continue;   // a folder entry, or nothing to compare a card file with
+    const t = Date.parse(lm[1]);
+    if (!Number.isFinite(t)) continue;
+    const rel = unescapeXml(m[2].trim()).replace(/\\/g, '/').normalize('NFC');
+    if (rel) out.push({ rel, size: Number(sz[1]), mtimeSec: Math.floor(t / 1000) });
+  }
+  return out;
+}
+// Parsed manifests, kept while the file is unchanged (same size and date), so
+// switching projects or checking the card again does not parse them again.
+const MHL_CACHE_MAX = 20000;
+const mhlCache = new Map();   // file path -> { size, mtimeMs, entries }
+async function readAscMhlEntries(rollPath) {
+  const out = [];
+  const dir = path.join(rollPath, 'ascmhl');
+  let names; try { names = await fs.promises.readdir(dir); } catch (_) { return out; }
+  for (const n of names) {
+    if (!/\.mhl$/i.test(n)) continue;
+    const fp = path.join(dir, n);
+    try {
+      const st = await fs.promises.stat(fp);
+      if (!st.isFile() || st.size > MANIFEST_MAX_BYTES) continue;
+      let c = mhlCache.get(fp);
+      if (!c || c.size !== st.size || c.mtimeMs !== st.mtimeMs) {
+        c = { size: st.size, mtimeMs: st.mtimeMs, entries: parseAscMhl(await fs.promises.readFile(fp, 'utf8')) };
+        if (mhlCache.size >= MHL_CACHE_MAX) mhlCache.clear();
+        mhlCache.set(fp, c);
+      }
+      for (const e of c.entries) out.push(e);
+    } catch (_) {}
+  }
+  return out;
+}
+
+// The rolls under a project: every folder holding an ascmhl history, whatever
+// template made it (a roll offloaded from the full window counts too). The
+// walk does not go into a roll: below it is the card's own tree.
+async function rollFolders(root) {
+  const out = [];
+  async function walk(dir, depth, rel) {
+    let entries;
+    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (_) { return; }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name.startsWith('.') || e.name === 'ascmhl') continue;
+      const p = path.join(dir, e.name);
+      const r = rel ? rel + '/' + e.name : e.name;
+      let hasMhl = false;
+      try { hasMhl = (await fs.promises.stat(path.join(p, 'ascmhl'))).isDirectory(); } catch (_) {}
+      if (hasMhl) {
+        const day = r.split('/').find(s => DAY_FOLDER.test(s)) || '';
+        out.push({ path: p, roll: e.name, dayFolder: day });
+      } else if (depth < ROLL_DEPTH) await walk(p, depth + 1, r);
+    }
+  }
+  await walk(root, 1, '');
+  return out;
+}
+
+// The card against the project: for each recording date, how many media
+// files are already in a roll of the project, and which rolls hold them. A
+// file is in a roll when one of the roll's ASC MHL lists the same relative
+// path, size and modification date (1 s of slack for FAT cards), and the
+// roll still holds a file of that size there. The roll folder is an exact
+// copy of the card, so the card's relative path is the manifest's.
+//
+// projectPaths are the project folders of ONE run (main, backup): a file
+// counts as already offloaded only when it is on every one of them, because
+// skipKeys leave a file out of the whole run, on every destination. A folder
+// that does not exist yet holds nothing. A file on some of the drives only is
+// counted in onSomeDrives, and copied again with the new roll.
+//
+// skipKeys are the engine's own keys (engine.js scanCard), for "Copy only
+// what is new". Media files only: sidecars are small and copied again with
+// the new roll. Reads only; async, so the main process stays responsive
+// while big projects are read.
+const MTIME_SLACK_SEC = 1;
+async function cardVsProject(projectPaths, cardPath, rolloverHour) {
+  const roots = [];
+  for (const p of (Array.isArray(projectPaths) ? projectPaths : [projectPaths])) {
+    if (typeof p === 'string' && p && path.isAbsolute(p) && !roots.some(r => samePath(r, p))) roots.push(p);
+  }
+  // Per root: 'rel|size' -> [{ mtimeSec, roll }]
+  const known = [];
+  for (const root of roots) {
+    const map = new Map();
+    known.push(map);
+    for (const r of (isDir(root) ? await rollFolders(root) : [])) {
+      for (const e of await readAscMhlEntries(r.path)) {
+        const k = e.rel + '|' + e.size;
+        let list = map.get(k);
+        if (!list) { list = []; map.set(k, list); }
+        list.push({ mtimeSec: e.mtimeSec, roll: r });
+      }
+      await new Promise(res => setImmediate(res));
+    }
+  }
+  // The rolls on one root that hold this card file, checked on the disk.
+  async function holders(map, f, relNfc) {
+    const out = [];
+    for (const c of (map.get(relNfc + '|' + f.size) || [])) {
+      if (Math.abs(c.mtimeSec - f.mtimeSec) > MTIME_SLACK_SEC) continue;
+      try {
+        const st = await fs.promises.stat(path.join(c.roll.path, f.rel));
+        if (st.isFile() && st.size === f.size) out.push(c.roll);
+      } catch (_) {}
+    }
+    return out;
+  }
+  const perDay = {}, skipKeysByDay = {}, rollsSeen = {};
+  let totalMedia = 0, totalIngested = 0, totalOnSomeDrives = 0;
+  for (const f of cardFileList(cardPath, rolloverHour)) {
+    if (!f.media || !f.day) continue;
+    const d = perDay[f.day] || (perDay[f.day] = { media: 0, ingested: 0, onSomeDrives: 0, rolls: [] });
+    if (!skipKeysByDay[f.day]) { skipKeysByDay[f.day] = []; rollsSeen[f.day] = new Set(); }
+    d.media++; totalMedia++;
+    if (!roots.length) continue;
+    const relNfc = f.rel.normalize('NFC');
+    const found = [];
+    for (const map of known) found.push(await holders(map, f, relNfc));
+    const onDrives = found.filter(h => h.length).length;
+    if (onDrives === 0) continue;
+    if (onDrives < roots.length) { d.onSomeDrives++; totalOnSomeDrives++; continue; }
+    d.ingested++; totalIngested++;
+    skipKeysByDay[f.day].push(`${f.rel}|${f.size}|${f.mtimeSec}`);
+    for (const h of found) for (const r of h) {
+      const k = r.roll + '|' + r.dayFolder;
+      if (!rollsSeen[f.day].has(k)) { rollsSeen[f.day].add(k); d.rolls.push({ roll: r.roll, dayFolder: r.dayFolder }); }
+    }
+  }
+  for (const d of Object.values(perDay)) {
+    d.rolls.sort((a, b) => (a.roll < b.roll ? -1 : a.roll > b.roll ? 1 : 0));
+  }
+  return { perDay, totalMedia, totalIngested, totalOnSomeDrives, skipKeysByDay };
+}
+
+module.exports = { listProjects, projectNameOk, projectState, rememberCamera, ensureProject, cardVsProject,
+  readAscMhlEntries, rollFolders, DAY_FOLDER, MAX_PROJECTS };

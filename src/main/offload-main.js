@@ -15,6 +15,7 @@
 //   sendPopover(channel, data)
 'use strict';
 
+const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { app, ipcMain } = require('electron');
@@ -59,6 +60,62 @@ function init(c) {
 
 
   // -- projects (phase 5) --
+  // A project is a name: its folders are that name under the projects root
+  // and under the backup root, both from the settings. projects.projectNameOk
+  // is the one rule for a name: a clean one, or a folder that already exists
+  // (the list offers only those). Any other name is not looked up (it could
+  // climb out of the root).
+  const projects = require('./projects');
+  const localHistory = require('./local-history');
+  const rootsOf = (p) => [p.projectsRoot, p.backupRoot].filter(Boolean);
+  const projectPaths = (n, p) => {
+    const ok = projects.projectNameOk(n, rootsOf(p));
+    return {
+      path: ok && p.projectsRoot ? path.join(p.projectsRoot, n) : '',
+      backupPath: ok && p.backupRoot ? path.join(p.backupRoot, n) : '',
+    };
+  };
+  const isFolder = (p) => { try { return !!p && fs.statSync(p).isDirectory(); } catch (_) { return false; } };
+  ipcMain.handle('projects-list', async () => {
+    const p = prefs();
+    let hist = [];
+    try { hist = localHistory.readEntries(userData()); } catch (_) {}
+    return p.projectsRoot ? projects.listProjects(p.projectsRoot, hist) : [];
+  });
+  ipcMain.handle('project-state', async (_, name) => {
+    const p = prefs();
+    const where = projectPaths(name, p);
+    const st = (where.path || where.backupPath)
+      ? projects.projectState(where.path, where.backupPath, [p.cameraTemplate, p.soundTemplate])
+      : { days: {}, byLetter: {}, cameras: {} };
+    return Object.assign({ name: (where.path || where.backupPath) ? name : '' }, where,
+      { exists: isFolder(where.path) || isFolder(where.backupPath) }, st);
+  });
+  // Against the folders of the run the panel would start: main and backup.
+  ipcMain.handle('project-card-check', async (_, name, cardPath, rollover) => {
+    const p = prefs();
+    const where = projectPaths(name, p);
+    const h = Number(rollover);
+    const hour = Number.isInteger(h) && h >= 0 && h <= 11 ? h : p.rolloverHour;
+    if (typeof cardPath !== 'string' || !cardPath) return { perDay: {}, totalMedia: 0, totalIngested: 0, totalOnSomeDrives: 0, skipKeysByDay: {} };
+    return projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour);
+  });
+  ipcMain.handle('project-ensure', async (_, name) => {
+    const p = prefs();
+    if (!p.projectsRoot) return { ok: false, paths: [], error: 'No projects folder is set.' };
+    try { return { ok: true, paths: projects.ensureProject(rootsOf(p), name) }; }
+    catch (e) { return { ok: false, paths: [], error: (e && e.message) || String(e) }; }
+  });
+  // Into every project folder that exists, so the backup drive alone still knows.
+  ipcMain.handle('project-remember-camera', async (_, name, label, letter) => {
+    const where = projectPaths(name, prefs());
+    let done = false;
+    for (const dir of [where.path, where.backupPath]) {
+      if (!isFolder(dir)) continue;
+      try { if (projects.rememberCamera(dir, label, letter)) done = true; } catch (_) {}
+    }
+    return done;
+  });
 
 
   // -- reports (phase 7b) --
