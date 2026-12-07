@@ -323,8 +323,11 @@ function kioskAfterIngest(R){
     // The engine sets emptyReason only when the scan itself went fine.
     if(R.every(r=>r.emptyReason)){
       const filtered = R.find(r=>r.emptyReason==='filtered-out');
+      const byDate = R.find(r=>r.emptyReason==='dates-out');   // Offload: the panel's dates
       kioskShowResult('warn','Nothing to copy',
-        filtered
+        byDate
+          ? 'No media file on this card is from the selected dates.'
+          : filtered
           ? 'The file filter excluded every file on this card.'
           : 'This card is empty, or you picked a folder inside it.',
         'Check what you loaded, then start again.');

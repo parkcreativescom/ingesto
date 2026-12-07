@@ -21,6 +21,9 @@ const nocache = require('./nocache');
 const path = require('path');
 const resumeRun = require('./resume');
 const { isCardBookkeeping } = require('./sentinel');
+// Offload: the day filter and the manifest's creator info (fork files).
+const { dayOf, isMediaFile } = require('../shared/days');
+const offloadEngine = require('./offload-engine');
 
 // A folder name the destination's filesystem accepts (Windows device names are
 // refused on Windows only).
@@ -74,6 +77,7 @@ function makeResult(fields) {
     mode: null, proAlgo: null, proDoubleRead: false,
     copyMs: 0, verify1Ms: 0, verify2Ms: 0, duration: 0,
     _copiedForSentinel: [],
+    partial: false,   // Offload: media files left on the card by the day filter
   }, fields);
 }
 
@@ -180,6 +184,10 @@ async function startRun(source, destinations, options, onProgress) {
 // refusal (one result per destination) or null.
 function refuseBeforeStart(run) {
   const { source, destinations, options, tplNow, folderSegs, relFolder, abort, resume } = run;
+  // Offload: a day filter with no date ticked would copy only the non-media
+  // files and call the roll done. Not PF-E8, which upstream already uses.
+  { const DF = offloadEngine.dayFilterOf(options);
+    if (DF && !DF.days.size) return abort('OF-E1', 'No date is selected, so nothing would be copied. Nothing was written.', { card: source.name }); }
   // ── Pre-flight guards — refuse to start rather than write in the wrong place ──
   // Without these checks the ingest would run, report success, and either
   // overwrite existing footage or copy nothing at all.
@@ -390,6 +398,11 @@ async function scanCard(run) {
   //                           copyEmpty: bool, reorganize: bool }
   const FF = options.fileFilter && options.fileFilter.extCat ? options.fileFilter : null;
   const ffReorg = !!(FF && FF.reorganize);
+  // Offload: dates chosen in the panel. Media files outside them stay on the card;
+  // non-media files (XML, index, BDMV) are copied whatever the dates, so the roll
+  // still opens in the camera's own tools. Such a roll is PARTIAL (see notes).
+  const DF = offloadEngine.dayFilterOf(options);
+  run.excludedByDay = 0;
   const allFiles=[], allDirs=[], skippedRels=[];
   // What the OS puts on a volume by itself is never footage. The same list as
   // the card inspection (sentinel.js) and the destination guard
@@ -449,6 +462,8 @@ async function scanCard(run) {
             // that justified the skip. See sweepPartFiles below.
             if (skipKeys.has(key)) { run.skippedAlready++; skippedRels.push(rel); continue; }
           }
+          // Offload: a media file from a date that was not ticked stays on the card.
+          if (DF && isMediaFile(e.name) && !DF.days.has(dayOf(s.mtimeMs, DF.rollover))) { run.excludedByDay++; continue; }
           let cat = null;
           if (FF) {
             const ext = path.extname(e.name).slice(1).toLowerCase();
@@ -488,7 +503,10 @@ async function scanCard(run) {
     }
   }
 
-  { const why = emptyRunReason(run.seenFiles, run.skippedAlready, run.totalFiles);
+  { let why = emptyRunReason(run.seenFiles, run.skippedAlready, run.totalFiles);
+    // Offload: when the date selection is why, say so, not "the file filter".
+    const byDay = why && run.seenFiles > 0 ? offloadEngine.emptyByDayReason(run) : null;
+    if (byDay) why = byDay;
     // An empty card is a misunderstanding, not a failure: nothing was copied
     // and nothing was lost. The interface needs to tell the two apart, and it
     // also needs to know WHICH of the two ("no file on the card" and "the
@@ -496,7 +514,7 @@ async function scanCard(run) {
     run.nothingToCopy = !!why;
     if (why) for (const r of R) {
       r.errors++;
-      r.emptyReason = run.seenFiles === 0 ? 'no-files' : 'filtered-out';
+      r.emptyReason = run.seenFiles === 0 ? 'no-files' : byDay ? 'dates-out' : 'filtered-out';   // Offload: dates-out
       r.seenFiles = run.seenFiles;
       r.errorList.push({ file:'(card)', error: why, phase:'scan' });
     } }
@@ -576,6 +594,13 @@ async function scanCard(run) {
         { card: source.name, files: clash.slice(0, 20), count: clash.length });
     }
   }
+  // Offload: a roll that left media on the card says so on every destination,
+  // so nobody formats the card from this result.
+  if (run.excludedByDay > 0) for (const r of R) {
+    (r.notes || (r.notes = [])).push({ code: 'OF-1',
+      text: `PARTIAL: ${run.excludedByDay} media file${run.excludedByDay > 1 ? 's' : ''} left on the card by date selection.`,
+      detail: 'Do not format the card from this result.' });
+  }
   Object.assign(run, { onlyRel, FF, ffReorg, allFiles, allDirs, skippedRels, scanErrors });
   return null;
 }
@@ -622,7 +647,8 @@ async function prepareDestinations(run) {
   // filter is on WITH "Copy empty folders". Filter without that option: folders
   // are created on demand per file, so dirs left empty by filtering never appear.
   // Reorganize ignores the source tree entirely (/VIDEO etc. created per file).
-  if (!onlyRel && !ffReorg && (!FF || FF.copyEmpty)) {
+  // Offload: the top-level copyEmpty (the panel's) counts as well.
+  if (!onlyRel && !ffReorg && (!FF || FF.copyEmpty || options.copyEmpty === true)) {
     for (const d of allDirs) {
       const rel = path.relative(source.path, d);
       // The folder dates are a nicety: a card that does not answer is not
@@ -1255,7 +1281,8 @@ async function writeManifests(run) {
     // ASC MHL comes IN ADDITION to the classic manifest, and covers every
     // algorithm ingesto can produce — not only the two the 2005 format knew.
     if (wantCk && options.ascMhl === true) {
-      const ascName = await writeAscMhl(r.destPath, cksumAlgo, r.cksumEntries, { startMs:t0 });
+      // Offload: creator info (author, comment) only for a run the panel started.
+      const ascName = await writeAscMhl(r.destPath, cksumAlgo, r.cksumEntries, Object.assign({ startMs:t0 }, offloadEngine.creatorInfo(run)));
       if (!ascName) { r.errorList.push({ file:'(ASC MHL manifest)', error:'could not be written to destination', phase:'sidecar' });
                        r.sidecarFailed = (r.sidecarFailed||[]).concat(['ASC MHL manifest']); }
     }
@@ -1393,6 +1420,7 @@ function buildResults(run) {
     // stays green. Nothing failed; something was not done.
     notes: r.notes || [],
     // 'no-files' or 'filtered-out' when the card produced nothing to copy.
+    // Offload: or 'dates-out' when the panel's date selection left nothing.
     // The count of files WALKED on the card, always, not only on a card that
     // produced nothing. Set in one branch only, every successful run would
     // report "0 files on the card" while also reporting files copied: a
@@ -1419,6 +1447,7 @@ function buildResults(run) {
     // contradict each other on screen.
     duration: Math.max(0, (Date.now()-t0) - ctl.pausedMs),
     _copiedForSentinel: r.copiedForSentinel,
+    partial: run.excludedByDay > 0,   // Offload: see the OF-1 note
   }));
 }
 
