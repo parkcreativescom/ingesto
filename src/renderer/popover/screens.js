@@ -67,11 +67,20 @@ function renderSetup() {
   // Project
   const existing = su.projectMode === 'existing';
   setText('su-project-text', existing ? su.projectName : 'New project');
-  const nameIn = $('su-project-name');
-  nameIn.hidden = existing;
-  if (!existing && document.activeElement !== nameIn) nameIn.value = su.newName;
+  show('su-new', !existing);
+  if (!existing) {
+    for (const [id, v] of [['su-new-date', su.newDate], ['su-new-client', su.newClient], ['su-new-title', su.newTitle]]) {
+      const e = $(id); if (document.activeElement !== e) e.value = v || '';
+    }
+    // The folder name as it will be made; the parts not filled yet show
+    // their pattern, dimmed.
+    const pv = $('su-project-preview'); pv.textContent = '';
+    const S = Object.assign({}, window.OffloadShared);
+    const parts = [[su.newDate || 'YYYY-MM-DD', !su.newDate], [S.cleanProjectName(su.newClient).toUpperCase() || 'CLIENT', !S.cleanProjectName(su.newClient)],
+      [S.cleanProjectName(su.newTitle).toUpperCase() || 'PROJECT', !S.cleanProjectName(su.newTitle)]];
+    parts.forEach(([t, dim], i) => { if (i) pv.appendChild(document.createTextNode('_')); pv.appendChild(el('span', dim ? 'dim' : null, t)); });
+  }
   let hint = '';
-  if (!existing && su.newName && su.projectName !== su.newName) hint = su.projectName ? 'Folder name: ' + su.projectName : 'Use letters, digits, hyphens or underscores.';
   if (!existing && su.projectExists) hint = 'A project with this name already exists; the roll goes into it.';
   setText('su-project-hint', hint);
 

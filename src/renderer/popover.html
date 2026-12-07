@@ -70,7 +70,14 @@
         </button>
         <ul id="su-project-list" class="dd-list" role="listbox" hidden></ul>
       </div>
-      <input id="su-project-name" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="YYYY-MM-DD_CLIENT_PROJECT" aria-label="New project name">
+      <div id="su-new" class="new-proj">
+        <div id="su-project-preview" class="preview" aria-live="polite"></div>
+        <div class="three">
+          <div><div class="label">Date</div><input id="su-new-date" class="input" type="date" aria-label="Project date"></div>
+          <div><div class="label">Client</div><input id="su-new-client" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="CLIENT" aria-label="Client"></div>
+          <div><div class="label">Project</div><input id="su-new-title" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="PROJECT" aria-label="Project"></div>
+        </div>
+      </div>
       <div id="su-project-hint" class="hint"></div>
     </div>
 
