@@ -146,15 +146,32 @@ bind('#su-project-name', 'input', function () {
   clearTimeout(nameTimer);
   nameTimer = setTimeout(() => loadProject(false), 300);
 });
-bind('#su-days', 'change', (e) => {
-  const cb = e.target; if (!cb || !cb.dataset.day) return;
+// A date row: a click on the box or its text, with Shift, Option, Control or
+// Command for several dates at once (logic.js dayClick). The page decides the
+// new state itself, so the box never toggles on its own first. On a Mac,
+// Control-click arrives as a context-menu click, handled the same way.
+function onDayClick(e) {
+  const row = e.target.closest && e.target.closest('.day');
+  if (!row) return;
+  const cb = row.querySelector('input[data-day]');
+  if (!cb || cb.disabled) return;
+  e.preventDefault();
   const su = P.su;
-  su.ticked = su.allDays.map(d => d.day).filter(d => d === cb.dataset.day ? cb.checked : su.ticked.includes(d));
+  const r = dayClick(su.allDays.map(d => d.day), su.ticked, cb.dataset.day,
+    { shift: e.shiftKey, alt: e.altKey, invert: e.ctrlKey || e.metaKey || e.type === 'contextmenu' }, su.dayAnchor);
+  su.dayAnchor = r.anchor;
+  setTicked(r.ticked);
+}
+bind('#su-days', 'click', onDayClick);
+bind('#su-days', 'contextmenu', onDayClick);
+function setTicked(list) {
+  const su = P.su;
+  su.ticked = list;
   // The Shooting Date stays among the ticked dates.
   if (su.ticked.length && !su.ticked.includes(su.fileUnder)) su.fileUnder = su.ticked[su.ticked.length - 1];
   if (!su.dayTouched) { const dn = window.OffloadShared.nextDayNumber(su.state.days || {}, su.fileUnder); su.dayNo = dn.n; su.dayConflict = dn.conflict; }
   edited();
-});
+}
 bind('#su-only-new', 'change', function () { P.su.onlyNew = this.checked; edited(); });
 bind('#su-date-btn', 'click', (e) => {
   e.stopPropagation();

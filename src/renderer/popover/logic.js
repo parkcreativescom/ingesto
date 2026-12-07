@@ -159,6 +159,33 @@ function startPayload(su, prefs, extra) {
   return { sources: [src], destinations, options };
 }
 
+// ── Ticking dates, with the modifier keys ───────────────────────────────────
+// all: every date on the card, in order; ticked: the dates ticked now; day:
+// the date clicked; mods: { shift, alt, invert }; anchor: the date clicked
+// before (the start of a Shift range). Returns { ticked, anchor }.
+//   click          this date on or off
+//   Shift-click    every date from the anchor to this one takes the state
+//                  this one gets (a range, as in Finder lists)
+//   Option-click   only this date; on the date already ticked alone: all
+//   Control- or Command-click  invert: every date flips
+function dayClick(all, ticked, day, mods, anchor) {
+  const m = mods || {};
+  const on = new Set(ticked || []);
+  const days = (all || []).slice();
+  if (!days.includes(day)) return { ticked: days.filter(d => on.has(d)), anchor: anchor || '' };
+  if (m.invert) return { ticked: days.filter(d => !on.has(d)), anchor: day };
+  if (m.alt) {
+    const alone = on.size === 1 && on.has(day);
+    return { ticked: alone ? days : [day], anchor: day };
+  }
+  const want = !on.has(day);
+  if (m.shift && anchor && days.includes(anchor)) {
+    const a = days.indexOf(anchor), b = days.indexOf(day);
+    for (const d of days.slice(Math.min(a, b), Math.max(a, b) + 1)) { if (want) on.add(d); else on.delete(d); }
+  } else if (want) on.add(day); else on.delete(day);
+  return { ticked: days.filter(d => on.has(d)), anchor: day };
+}
+
 // ── Auto-start (opt-in): every condition, or no countdown ───────────────────
 function autoStartOk(su, prefs, ctx) {
   const c = ctx || {};
