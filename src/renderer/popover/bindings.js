@@ -20,6 +20,18 @@ document.addEventListener('keydown', (e) => {
 
 window.ingesto.onIngestBusy((on) => { P.busy = !!on; });
 
+// Cards: the list main keeps, kept in step by its events.
+function upsertCard(v) {
+  if (!v || !v.path) return;
+  P.cards = P.cards.filter(c => c.path !== v.path).concat([v]);
+}
+window.ingesto.onCardInserted((v) => { upsertCard(v); if (P.screen === 'idle') renderIdle(); });
+window.ingesto.onCardGone((p) => {
+  P.cards = P.cards.filter(c => c.path !== p);
+  if (P.screen === 'idle') renderIdle();
+});
+window.ingesto.cardsCurrent().then((list) => { (list || []).forEach(upsertCard); if (P.screen === 'idle') renderIdle(); }).catch(() => {});
+
 showScreen('idle');
 new ResizeObserver(() => reportHeight()).observe(document.getElementById('panel'));
 reportHeight();

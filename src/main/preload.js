@@ -124,6 +124,11 @@ Object.assign(ingestoAPI, {
   ingestRunning:        ()              => ipcRenderer.invoke('ingest-running'),
   onPopoverShown:       (cb)            => subscribe('popover-shown', (_, d) => cb(d)),
   onIngestBusy:         (cb)            => subscribe('ingest-busy', (_, on) => cb(on)),
+  cardsCurrent:         ()              => ipcRenderer.invoke('cards-current'),
+  onCardInserted:       (cb)            => subscribe('card-inserted', (_, v) => cb(v)),
+  onCardGone:           (cb)            => subscribe('card-gone', (_, p) => cb(p)),
+  offloadPrefsLoad:     ()              => ipcRenderer.invoke('offload-prefs-load'),
+  offloadPrefsSave:     (p)             => ipcRenderer.invoke('offload-prefs-save', p),
 });
 
 // main.js always creates the window with contextIsolation: true, so the API

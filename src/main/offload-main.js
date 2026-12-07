@@ -15,9 +15,14 @@
 //   sendPopover(channel, data)
 'use strict';
 
+const os = require('os');
 const path = require('path');
 const { app, ipcMain } = require('electron');
 const tray = require('./tray');
+const cardWatch = require('./card-watch');
+const offloadPrefs = require('./offload-prefs');
+const { getMountedVolumes } = require('./volumes');
+const { detectCamera } = require('./camera-detect');
 const { MODE, modeVerifiesContents } = require('../shared/modes');
 const { overallProgress } = require('../shared/offload-run');
 
@@ -35,12 +40,54 @@ function init(c) {
   ipcMain.on('popover-hide', () => tray.hidePopover());
   ipcMain.handle('open-full-window', async () => { openFull(); return true; });
   ipcMain.handle('ingest-running', async () => !!run);
+  // Cards and settings.
+  ipcMain.handle('cards-current', async () => cardWatch.current());
+  ipcMain.handle('offload-prefs-load', async () => prefs());
+  ipcMain.handle('offload-prefs-save', async (_, p) => withDefaults(offloadPrefs.save(userData(), p)));
+}
+
+function userData() { return app.getPath('userData'); }
+// The saved settings, with the operator name defaulting to the account name.
+function withDefaults(p) {
+  let user = '';
+  try { user = os.userInfo().username || ''; } catch (_) {}
+  return Object.assign({}, p, { operatorDefault: user });
+}
+function prefs() { return withDefaults(offloadPrefs.load(userData())); }
+
+// ── Cards ───────────────────────────────────────────────────────────────────
+// volumes.js skips the camera detection on system volumes, which is what a
+// card in the built-in slot is to it; done here for the cards it lets through.
+function enrichCard(v) {
+  if (v.camera || !v.isSystem) return v;
+  let camera = null;
+  try { camera = detectCamera(v.path) || null; } catch (_) {}
+  return Object.assign({}, v, { camera });
+}
+function onCard(v) {
+  sendPopover('card-inserted', v);
+  tray.setCardPresent(cardWatch.current().length > 0);
+  // During an ingest the panel only lists the new card; it opens on its own
+  // only when nothing runs.
+  if (!run && prefs().autoOpen) tray.showPopover('card');
+}
+function onGone(p) {
+  sendPopover('card-gone', p);
+  tray.setCardPresent(cardWatch.current().length > 0);
+}
+// After a mount event. Once more a moment later: right after the mount point
+// appears, the card may not answer yet, and it would then be missed.
+function volumesChanged() {
+  cardWatch.refresh();
+  setTimeout(() => cardWatch.refresh(), 1500);
 }
 
 function ready() {
   tray.createTray({ onOpenFull: openFull, onQuit: () => app.quit(), preload: path.join(__dirname, 'preload.js') });
   // For screenshots and checks by hand: open the panel at launch.
   if (process.argv.includes('--show-panel')) tray.showPopover('launch');
+  cardWatch.start({ getVolumes: getMountedVolumes, onCard, onGone, enrich: enrichCard })
+    .then(() => tray.setCardPresent(cardWatch.current().length > 0)).catch(() => {});
 }
 
 function showPanel(reason) { tray.showPopover(reason); }
@@ -104,4 +151,5 @@ function runEnded() {
   sendPopover('ingest-busy', false);
 }
 
-module.exports = { init, ready, showPanel, sendPopover, openFull, fullWindowClosed, runStarted, relay, runEnded, isRunning: () => !!run };
+module.exports = { init, ready, showPanel, sendPopover, openFull, fullWindowClosed, runStarted, relay, runEnded,
+  volumesChanged, isRunning: () => !!run };

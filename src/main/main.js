@@ -401,7 +401,8 @@ ipcMain.handle('save-prefs', async (_, p) => { savePrefs(p); return true; });
 // (heavier) PowerShell-based scan when the actual set of letters changed.
 let _volWatchTimer = null;
 function startVolumeWatch() {
-  const notify = () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('volumes-changed'); };
+  // Offload: card-watch also looks at every mount event (the full window keeps its own message).
+  const notify = () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('volumes-changed'); offload.volumesChanged(); };
   const debounced = (() => { let t=null; return () => { clearTimeout(t); t=setTimeout(notify, 350); }; })();
 
   if (process.platform === 'darwin') {

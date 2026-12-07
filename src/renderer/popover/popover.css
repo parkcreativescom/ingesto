@@ -43,3 +43,14 @@ button{font-family:inherit;}
 .empty{text-align:center;padding:var(--s5) var(--s4) calc(var(--s5) + var(--s2));}
 .empty h1{font-family:var(--font-display);font-weight:700;font-size:var(--t-xl);margin-bottom:var(--s2);}
 .empty p{color:var(--text3);font-size:var(--t-sm);line-height:1.5;}
+
+/* idle: the cards mounted now */
+.sec-label{font-size:var(--t-xs);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--text3);margin-bottom:var(--s2);}
+.card-row{width:100%;display:flex;align-items:center;gap:var(--s3);padding:var(--s3);margin-bottom:var(--s2);text-align:left;
+  background:var(--bg2);border:1px solid var(--border);border-radius:var(--r);color:var(--text);cursor:pointer;}
+.card-row:hover{border-color:var(--border2);background:var(--bg3);}
+.card-row:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+.card-main{flex:1;min-width:0;}
+.card-name{font-family:var(--font-display);font-weight:700;font-size:var(--t-lg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.card-facts{font-size:var(--t-sm);color:var(--text2);margin-top:2px;}
+.card-go{font-size:var(--t-sm);font-weight:600;color:var(--accent);}
