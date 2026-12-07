@@ -307,6 +307,53 @@ console.log('\na real quarantined copy is still cleaned up by the retry');
   ok(fs.existsSync(path.join(leaf, 'BAD.MOV')), 'the good copy is in its place');
 }
 
+// Offload: {roll} numbers a card exactly as {counter} does, so the guard that
+// keeps the counter in the card's own folder keeps the roll there too.
+console.log('\nthe roll belongs to the card\'s own folder (PF-E5)');
+{
+  const roll = { shootDate: '20261206', dayNo: 3, camLetter: 'A', rollNo: 2 };
+  const card = fresh('c-roll'); mk(card, { 'CLIP.MOV': 'x' });
+  const dLeaf = fresh('d-roll-leaf'), dSub = fresh('d-roll-sub'), dCnt = fresh('d-roll-cnt');
+  const r1 = (await run(card, dLeaf, { folderTemplate: '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}' }, roll))[0];
+  ok(r1.success === true && r1.relFolder === '20261206_Day03/Camera_Media/A_CAM/A002',
+     '{roll} in the last level is accepted (' + (r1.relFolder || r1.refusalCode) + ')');
+  const r2 = (await run(card, dSub, { folderTemplate: '{shootdate}/{roll}/{cardname}' }, roll))[0];
+  ok(r2.success === false && r2.refusalCode === 'PF-E5', '{roll} on a subfolder level is refused (' + r2.refusalCode + ')');
+  const r3 = (await run(card, dCnt, { folderTemplate: '{counter}/{cardname}' }, roll))[0];
+  ok(r3.success === false && r3.refusalCode === 'PF-E5', 'and {counter} there still is (' + r3.refusalCode + ')');
+  ok(fs.readdirSync(dSub).length === 0 && fs.readdirSync(dCnt).length === 0, 'neither refused run wrote anything');
+}
+
+// Offload: a day or roll token with no value leaves a wrong but valid folder
+// ("Day03", "20261206_Day", a leaf with no roll), so it is refused by name.
+console.log('\na day or roll token with no value is refused (PF-E13)');
+{
+  const CAM = '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}';
+  const full = { shootDate: '20261206', dayNo: 3, camLetter: 'A', rollNo: 2 };
+  const card = fresh('c-unfilled'); mk(card, { 'CLIP.MOV': 'x' });
+  const cases = [
+    [CAM, { ...full, shootDate: '' }, '{shootdate}', 'no shooting date'],
+    [CAM, { ...full, dayNo: '' }, '{day}', 'no day number'],
+    [CAM, { ...full, shootDate: '2026126' }, '{shootdate}', 'a shooting date of the wrong shape'],
+    ['{roll}_{cardname}', { ...full, camLetter: '' }, '{roll}', 'no camera letter, with other text in the leaf'],
+    ['{roll}_{cardname}', { ...full, rollNo: '' }, '{roll}', 'no roll number, with other text in the leaf'],
+    ['{cam}_CAM/{roll}', { ...full, camLetter: 'AB' }, '{cam}', 'a camera letter of two letters'],
+  ];
+  for (const [tpl, src, tok, label] of cases) {
+    const d = fresh('d-unfilled');
+    const r = (await run(card, d, { folderTemplate: tpl }, src))[0];
+    ok(r.success === false && r.refusalCode === 'PF-E13' && fs.readdirSync(d).length === 0,
+       label + ': refused, nothing written (' + (r.refusalCode || r.relFolder) + ')');
+    ok(r.refusalData && Array.isArray(r.refusalData.tokens) && r.refusalData.tokens.includes(tok), label + ': names ' + tok);
+  }
+  const dOk = fresh('d-filled');
+  const rOk = (await run(card, dOk, { folderTemplate: CAM }, full))[0];
+  ok(rOk.success === true && rOk.relFolder === '20261206_Day03/Camera_Media/A_CAM/A002', 'every value given: copied');
+  const dUp = fresh('d-upstream');
+  const rUp = (await run(card, dUp, { folderTemplate: '{counter}_{cardname}' }, {}))[0];
+  ok(rUp.success === true, 'a template without these tokens needs none of the values');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) {}
 process.exit(fail ? 1 : 0);

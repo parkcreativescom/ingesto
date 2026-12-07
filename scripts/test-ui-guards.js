@@ -932,6 +932,26 @@ console.log('\na folder dropped from the file manager goes to the column it was 
   }
 }
 
+// Offload: PF-R5 asks the shared templateHasCardToken, so {roll} on a
+// subfolder level is refused like {counter}, and the message names it.
+console.log('\nthe window keeps the roll in the card\'s own folder (PF-R5)');
+{
+  const shared = require('../src/shared/folder-names');
+  let tpl = '';
+  const ctx = vm.createContext({ S: { sources: [], dests: [] }, window: { IngestoShared: shared },
+    buildTplStr: () => tpl, tplSegments: (t) => shared.templateSegments(t),
+    esc: (x) => String(x), pfEditTemplate() {}, buildFileFilterOptions: () => null, folderKey: (x) => x,
+    MAX_FOLDER_DEPTH: shared.MAX_FOLDER_DEPTH });
+  vm.runInContext(extractFn(REND, 'preflightIngest'), ctx);
+  const pf = (t) => { tpl = t; return ctx.preflightIngest(); };
+  const rRoll = pf('{shootdate}/{roll}/{cardname}');
+  ok(rRoll && rRoll.code === 'PF-R5' && /\{roll\}/.test(rRoll.cause), '{roll} on a subfolder level is refused, and named');
+  const rCnt = pf('{shootdate}/{counter}/{cardname}');
+  ok(rCnt && rCnt.code === 'PF-R5' && /\{counter\}/.test(rCnt.cause), '{counter} there still is');
+  ok(pf('{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}') === null, '{roll} in the last level passes');
+  ok(pf('{YY}{MM}{DD}/{counter}_{cardname}') === null, 'and so does {counter}');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
 })();

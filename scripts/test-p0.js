@@ -70,6 +70,7 @@ vm.runInContext([
   extractFn('isoSec'),
   extractFn('xmlEsc'),
   extractConst('CLOCK_TOKENS'),
+  extractConst('FIXED_TOKENS'),   // Offload: the matcher's fixed-width tokens
   extractFn('makeCounterMatcher'),
   extractFn('isAppleDouble'),
   // 2.6.0: a template can carry "/" and buildFolderName is the LAST level of

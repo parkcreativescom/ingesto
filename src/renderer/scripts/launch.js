@@ -236,13 +236,17 @@ function preflightIngest(){
   //     or a camera instead, and the counter scan, the collision check and the
   //     report would all describe something other than the cards.
   { const segs=tplSegments(buildTplStr());
-    if(segs.slice(0,-1).some(x=>x.includes('{counter}'))){
+    // Offload: {roll} numbers cards too; the shared test answers for both,
+    // and the message names the token found.
+    const lvl=segs.slice(0,-1).find(x=>window.IngestoShared.templateHasCardToken(x));
+    if(lvl!==undefined){
+      const tok=lvl.includes('{counter}')?'{counter}':'{roll}';
       return { code:'PF-R5', kind:'block', lead:NOTHING,
         title:['The counter is not',"in the card's folder"],
-        cause:`${m('{counter}')} sits on a subfolder level. It numbers cards, not days or cameras: `+
+        cause:`${m(tok)} sits on a subfolder level. It numbers cards, not days or cameras: `+
               `on a shared level it would give every card of the day the same number.`,
         action:`Move it after the last ${m('/')}, into the <span class="g">green</span> part.`,
-        buttons:[EDIT('{counter}'), CANCEL] };
+        buttons:[EDIT(tok), CANCEL] };
     }
   }
   // 2. A destination that IS the source card, or lives inside it.

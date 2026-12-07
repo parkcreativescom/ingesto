@@ -51,6 +51,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
 const eng = vm.createContext({ console });
 vm.runInContext([
   extractConst(SHARED, 'CLOCK_TOKENS',      'src/shared'),
+  extractConst(SHARED, 'FIXED_TOKENS',      'src/shared'),   // Offload: the matcher's fixed-width tokens
   extractFn(SHARED, 'asciiFold', 'src/shared'),
   extractFn(SHARED, 'resolveTemplateVars', 'src/shared'),
   extractFn(SHARED, 'cleanSegment',        'src/shared'),
@@ -58,6 +59,8 @@ vm.runInContext([
   extractFn(SHARED, 'buildFolderName',     'src/shared'),
   extractFn(SHARED, 'templateSegments',    'src/shared'),
   extractFn(SHARED, 'makeCounterMatcher',  'src/shared'),
+  extractFn(SHARED, 'makeRollMatcher',     'src/shared'),   // Offload
+  extractFn(SHARED, 'templateUnfilledTokens', 'src/shared'),   // Offload
 ].join('\n'), eng);
 
 // ── The interface side ──────────────────────────────────────────────────────
@@ -117,6 +120,10 @@ const TEMPLATES = [
   '{pp}/{counter}_{cardname}',
   '{camera}_{pp}_{counter}',
   '{counter}_{operator}_{camera}_{pp}',
+  // Offload: the panel's tokens. The window has no field for them, so both
+  // sides resolve them to nothing, and must agree on that too.
+  '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}',
+  '{shootdate}_Day{day}/Sound_Media/{roll}_{cardname}',
 ];
 
 console.log('\nengine and interface resolve the same template to the same path');
@@ -223,9 +230,12 @@ console.log('\nevery variable the engine resolves survives the round trip');
   // folder for "{pp}_{counter}" is just "007": the matcher would answer 7
   // whether or not it knows the token, and a variable missing from its VAR set
   // would sail through the very test written to catch it.
-  const CARD = { counter: '007', name: 'A001', cameraman: 'noar', camera: 'FX6', pp: 'SLog3' };
+  // Offload: and the panel's day and roll fields carry one as well.
+  const CARD = { counter: '007', name: 'A001', cameraman: 'noar', camera: 'FX6', pp: 'SLog3',
+                 shootDate: '20261206', dayNo: 3, camLetter: 'A', rollNo: 2 };
   // `const` inside a vm context is not a property of the sandbox — read it out.
-  const CLOCK_WIDTHS = vm.runInContext('CLOCK_TOKENS', eng);
+  // Offload: FIXED_TOKENS, the clock plus the day and camera tokens.
+  const CLOCK_WIDTHS = vm.runInContext('FIXED_TOKENS', eng);
   ok(tokens.length >= 9, `the variable list was derived from the source (${tokens.length} besides {counter})`);
   for (const t of tokens) {
     // The glued forms are the ones where the token's WIDTH decides the answer:
@@ -234,13 +244,59 @@ console.log('\nevery variable the engine resolves survives the round trip');
     // variables, which have a width — a card name or a camera glued to the
     // counter is genuinely ambiguous ("A0011"), and main.js keeps the looser
     // pattern there on purpose: over-reading is annoying, missing a card is not.
-    const glued = CLOCK_WIDTHS[t] ? [`${t}{counter}`, `{counter}${t}`] : [];
+    // Offload: only a FIXED width: {day} is 2 or 3 digits, so "03123" has no
+    // single reading and is left out like a card name.
+    const glued = CLOCK_WIDTHS[t] && !/\{\d+,\d*\}/.test(CLOCK_WIDTHS[t]) ? [`${t}{counter}`, `{counter}${t}`] : [];
     for (const tpl of [`${t}_{counter}`, `{counter}_${t}`, `${t}_{counter}_{cardname}`, ...glued]) {
       const name = eng.buildFolderName(tpl, CARD, CLOCK);
       const got  = eng.makeCounterMatcher(tpl).extract(name);
       ok(got === 7, `${tpl} → "${name}" → counter ${got === 7 ? '7' : String(got) + ' (expected 7)'}`);
     }
   }
+}
+
+// -- Offload: the roll, read back --
+// The roll counter reads the letter and the number back out of the folder
+// names, with a pattern built from the same template. Same rule as above:
+// done for real, on the names the resolver builds.
+console.log('\nthe roll survives the round trip');
+{
+  const CARD = { counter: '007', name: 'A001', cameraman: 'noar', camera: 'FX6', pp: 'SLog3',
+                 shootDate: '20261206', dayNo: 3, camLetter: 'A', rollNo: 2 };
+  ok(eng.buildFolderSegments('{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}', CARD, CLOCK).join('/') ===
+     '20261206_Day03/Camera_Media/A_CAM/A002', 'the camera template gives 20261206_Day03/Camera_Media/A_CAM/A002');
+  ok(eng.buildFolderSegments('{shootdate}_Day{day}/Sound_Media/{roll}', { ...CARD, camLetter: 'S', rollNo: 1003, dayNo: 120 }, CLOCK).join('/') ===
+     '20261206_Day120/Sound_Media/S1003', 'past 999 the roll and past 99 the day grow a digit');
+  ok(eng.buildFolderSegments('{shootdate}_{day}_{cam}_{roll}', { ...CARD, shootDate: '2026-12-06' }, CLOCK).join('/') === '20261206_03_A_A002',
+     'a shooting date written YYYY-MM-DD gives the same folder');
+  for (const [label, bad] of [['no date', { shootDate: '' }], ['a short date', { shootDate: '2026126' }],
+                              ['two letters', { camLetter: 'AB' }], ['a digit for a letter', { camLetter: '1' }],
+                              ['no roll number', { rollNo: '' }], ['no day number', { dayNo: null }]]) {
+    const name = eng.buildFolderSegments('{shootdate}_{day}_{cam}_{roll}', { ...CARD, ...bad }, CLOCK).join('/');
+    ok(!/undefined|null|NaN/.test(name) && name !== '20261206_03_A_A002', `${label} resolves its tokens to nothing ("${name}")`);
+  }
+  for (const tpl of ['{roll}', '{cam}_{roll}', '{shootdate}_{roll}', '{roll}_{cardname}', '{shootdate}{roll}',
+                     '{roll}_{counter}', '{counter}_{roll}', 'X/{day}/{roll}', '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}']) {
+    const name = eng.buildFolderName(tpl, CARD, CLOCK);
+    const r = eng.makeRollMatcher(tpl).extract(name);
+    ok(r && r.letter === 'A' && r.n === 2, `${tpl} -> "${name}" -> roll ${r ? r.letter + r.n : 'null'}`);
+  }
+  // The full window has no field for them. Left empty, they build a folder no
+  // pattern reads back ("Day/A_CAM/007"), so the engine refuses them by name
+  // (PF-E13): every one of them has to be caught.
+  const EMPTY = { counter: '007', name: 'A001', cameraman: 'noar', camera: 'FX6', pp: 'SLog3' };
+  for (const [tpl, want] of [['{shootdate}_{counter}', '{shootdate}'], ['{day}_{counter}_{cardname}', '{day}'], ['{cam}_{counter}', '{cam}'],
+                             ['{counter}_{roll}', '{roll}'], ['Day{day}/{cam}_CAM/{counter}', '{day},{cam}']]) {
+    const got = eng.templateUnfilledTokens(tpl, EMPTY, CLOCK).join(',');
+    ok(got === want, `left empty, ${tpl} is refused for ${got || 'nothing'}`);
+  }
+  ok(eng.templateUnfilledTokens('{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}', CARD, CLOCK).length === 0,
+     'every value given, nothing is refused');
+  const only = eng.makeCounterMatcher('{roll}').extract(eng.buildFolderName('{roll}', CARD, CLOCK));
+  ok(only === 2, 'with no {counter}, the counter matcher reads the roll number (' + only + ')');
+  ok(eng.makeRollMatcher('{counter}_{cardname}').extract('001_A001') === null, 'a template with no {roll} reads no roll');
+  ok(eng.makeRollMatcher('{roll}').extract('A_CAM') === null && eng.makeRollMatcher('{roll}').extract('Camera_Media') === null,
+     'a camera folder is not a roll');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

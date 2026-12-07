@@ -51,6 +51,11 @@ function init(c) {
 
 
   // -- rolls (phase 4) --
+  // The highest roll per letter on these destinations (next() stays here:
+  // a function does not cross IPC), and the folder a roll would collide with.
+  const rolls = require('./counter-scan');
+  ipcMain.handle('scan-rolls', async (_, destPaths, template) => ({ byLetter: rolls.scanRollsInDests(destPaths, template).byLetter }));
+  ipcMain.handle('check-roll-collision', async (_, destPaths, letter, n, template) => rolls.findRollCollision(destPaths, letter, n, template));
 
 
   // -- projects (phase 5) --

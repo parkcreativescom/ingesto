@@ -56,6 +56,7 @@ vm.runInContext([
   extractFn('templateSegments'),
   extractFn('makeCounterMatcher'),
   extractConst('CLOCK_TOKENS'),
+  extractConst('FIXED_TOKENS'),   // Offload: the matcher's fixed-width tokens
   extractFn('structuralLevelPatterns'),
   extractFn('isSafeFolderName'),
 ].join('\n'), ctx);
@@ -606,6 +607,35 @@ const opts = (extra) => ({ mode: 'slow', writeSentinel: false, writeChecksum: tr
        'the counter restarts at 001 (next ' + moved.next + ') — and the new name differs, so nothing is overwritten');
     ok(await call('check-counter-collision', [dst], [1], '{YYYY}_{counter}_{cardname}') === null,
        'and the collision check agrees: "2026_001_A003" does not clash with "26_001_A001"');
+  }
+
+  // Offload: the panel's template, a day folder, a media folder, a camera
+  // folder and the roll, built by the engine from the fields the panel sends.
+  console.log('\nthe roll template (Offload)');
+  {
+    const card = fresh('cardRoll'), dst = fresh('dstRoll');
+    mk(card, { 'PRIVATE/M4ROOT/CLIP/C0001.MP4': 'clip', 'PRIVATE/M4ROOT/MEDIAPRO.XML': 'xml' });
+    const tpl = '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}';
+    const src = { name: 'NO NAME', path: card, counter: '001', cameraman: 'noar', camera: 'FX3',
+                  shootDate: '20261206', dayNo: 3, camLetter: 'A', rollNo: 2 };
+    const R = await call('start-copy', { sources: [src], destinations: [{ name: 'D', path: dst }],
+      options: opts({ folderTemplate: tpl }) });
+    const leaf = path.join(dst, '20261206_Day03', 'Camera_Media', 'A_CAM', 'A002');
+    ok(R[0].success === true, 'the ingest succeeds');
+    ok(R[0].relFolder === '20261206_Day03/Camera_Media/A_CAM/A002',
+       'into 20261206_Day03/Camera_Media/A_CAM/A002 (' + R[0].relFolder + ')');
+    ok(fs.existsSync(path.join(leaf, 'PRIVATE', 'M4ROOT', 'CLIP', 'C0001.MP4')), 'the card\'s own tree is inside the roll');
+    const scan = await call('scan-dest-counter-full', [dst], tpl);
+    ok(scan.max === 2 && scan.next === 3, 'the global counter reads the roll number, not the day or the camera (next ' + scan.next + ')');
+    const hit = await call('check-counter-collision', [dst], [2], tpl);
+    ok(hit && hit.folder === '20261206_Day03/Camera_Media/A_CAM/A002', 'and the counter collision check finds the roll');
+    const again = await call('start-copy', { sources: [src], destinations: [{ name: 'D', path: dst }],
+      options: opts({ folderTemplate: tpl }) });
+    ok(again[0].success === false && again[0].refusalCode === 'PF-E9', 'the same roll a second time is refused (' + again[0].refusalCode + ')');
+    const noLetter = await call('start-copy', { sources: [{ ...src, camLetter: '' }], destinations: [{ name: 'D', path: dst }],
+      options: opts({ folderTemplate: tpl }) });
+    ok(noLetter[0].success === false && noLetter[0].refusalCode === 'PF-E13',
+       'a roll with no camera letter is refused by name (' + noLetter[0].refusalCode + ')');
   }
 
   console.log(`\n${pass} passed, ${fail} failed${skip ? `, ${skip} skipped` : ''}`);

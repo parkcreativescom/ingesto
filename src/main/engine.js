@@ -198,6 +198,13 @@ function refuseBeforeStart(run) {
     // is then written INTO that folder, mixed together, tomorrow's over
     // today's. Without a "/" this is an empty name, refused by guard 1; the
     // "/" must not make it legal.
+    // Offload: a day or roll token with no value does not always empty its
+    // level ("{shootdate}_Day{day}" still gives "Day"), so the guards below
+    // would pass a wrong but valid folder. Refused by name.
+    const unfilled = resume ? [] : folderNames.templateUnfilledTokens(options.folderTemplate, source, tplNow);
+    if (unfilled.length) {
+      return abort('PF-E13', `The folder template uses ${unfilled.join(', ')}, but this card has no valid value for it (shooting date, day number, camera letter or roll number), so it would be written into a wrong folder. Nothing was written.`, { card: source.name, tokens: unfilled });
+    }
     if (!resume && !cleanSegment(resolveTemplateVars(templateLeaf(options.folderTemplate), source, tplNow))) {
       return abort('PF-E2', 'The last level of the folder template, the card\'s own folder, resolved to nothing, so the card would be written into the subfolder it shares with every other card. Nothing was written.', { card: source.name, shared: folderSegs.join('/') });
     }
@@ -217,7 +224,8 @@ function refuseBeforeStart(run) {
     // collision check, the counter scan and the report would all describe
     // something other than the cards.
     const tplSegs = templateSegments(options.folderTemplate);
-    if (!resume && tplSegs.slice(0, -1).some(t => t.includes('{counter}'))) {
+    // Offload: {roll} numbers cards as {counter} does (one level asked alone is its own leaf).
+    if (!resume && tplSegs.slice(0, -1).some(t => folderNames.templateHasCardToken(t))) {
       return abort('PF-E5', 'The counter is in a subfolder level of the template. It must be part of the card\'s own folder, the last level, after the final "/". Nothing was written.', { card: source.name });
     }
   }

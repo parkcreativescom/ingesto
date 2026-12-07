@@ -135,6 +135,8 @@ Object.assign(ingestoAPI, {
 
 
   // -- rolls (phase 4) --
+  scanRolls:            (paths, tpl)    => ipcRenderer.invoke('scan-rolls', paths, tpl),
+  checkRollCollision:   (paths, letter, n, tpl) => ipcRenderer.invoke('check-roll-collision', paths, letter, n, tpl),
 
 
   // -- projects (phase 5) --

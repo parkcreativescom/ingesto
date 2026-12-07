@@ -43,7 +43,8 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
 
 // ── Engine ────────────────────────────────────────────────────────────────
 const eng = vm.createContext({ console });
-vm.runInContext([extractConst(SHARED, 'CLOCK_TOKENS'), 'asciiFold', 'resolveTemplateVars', 'cleanSegment', 'buildFolderSegments',
+// Offload: FIXED_TOKENS added, makeCounterMatcher reads it.
+vm.runInContext([extractConst(SHARED, 'CLOCK_TOKENS'), extractConst(SHARED, 'FIXED_TOKENS'), 'asciiFold', 'resolveTemplateVars', 'cleanSegment', 'buildFolderSegments',
   'templateSegments', 'makeCounterMatcher'].map(n => n.startsWith('const') ? n : extractFn(SHARED, n)).join('\n'), eng);
 
 // ── Interface ─────────────────────────────────────────────────────────────

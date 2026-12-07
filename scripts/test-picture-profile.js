@@ -56,6 +56,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
 const eng = vm.createContext({ console });
 vm.runInContext([
   extractConst(SHARED, 'CLOCK_TOKENS',      'src/shared'),
+  extractConst(SHARED, 'FIXED_TOKENS',      'src/shared'),   // Offload: the matcher's fixed-width tokens
   extractFn(SHARED, 'asciiFold', 'src/shared'),
   extractFn(SHARED, 'resolveTemplateVars', 'src/shared'),
   extractFn(SHARED, 'cleanSegment',        'src/shared'),
