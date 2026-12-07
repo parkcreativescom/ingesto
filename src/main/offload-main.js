@@ -44,6 +44,20 @@ function init(c) {
   ipcMain.handle('cards-current', async () => cardWatch.current());
   ipcMain.handle('offload-prefs-load', async () => prefs());
   ipcMain.handle('offload-prefs-save', async (_, p) => withDefaults(offloadPrefs.save(userData(), p)));
+
+  // -- card days (phase 3) --
+
+
+  // -- rolls (phase 4) --
+
+
+  // -- projects (phase 5) --
+
+
+  // -- reports (phase 7b) --
+
+
+  // -- end of the panel's IPC --
 }
 
 function userData() { return app.getPath('userData'); }

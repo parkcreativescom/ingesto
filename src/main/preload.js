@@ -129,6 +129,20 @@ Object.assign(ingestoAPI, {
   onCardGone:           (cb)            => subscribe('card-gone', (_, p) => cb(p)),
   offloadPrefsLoad:     ()              => ipcRenderer.invoke('offload-prefs-load'),
   offloadPrefsSave:     (p)             => ipcRenderer.invoke('offload-prefs-save', p),
+
+  // -- card days (phase 3) --
+
+
+  // -- rolls (phase 4) --
+
+
+  // -- projects (phase 5) --
+
+
+  // -- reports (phase 7b) --
+
+
+  // -- end of the panel's calls --
 });
 
 // main.js always creates the window with contextIsolation: true, so the API
