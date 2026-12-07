@@ -20,7 +20,8 @@
 // function knows: no figure is better than a wrong one.
 'use strict';
 
-const VIDEO_EXT = new Set(['mxf', 'mp4', 'mov', 'braw', 'crm', 'mts', 'm2ts', 'avi', 'mkv', 'm4v', 'mpg', 'insv', '360']);
+// Offload: one list of clip extensions, shared with the day filter (src/shared/days.js).
+const { VIDEO_EXT } = require('../shared/days');
 const FRAME_EXT = new Set(['ari', 'arx']);
 const PROXY_DIRS = new Set(['sub', 'proxy', 'proxies']);
 const DNG_MIN_FRAMES = 24;
