@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<!--
+  Offload, a fork of ingesto (Copyright (C) 2026 Just Edit).
+  Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
+
+  The menu bar panel. Same rules as index.html: everything comes from this
+  folder and ../shared, nothing is fetched, and the markup holds no code (every
+  handler is bound in popover/bindings.js).
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
+               img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'none'; form-action 'none';
+               base-uri 'none'; frame-src 'none'; object-src 'none'">
+<title>Offload</title>
+<link rel="stylesheet" href="popover/popover.css">
+<script src="../shared/folder-names.js"></script>
+<script src="../shared/modes.js"></script>
+<script src="../shared/offload-run.js"></script>
+</head>
+<body>
+<div id="panel">
+  <header class="hd">
+    <div class="brand">Offload</div>
+    <div class="hd-actions">
+      <button id="btn-settings" class="icon-btn" type="button" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.6 1h2.8l.4 1.9 1.2.6 1.7-1 2 2-1 1.7.5 1.2 1.8.4v2.8l-1.8.4-.5 1.2 1 1.7-2 2-1.7-1-1.2.5-.4 1.9H6.6l-.4-1.9-1.2-.5-1.7 1-2-2 1-1.7-.5-1.2L0 9.4V6.6l1.8-.4.5-1.2-1-1.7 2-2 1.7 1 1.2-.6zM8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <section id="scr-idle" class="screen" data-screen="idle">
+    <div id="idle-cards"></div>
+    <div id="idle-empty" class="empty">
+      <h1>Insert a card</h1>
+      <p>This panel opens by itself when a camera card is mounted.</p>
+    </div>
+  </section>
+</div>
+<script src="popover/state.js"></script>
+<script src="popover/screens.js"></script>
+<script src="popover/bindings.js"></script>
+</body>
+</html>

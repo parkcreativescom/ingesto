@@ -112,6 +112,20 @@ const ingestoAPI = {
   }
 };
 
+// Offload: the menu bar panel's own calls, in one block so upstream merges
+// touch nothing above. Inline because a sandboxed preload cannot require a
+// file of its own.
+Object.assign(ingestoAPI, {
+  popoverRendered:      ()              => ipcRenderer.send('popover-rendered'),
+  popoverResize:        (h)             => ipcRenderer.send('popover-resize', h),
+  popoverHold:          (on)            => ipcRenderer.send('popover-hold', !!on),
+  popoverHide:          ()              => ipcRenderer.send('popover-hide'),
+  openFullWindow:       ()              => ipcRenderer.invoke('open-full-window'),
+  ingestRunning:        ()              => ipcRenderer.invoke('ingest-running'),
+  onPopoverShown:       (cb)            => subscribe('popover-shown', (_, d) => cb(d)),
+  onIngestBusy:         (cb)            => subscribe('ingest-busy', (_, on) => cb(on)),
+});
+
 // main.js always creates the window with contextIsolation: true, so the API
 // goes through contextBridge. The other branch is a fallback for a window
 // created without isolation, where contextBridge is not available.

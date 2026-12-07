@@ -82,15 +82,58 @@ function loadMain(opts = {}) {
   const sent = [];                           // every message sent to the window
   const userData = fresh('userData');
   const webContents = { send: (ch, payload) => sent.push({ ch, payload }), isDestroyed: () => false };
+  // Offload: stand-ins for what the menu bar front end uses (tray, windows,
+  // Dock, notifications), each keeping a record of what was done with it, so a
+  // test can run the ready path (opts.ready) and look at the result.
+  const made = { windows: [], trays: [], dock: [], notifications: [], appEvents: {}, menus: [] };
+  class FakeWindow {
+    constructor(o) {
+      this.opts = o || {}; this.visible = false; this.destroyed = false; this.events = {}; this.bounds = { x: 0, y: 0, width: (o && o.width) || 0, height: (o && o.height) || 0 };
+      const self = this;
+      this.webContents = { sent: [], send(ch, payload) { this.sent.push({ ch, payload }); }, isDestroyed: () => self.destroyed,
+        on() {}, once() {}, setWindowOpenHandler() {}, openDevTools() {} };
+      made.windows.push(this);
+    }
+    static getAllWindows() { return made.windows.filter(w => !w.destroyed); }
+    on(ev, fn) { (this.events[ev] = this.events[ev] || []).push(fn); return this; }
+    once(ev, fn) { return this.on(ev, fn); }
+    emit(ev, ...a) { for (const fn of (this.events[ev] || [])) fn(...a); }
+    loadFile(f) { this.file = f; return Promise.resolve(); }
+    show() { this.visible = true; } hide() { this.visible = false; } focus() {}
+    isVisible() { return this.visible; } isDestroyed() { return this.destroyed; } isMinimized() { return false; }
+    restore() {} minimize() {} maximize() {} unmaximize() {} isMaximized() { return false; }
+    close() { this.destroyed = true; this.emit('closed'); }
+    setSize(w, h) { this.bounds.width = w; this.bounds.height = h; } setPosition(x, y) { this.bounds.x = x; this.bounds.y = y; }
+    getBounds() { return Object.assign({}, this.bounds); }
+    setAlwaysOnTop(on) { this.alwaysOnTop = on; } setVisibleOnAllWorkspaces() {}
+  }
+  class FakeTray {
+    constructor(img) { this.image = img; this.title = ''; this.titles = []; this.events = {}; made.trays.push(this); }
+    on(ev, fn) { (this.events[ev] = this.events[ev] || []).push(fn); }
+    setToolTip() {} setImage(img) { this.image = img; } setTitle(t) { this.title = t; this.titles.push(t); }
+    getBounds() { return { x: 1200, y: 0, width: 24, height: 24 }; } popUpContextMenu(m) { made.menus.push(m); }
+  }
+  class FakeNotification {
+    constructor(o) { this.o = o; } show() { made.notifications.push(this.o); }
+    on() {} static isSupported() { return true; }
+  }
   const electron = {
-    app: { whenReady: () => new Promise(() => {}), on: () => {}, requestSingleInstanceLock: () => true, quit: () => {},
+    app: { whenReady: () => (opts.ready ? Promise.resolve() : new Promise(() => {})),
+           on: (ev, fn) => { (made.appEvents[ev] = made.appEvents[ev] || []).push(fn); },
+           requestSingleInstanceLock: () => true, quit: () => {},
            getVersion: () => opts.version || 'test', getPath: () => userData, getName: () => 'ingesto',
-           isPackaged: false, setAboutPanelOptions: () => {} },
-    BrowserWindow: class { static getAllWindows() { return []; } },
-    Menu: { setApplicationMenu: () => {}, buildFromTemplate: () => ({}) },
+           isPackaged: false, setAboutPanelOptions: () => {},
+           dock: { hide: () => made.dock.push('hide'), show: () => { made.dock.push('show'); return Promise.resolve(); } },
+           focus: () => {}, getLoginItemSettings: () => ({ openAtLogin: false }), setLoginItemSettings: () => {} },
+    BrowserWindow: FakeWindow,
+    Tray: FakeTray,
+    Notification: FakeNotification,
+    nativeImage: { createFromPath: (p) => ({ path: p, setTemplateImage() {}, isEmpty: () => false }) },
+    Menu: { setApplicationMenu: () => {}, buildFromTemplate: (t) => ({ items: t }) },
     ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; }, on: (ch, fn) => { handlers[ch] = fn; } },
     dialog: Object.assign({ showMessageBox: async () => ({ response: 1 }) }, opts.dialog || {}),
-    screen: {},
+    screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1440, height: 875 }, workArea: { x: 0, y: 25, width: 1440, height: 875 } }),
+              getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } }) },
     shell: { openPath: async () => {}, showItemInFolder: () => {}, openExternal: async () => {} },
     powerSaveBlocker: { start: () => 1, stop: () => {}, isStarted: () => false },
   };
@@ -101,7 +144,7 @@ function loadMain(opts = {}) {
     if (!handlers[ch]) throw new Error('no IPC handler for ' + ch);
     return handlers[ch]({ sender: webContents }, ...args);
   };
-  loaded = { call, handlers, sent, userData, electron };
+  loaded = { call, handlers, sent, userData, electron, made };   // Offload: made
   return loaded;
 }
 

@@ -1,0 +1,107 @@
+// Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
+//
+// The menu bar front end, seen from main.js. main.js calls into this file from
+// a handful of lines marked "// Offload:", and everything else the fork adds to
+// the main process starts here: the tray and its panel, the panel's IPC, and
+// the routing of a run's progress to the window that started it.
+//
+//   init(ctx)       at load, registers the panel's IPC. ctx = { createWindow,
+//                   getMainWindow, sendUI } from main.js
+//   ready()         in app.whenReady: tray, panel
+//   showPanel(why)  activate, second launch, a card inserted
+//   openFull()      the full ingesto window, with its Dock icon
+//   fullWindowClosed()
+//   runStarted(event, options, destinations) / relay(event, channel, data) / runEnded()
+//   sendPopover(channel, data)
+'use strict';
+
+const path = require('path');
+const { app, ipcMain } = require('electron');
+const tray = require('./tray');
+const { MODE, modeVerifiesContents } = require('../shared/modes');
+const { overallProgress } = require('../shared/offload-run');
+
+let ctx = { createWindow: () => {}, getMainWindow: () => null, sendUI: () => {} };
+let run = null;   // the ingest in progress: { plan, state, pct }
+
+const isMac = process.platform === 'darwin';
+
+function init(c) {
+  ctx = Object.assign(ctx, c || {});
+  // The panel's window plumbing. Fire and forget: nothing waits on them.
+  ipcMain.on('popover-rendered', () => tray.onRendered());
+  ipcMain.on('popover-resize', (_, h) => tray.onResize(h));
+  ipcMain.on('popover-hold', (_, on) => tray.setHold(on));
+  ipcMain.on('popover-hide', () => tray.hidePopover());
+  ipcMain.handle('open-full-window', async () => { openFull(); return true; });
+  ipcMain.handle('ingest-running', async () => !!run);
+}
+
+function ready() {
+  tray.createTray({ onOpenFull: openFull, onQuit: () => app.quit(), preload: path.join(__dirname, 'preload.js') });
+  // For screenshots and checks by hand: open the panel at launch.
+  if (process.argv.includes('--show-panel')) tray.showPopover('launch');
+}
+
+function showPanel(reason) { tray.showPopover(reason); }
+
+function sendPopover(channel, data) {
+  const p = tray.popover();
+  try { if (p && !p.webContents.isDestroyed()) p.webContents.send(channel, data); } catch (_) {}
+}
+
+// The full window is upstream's, unchanged. It has a Dock icon only while it
+// is open: a menu bar app has none, but a window without one cannot be found
+// again with Cmd+Tab or the Dock once it goes behind another app.
+function openFull() {
+  const w = ctx.getMainWindow();
+  if (w && !w.isDestroyed()) {
+    if (w.isMinimized()) w.restore();
+    w.show(); w.focus();
+    return;
+  }
+  if (isMac && app.dock) { try { app.dock.show(); } catch (_) {} }
+  ctx.createWindow();
+  try { if (app.focus) app.focus({ steal: true }); } catch (_) {}
+}
+function fullWindowClosed() {
+  if (isMac && app.dock) { try { app.dock.hide(); } catch (_) {} }
+}
+
+// ── The run ─────────────────────────────────────────────────────────────────
+// Either window can start an ingest (main.js allows one at a time). Its
+// progress and its result go to the window that started it and to no other:
+// the full window takes every 'copy-complete' it hears for its own run (it
+// counts it, writes its reports and shows its summary), so a run started from
+// the panel must never reach it.
+function runStarted(event, options, destinations) {
+  const o = options || {};
+  run = {
+    plan: {
+      destinations: Array.isArray(destinations) ? destinations.length : 1,
+      verifies: modeVerifiesContents(o.mode),
+      reread: o.mode === MODE.PRO && o.proDoubleRead === true,
+    },
+    state: {}, pct: -1, source: '',
+  };
+  tray.setBusy(true);
+  sendPopover('ingest-busy', true);
+}
+function relay(event, channel, data) {
+  const s = event && event.sender;
+  try { if (s && !(s.isDestroyed && s.isDestroyed())) s.send(channel, data); } catch (_) {}
+  if (channel === 'copy-progress' && run && data) {
+    // A new card of a batch starts its own queue.
+    const src = String(data.sourcePath || data.sourceName || '');
+    if (src !== run.source) { run.source = src; run.state = {}; }
+    const pct = Math.floor(100 * overallProgress(data, run.plan, run.state).fraction);
+    if (pct !== run.pct) { run.pct = pct; tray.setStatusText(' ' + pct + '%'); }
+  }
+}
+function runEnded() {
+  run = null;
+  tray.setBusy(false);
+  sendPopover('ingest-busy', false);
+}
+
+module.exports = { init, ready, showPanel, sendPopover, openFull, fullWindowClosed, runStarted, relay, runEnded, isRunning: () => !!run };

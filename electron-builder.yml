@@ -23,6 +23,8 @@ files:
   - build-resources/*.ico
   - build-resources/*.icns
   - build-resources/*.plist
+  # Offload: the menu bar icons (tray.js loads them at run time)
+  - build-resources/tray*.png
   - "LICENSE"
 
 # Apple notarization, run as a hook rather than through electron-builder's own
@@ -44,6 +46,10 @@ mac:
     - "!**/node_modules/koffi/build/koffi/!(darwin_arm64)/**"
   category: public.app-category.photography
   icon: build-resources/icon.icns
+  # Offload: a menu bar app, no Dock icon at launch (the full window shows one
+  # while it is open, see src/main/offload-main.js).
+  extendInfo:
+    LSUIElement: true
   hardenedRuntime: true
   gatekeeperAssess: false
   entitlements: build-resources/entitlements.mac.plist

@@ -1,0 +1,45 @@
+/* Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE. */
+/* The menu bar panel. Tokens mirror the :root of ../styles.css, so the panel
+   and the full window share one palette and one display face. */
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+--bg:#0e0f13; --bg2:#121318; --bg3:#16181d; --bg4:#1b1d24;
+--border:rgba(255,255,255,.07); --border2:rgba(255,255,255,.13);
+--text:#e8eaf0; --text2:#aeb3bd; --text3:#8b909b;
+--accent:#8b6ff0; --accent-d:rgba(139,111,240,.18);
+--green:#35c98b; --green-d:rgba(53,201,139,.14);
+--red:#f2555a; --red-d:rgba(242,85,90,.15);
+--blue:#4d90f0; --blue-d:rgba(77,144,240,.14);
+--orange:#f2a03d; --orange-d:rgba(242,160,61,.14);
+--pro:#a880ff;
+--font:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',system-ui,sans-serif;
+--mono:ui-monospace,'SF Mono','JetBrains Mono',Menlo,monospace;
+--font-display:'Poppins',-apple-system,BlinkMacSystemFont,'Inter',sans-serif;
+/* one spacing scale, one type scale, used everywhere below */
+--s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px;
+--t-xs:11px; --t-sm:12px; --t-md:13px; --t-lg:16px; --t-xl:22px;
+--r:10px; --r-sm:6px;
+}
+@font-face{font-family:'Poppins';src:url('../fonts/Poppins-Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap;}
+html,body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:var(--t-md);
+  user-select:none;-webkit-user-select:none;overflow-x:hidden;}
+html,body{height:100%;overflow-y:auto;}
+body::-webkit-scrollbar{width:4px;} body::-webkit-scrollbar-thumb{background:var(--bg4);border-radius:2px;}
+#panel{display:flex;flex-direction:column;}
+button{font-family:inherit;}
+
+/* header */
+.hd{display:flex;align-items:center;gap:var(--s2);padding:var(--s3) var(--s4);border-bottom:1px solid var(--border);}
+.brand{font-family:var(--font-display);font-weight:700;font-size:var(--t-lg);letter-spacing:.01em;flex:1;}
+.hd-actions{display:flex;gap:var(--s1);}
+.icon-btn{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--r-sm);
+  border:1px solid transparent;background:transparent;color:var(--text3);cursor:pointer;}
+.icon-btn:hover{color:var(--text);background:var(--bg3);border-color:var(--border);}
+.icon-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+
+/* screens */
+.screen{display:none;padding:var(--s4);}
+.screen.on{display:block;}
+.empty{text-align:center;padding:var(--s5) var(--s4) calc(var(--s5) + var(--s2));}
+.empty h1{font-family:var(--font-display);font-weight:700;font-size:var(--t-xl);margin-bottom:var(--s2);}
+.empty p{color:var(--text3);font-size:var(--t-sm);line-height:1.5;}

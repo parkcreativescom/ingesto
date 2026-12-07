@@ -1,0 +1,11 @@
+// Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
+//
+// What the panel knows. One object, read by screens.js and written by the
+// handlers in bindings.js and by the events from main.
+'use strict';
+
+const P = {
+  screen: 'idle',      // idle | setup | running | done | settings
+  busy: false,         // an ingest runs (started here or in the full window)
+  cards: [],           // mounted cards, from cards-current
+};
