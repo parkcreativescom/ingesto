@@ -25,6 +25,7 @@ const { getMountedVolumes } = require('./volumes');
 const { detectCamera } = require('./camera-detect');
 const { MODE, modeVerifiesContents } = require('../shared/modes');
 const { overallProgress } = require('../shared/offload-run');
+const { cardDays } = require('./card-days');
 
 let ctx = { createWindow: () => {}, getMainWindow: () => null, sendUI: () => {} };
 let run = null;   // the ingest in progress: { plan, state, pct }
@@ -46,6 +47,7 @@ function init(c) {
   ipcMain.handle('offload-prefs-save', async (_, p) => withDefaults(offloadPrefs.save(userData(), p)));
 
   // -- card days (phase 3) --
+  ipcMain.handle('card-days', (_, p, rollover) => cardDays(String(p), Number(rollover) || 0));
 
 
   // -- rolls (phase 4) --

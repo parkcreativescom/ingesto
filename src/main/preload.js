@@ -131,6 +131,7 @@ Object.assign(ingestoAPI, {
   offloadPrefsSave:     (p)             => ipcRenderer.invoke('offload-prefs-save', p),
 
   // -- card days (phase 3) --
+  cardDays:             (p, rollover)   => ipcRenderer.invoke('card-days', p, rollover),
 
 
   // -- rolls (phase 4) --
