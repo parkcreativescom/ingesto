@@ -59,7 +59,8 @@ async function openSetup(card, auto) {
   // The last project used, when it still exists; else a new one.
   const last = P.projects.find(p => p.name === P.prefs.lastProject);
   if (last) { su.projectMode = 'existing'; su.projectName = last.name; su.projectExists = true; }
-  else { su.projectMode = 'new'; su.newName = window.OffloadShared.defaultProjectName(new Date()); su.projectName = su.newName; }
+  // A new project starts empty: the field shows the pattern to type (bp 2026-12-07).
+  else { su.projectMode = 'new'; su.newName = ''; su.projectName = ''; }
   const [facts, days] = await Promise.all([
     API.cardFacts(card.path).catch(() => null),
     API.cardDays(card.path, P.prefs.rolloverHour).catch(() => null),
@@ -132,7 +133,7 @@ bind('#su-project-btn', 'click', (e) => {
     .concat(P.projects.map(p => ({ label: p.name, value: p.name, selected: su.projectMode === 'existing' && su.projectName === p.name })));
   openDropdown($('su-project-list'), items, (v) => {
     stopCountdown();
-    if (!v) { su.projectMode = 'new'; su.newName = su.newName || window.OffloadShared.defaultProjectName(new Date()); su.projectName = window.OffloadShared.cleanProjectName(su.newName); }
+    if (!v) { su.projectMode = 'new'; su.projectName = window.OffloadShared.cleanProjectName(su.newName || ''); }
     else { su.projectMode = 'existing'; su.projectName = v; }
     loadProject(true);
   });
