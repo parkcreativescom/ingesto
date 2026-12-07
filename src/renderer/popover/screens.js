@@ -76,8 +76,8 @@ function renderSetup() {
     // their pattern, dimmed.
     const pv = $('su-project-preview'); pv.textContent = '';
     const S = Object.assign({}, window.OffloadShared);
-    const parts = [[su.newDate || 'YYYY-MM-DD', !su.newDate], [S.cleanProjectName(su.newClient) || 'CLIENT', !S.cleanProjectName(su.newClient)],
-      [S.cleanProjectName(su.newTitle) || 'PROJECT', !S.cleanProjectName(su.newTitle)]];
+    const parts = [[su.newDate || 'YYYY-MM-DD', !su.newDate], [S.cleanProjectName(su.newClient).toUpperCase() || 'CLIENT', !S.cleanProjectName(su.newClient)],
+      [S.cleanProjectName(su.newTitle).toUpperCase() || 'PROJECT', !S.cleanProjectName(su.newTitle)]];
     parts.forEach(([t, dim], i) => { if (i) pv.appendChild(document.createTextNode('_')); pv.appendChild(el('span', dim ? 'dim' : null, t)); });
   }
   let hint = '';

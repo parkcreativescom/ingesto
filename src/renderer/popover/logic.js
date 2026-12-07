@@ -165,7 +165,8 @@ function startPayload(su, prefs, extra) {
 // project: the date alone names nothing.
 function newProjectName(date, client, title) {
   const S = SH();
-  const c = S.cleanProjectName(client || ''), t = S.cleanProjectName(title || '');
+  // Client and project in capitals (bp 2026-12-07, Netflix's examples: CHEFS_TABLE).
+  const c = S.cleanProjectName(client || '').toUpperCase(), t = S.cleanProjectName(title || '').toUpperCase();
   if (!c && !t) return '';
   const d = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? date : '';
   return S.cleanProjectName([d, c, t].filter(Boolean).join('_'));

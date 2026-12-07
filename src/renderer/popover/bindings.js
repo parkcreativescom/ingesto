@@ -145,6 +145,8 @@ let nameTimer = null;
 function onNewPart() {
   const su = P.su; stopCountdown();
   su.newDate = $('su-new-date').value;
+  // Typed in capitals as they go in (the folder name uses capitals).
+  for (const id of ['su-new-client', 'su-new-title']) { const e = $(id), at = e.selectionStart; const up = e.value.toUpperCase(); if (up !== e.value) { e.value = up; e.setSelectionRange(at, at); } }
   su.newClient = $('su-new-client').value;
   su.newTitle = $('su-new-title').value;
   su.projectName = newProjectName(su.newDate, su.newClient, su.newTitle);
