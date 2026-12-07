@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<!--
+  Offload, a fork of ingesto (Copyright (C) 2026 Just Edit).
+  Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
+
+  The menu bar panel. Same rules as index.html: everything comes from this
+  folder and ../shared, nothing is fetched, and the markup holds no code (every
+  handler is bound in popover/bindings.js). Text from a card or a drive is
+  always put on screen with textContent, never as markup.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
+               img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'none'; form-action 'none';
+               base-uri 'none'; frame-src 'none'; object-src 'none'">
+<title>Offload</title>
+<link rel="stylesheet" href="popover/popover.css">
+<script src="../shared/folder-names.js"></script>
+<script src="../shared/modes.js"></script>
+<script src="../shared/offload-run.js"></script>
+<script src="../shared/days.js"></script>
+<script src="../shared/offload-projects.js"></script>
+</head>
+<body>
+<div id="panel">
+  <header class="hd">
+    <button id="btn-back" class="icon-btn" type="button" title="Back" aria-label="Back" hidden>
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M10 3 5 8l5 5"/></svg>
+    </button>
+    <div id="hd-title" class="brand">Offload</div>
+    <div class="hd-actions">
+      <button id="btn-settings" class="icon-btn" type="button" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.6 1h2.8l.4 1.9 1.2.6 1.7-1 2 2-1 1.7.5 1.2 1.8.4v2.8l-1.8.4-.5 1.2 1 1.7-2 2-1.7-1-1.2.5-.4 1.9H6.6l-.4-1.9-1.2-.5-1.7 1-2-2 1-1.7-.5-1.2L0 9.4V6.6l1.8-.4.5-1.2-1-1.7 2-2 1.7 1 1.2-.6zM8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- 1. Idle: the cards mounted now -->
+  <section id="scr-idle" class="screen" data-screen="idle">
+    <div id="idle-root" class="notice" hidden>
+      <p>Choose where offloads go before the first card.</p>
+      <button id="idle-set-root" class="btn btn-primary" type="button">Choose a projects folder</button>
+    </div>
+    <div id="idle-cards"></div>
+    <div id="idle-empty" class="empty">
+      <h1>Insert a card</h1>
+      <p>This panel opens by itself when a camera card is mounted.</p>
+    </div>
+    <div id="idle-busy" class="hint" hidden>An offload is running in the full ingesto window.</div>
+  </section>
+
+  <!-- 2. Setup: one card, before the copy -->
+  <section id="scr-setup" class="screen" data-screen="setup">
+    <div class="card-hd">
+      <div class="card-hd-main">
+        <div id="su-card-name" class="card-title"></div>
+        <div id="su-card-facts" class="facts"></div>
+      </div>
+      <button id="su-eject" class="btn btn-quiet" type="button">Eject</button>
+    </div>
+
+    <div class="field">
+      <div class="label">Project</div>
+      <div class="dd" id="su-project-dd">
+        <button id="su-project-btn" class="dd-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
+          <span id="su-project-text"></span>
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" d="m4 6 4 4 4-4"/></svg>
+        </button>
+        <ul id="su-project-list" class="dd-list" role="listbox" hidden></ul>
+      </div>
+      <input id="su-project-name" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="Project name" aria-label="New project name">
+      <div id="su-project-hint" class="hint"></div>
+    </div>
+
+    <div class="field">
+      <div class="label">Recording dates on the card</div>
+      <div id="su-days"></div>
+      <div id="su-days-notes" class="hint"></div>
+      <label id="su-only-new-row" class="check" hidden>
+        <input id="su-only-new" type="checkbox"><span>Copy only what is new</span>
+      </label>
+    </div>
+
+    <div class="slate">
+      <div class="slate-roll">
+        <div class="label">Roll</div>
+        <div id="su-roll" class="roll-name"></div>
+        <div id="su-roll-src" class="hint"></div>
+      </div>
+      <div class="slate-grid">
+        <div class="cell">
+          <div class="label">Shooting Date</div>
+          <div class="dd" id="su-date-dd">
+            <button id="su-date-btn" class="dd-btn dd-sm" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="su-date-text"></span></button>
+            <ul id="su-date-list" class="dd-list" role="listbox" hidden></ul>
+          </div>
+        </div>
+        <div class="cell">
+          <div class="label">Shooting Day</div>
+          <div class="stepper"><button class="step" data-step="day" data-d="-1" type="button" aria-label="Lower day number">&#8722;</button><span id="su-day" class="step-val"></span><button class="step" data-step="day" data-d="1" type="button" aria-label="Higher day number">+</button></div>
+        </div>
+        <div class="cell">
+          <div class="label">Media</div>
+          <div class="seg" role="radiogroup" aria-label="Media">
+            <button class="seg-btn" data-media="camera" type="button" role="radio">Camera</button>
+            <button class="seg-btn" data-media="sound" type="button" role="radio">Sound</button>
+          </div>
+        </div>
+        <div class="cell" id="su-letter-cell">
+          <div class="label">Camera</div>
+          <div class="stepper"><button class="step" data-step="letter" data-d="-1" type="button" aria-label="Previous letter">&#8722;</button><span id="su-letter" class="step-val"></span><button class="step" data-step="letter" data-d="1" type="button" aria-label="Next letter">+</button></div>
+        </div>
+        <div class="cell">
+          <div class="label">Roll number</div>
+          <div class="stepper"><button class="step" data-step="roll" data-d="-1" type="button" aria-label="Lower roll number">&#8722;</button><span id="su-rollno" class="step-val"></span><button class="step" data-step="roll" data-d="1" type="button" aria-label="Higher roll number">+</button></div>
+        </div>
+      </div>
+      <div id="su-date-warn" class="warn" hidden></div>
+    </div>
+
+    <div class="field">
+      <div class="label">Destination</div>
+      <div id="su-dests"></div>
+    </div>
+
+    <div class="actions">
+      <div id="su-reason" class="reason"></div>
+      <div class="btn-row">
+        <button id="su-close" class="btn btn-quiet" type="button">Close</button>
+        <button id="su-go" class="btn btn-primary" type="button">Offload</button>
+      </div>
+      <div id="su-space" class="confirm" hidden>
+        <p id="su-space-text"></p>
+        <div class="btn-row"><button id="su-space-cancel" class="btn btn-quiet" type="button">Cancel</button><button id="su-space-go" class="btn btn-warn" type="button">Start anyway</button></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Running -->
+  <section id="scr-running" class="screen" data-screen="running">
+    <div class="run-hd">
+      <div id="rn-roll" class="roll-name"></div>
+      <div id="rn-phase" class="phase"></div>
+    </div>
+    <div class="bar" id="rn-bar-wrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Offload progress"><div id="rn-bar" class="bar-fill"></div></div>
+    <div class="run-grid">
+      <div><div class="label">Done</div><div id="rn-bytes" class="val"></div></div>
+      <div><div class="label">Files</div><div id="rn-files" class="val"></div></div>
+      <div><div class="label">Speed</div><div id="rn-speed" class="val"></div></div>
+      <div><div class="label">Time left</div><div id="rn-eta" class="val"></div></div>
+    </div>
+    <div id="rn-file" class="path"></div>
+    <div id="rn-errors" class="warn" hidden></div>
+    <div class="actions">
+      <div class="btn-row"><button id="rn-cancel" class="btn btn-quiet" type="button">Cancel</button></div>
+      <div id="rn-stop" class="confirm" hidden>
+        <p>Stop this offload? The card is untouched. The roll folder stays unfinished and can be resumed from the full window.</p>
+        <div class="btn-row"><button id="rn-stop-no" class="btn btn-primary" type="button">Keep copying</button><button id="rn-stop-yes" class="btn btn-danger" type="button">Stop</button></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Done -->
+  <section id="scr-done" class="screen" data-screen="done">
+    <div class="done-hd">
+      <div id="dn-roll" class="roll-name"></div>
+      <div id="dn-verdict" class="verdict"></div>
+    </div>
+    <p id="dn-lead" class="lead"></p>
+    <ul id="dn-lines" class="lines"></ul>
+    <div id="dn-copies" class="hint"></div>
+    <div class="actions">
+      <div class="btn-row btn-wrap">
+        <button id="dn-finder" class="btn btn-quiet" type="button">Show in Finder</button>
+        <button id="dn-report" class="btn btn-quiet" type="button">Report</button>
+        <button id="dn-eject" class="btn btn-quiet" type="button">Eject card</button>
+        <button id="dn-done" class="btn btn-primary" type="button">Done</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. Settings -->
+  <section id="scr-settings" class="screen" data-screen="settings">
+    <div class="field">
+      <div class="label">Projects folder (Main destination)</div>
+      <div class="path-row"><div id="st-root" class="path"></div><button id="st-root-btn" class="btn btn-quiet" type="button">Choose</button></div>
+    </div>
+    <div class="field">
+      <div class="label">Backup destination (optional)</div>
+      <div class="path-row"><div id="st-backup" class="path"></div><button id="st-backup-btn" class="btn btn-quiet" type="button">Choose</button><button id="st-backup-rm" class="btn btn-quiet" type="button">Remove</button></div>
+    </div>
+    <div class="field">
+      <div class="label">Verification</div>
+      <div id="st-verify" class="radios" role="radiogroup" aria-label="Verification"></div>
+    </div>
+    <div class="field">
+      <label class="check"><input id="st-auto-open" type="checkbox"><span>Open this panel when a card is inserted</span></label>
+      <label class="check"><input id="st-auto-start" type="checkbox"><span>Start automatically when a known camera's card is inserted</span></label>
+      <div class="hint indent">Only for today's cards from a camera that already has a letter in the last project, after a 10 second countdown you can cancel.</div>
+      <label class="check"><input id="st-eject" type="checkbox"><span>Eject card when verified</span></label>
+      <label class="check"><input id="st-login" type="checkbox"><span>Start at login</span></label>
+    </div>
+    <div class="field field-row">
+      <div class="label">New shooting day starts at</div>
+      <div class="stepper"><button class="step" data-step="rollover" data-d="-1" type="button" aria-label="Earlier">&#8722;</button><span id="st-rollover" class="step-val"></span><button class="step" data-step="rollover" data-d="1" type="button" aria-label="Later">+</button></div>
+    </div>
+    <div class="field two">
+      <div><div class="label">Operator</div><input id="st-operator" class="input" type="text" spellcheck="false" autocomplete="off"></div>
+      <div><div class="label">Role</div><input id="st-role" class="input" type="text" spellcheck="false" autocomplete="off"></div>
+    </div>
+    <div class="field">
+      <div class="label">Camera roll folder</div>
+      <div class="path-row"><input id="st-cam-tpl" class="input mono" type="text" spellcheck="false" autocomplete="off" aria-label="Camera roll folder template"><button id="st-cam-reset" class="btn btn-quiet" type="button">Reset</button></div>
+      <div id="st-cam-err" class="hint err"></div>
+      <div class="label">Sound roll folder</div>
+      <div class="path-row"><input id="st-snd-tpl" class="input mono" type="text" spellcheck="false" autocomplete="off" aria-label="Sound roll folder template"><button id="st-snd-reset" class="btn btn-quiet" type="button">Reset</button></div>
+      <div id="st-snd-err" class="hint err"></div>
+    </div>
+    <div class="field">
+      <button id="st-full" class="btn btn-quiet btn-block" type="button">Open the full ingesto window</button>
+    </div>
+  </section>
+</div>
+<script src="popover/state.js"></script>
+<script src="popover/logic.js"></script>
+<script src="popover/screens.js"></script>
+<script src="popover/bindings.js"></script>
+</body>
+</html>

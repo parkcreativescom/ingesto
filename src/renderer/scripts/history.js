@@ -534,6 +534,10 @@ function failureVerdict(R, ctx){
   const empty = R.find(r=>r.emptyReason);
   if(empty && R.every(r=>r.emptyReason)){
     const n = empty.seenFiles||0;
+    // Offload: the panel's date selection, not a file filter, left nothing.
+    if(empty.emptyReason==='dates-out')
+      return { title:['NO MEDIA FROM THE','SELECTED\u00a0DATES'], cls:'t-warn', ico:'cancel',
+               lead:'Nothing was copied, and nothing was lost.', leadKind:'ok' };
     return empty.emptyReason==='filtered-out'
       ? { title:['THE FILE FILTER EXCLUDED', n===1?'THE ONLY FILE ON THIS\u00a0CARD'
                                                  :`ALL ${n}\u00a0FILES`], cls:'t-warn',

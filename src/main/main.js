@@ -39,10 +39,12 @@ const { lockSource, pathContains, safeRename, safeRmTree, safeUnlink, unlockSour
 const { execFileP, nfc, tryExecFile } = require('./util');
 const { scanCounterInDests, walkDestination } = require('./counter-scan');
 const { VOLUME_PROBE_MS, statWithin } = require('./io-deadline');
+const offload = require('./offload-main');   // Offload: the menu bar front end (tray, panel, its IPC)
 const https = require('https');
 // ── Update check — reads a small shared JSON hosted on GitHub ──────────────
 // Never blocks startup, fails silently on any network issue.
 const UPDATE_URL = 'https://raw.githubusercontent.com/noar-justedit/ingesto/main/version.json';
+const OFFLOAD_NO_UPDATE_CHECK = true;   // Offload: see checkForUpdate()
 function semverGt(a, b) {
   const pa = String(a).split('.').map(n => parseInt(n, 10) || 0);
   const pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
@@ -74,6 +76,9 @@ function fetchFollow(url, hops, cb) {
   } catch (e) { cb(null); }
 }
 function checkForUpdate() {
+  // Offload: no upstream update check. The fork does not ship upstream's
+  // releases, so upstream's version.json would only nag about the wrong app.
+  if (OFFLOAD_NO_UPDATE_CHECK) return;
   fetchFollow(UPDATE_URL, 0, (body) => {
     if (!body) return;
     let data; try { data = JSON.parse(body); } catch (e) { return; }
@@ -185,6 +190,8 @@ function sendUI(channel, data) {
   catch (_) {}
 }
 ctl.send = sendUI;
+// Offload: the panel's IPC, registered at load like every handler here.
+offload.init({ createWindow, getMainWindow: () => mainWindow, sendUI });
 // ─── Preferences ────────────────────────────────────────────────────────────
 const PREFS_PATH = path.join(app.getPath('userData'), 'ingesto-prefs.json');
 function loadPrefs() {
@@ -241,6 +248,10 @@ function createWindow() {
   });
 
   mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+  // Offload: the full window opens and closes many times in a menu bar app.
+  // Forget it once closed (a destroyed window must not be handed to a dialog)
+  // and take the Dock icon away with it.
+  { const w = mainWindow; w.on('closed', () => { if (mainWindow === w) mainWindow = null; offload.fullWindowClosed(); }); }
   mainWindow.webContents.once('did-finish-load', () => { setTimeout(checkForUpdate, 1500); });
 
   // SECURITY: never let the app frame navigate to remote content (which would
@@ -329,6 +340,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
+    // Offload: without the full window open, a second launch shows the panel.
+    if (!(mainWindow && !mainWindow.isDestroyed())) { offload.showPanel('second-instance'); return; }
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show(); mainWindow.focus();
@@ -339,8 +352,11 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.whenReady().then(() => {
+    // Offload: a menu bar app. No Dock icon and no window at launch: the tray
+    // panel is the front end, the full window opens from the tray menu.
+    if (process.platform === 'darwin' && app.dock) app.dock.hide();
     installAppMenu();
-    createWindow();
+    offload.ready();
     startVolumeWatch();
   });
 }
@@ -363,7 +379,9 @@ app.on('before-quit', (e) => {
   });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+// Offload: the panel is always a window (hidden), so upstream's "no window
+// left" test would never pass. Show the full window if it is open, else the panel.
+app.on('activate', () => { if (mainWindow && !mainWindow.isDestroyed()) offload.openFull(); else offload.showPanel('activate'); });
 // ─── IPC: Preload drop (Windows drag & drop fix) ────────────────────────────
 
 // ─── IPC: Window controls (Windows only) ────────────────────────────────────
@@ -383,7 +401,8 @@ ipcMain.handle('save-prefs', async (_, p) => { savePrefs(p); return true; });
 // (heavier) PowerShell-based scan when the actual set of letters changed.
 let _volWatchTimer = null;
 function startVolumeWatch() {
-  const notify = () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('volumes-changed'); };
+  // Offload: card-watch also looks at every mount event (the full window keeps its own message).
+  const notify = () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('volumes-changed'); offload.volumesChanged(); };
   const debounced = (() => { let t=null; return () => { clearTimeout(t); t=setTimeout(notify, 350); }; })();
 
   if (process.platform === 'darwin') {
@@ -523,6 +542,7 @@ ipcMain.handle('start-copy', async (event, { sources, destinations, options }) =
   ctl.pauseCopy = false;
   resetFsyncBusyState();   // a new ingest gets a fresh chance at flushing
   ctl.activeCopyCount++;
+  offload.runStarted(event, options, destinations);   // Offload: tray busy and percentage
   // Every card of the batch is locked for the whole run, released in the
   // finally below whatever happens.
   const lockedHere = (Array.isArray(sources) ? sources : []).map(x => x && x.path).filter(Boolean);
@@ -541,7 +561,7 @@ ipcMain.handle('start-copy', async (event, { sources, destinations, options }) =
   for (const source of sources) {
     if (ctl.cancelCopy) break;
     const sourceResults = await performCopyMulti(source, destinations, options,
-      prog => sendUI('copy-progress', prog)
+      prog => offload.relay(event, 'copy-progress', prog)   // Offload: to the window that started the run
     );
     allResults.push(...sourceResults);
 
@@ -600,9 +620,9 @@ ipcMain.handle('start-copy', async (event, { sources, destinations, options }) =
     rest.fileList = (_copiedForSentinel || []).map(f => ({ path: f.d || f.p, size: f.s, mtime: f.m }));
     return rest;
   });
-  sendUI('copy-complete', cleaned);
+  offload.relay(event, 'copy-complete', cleaned);   // Offload: to the window that started the run
   return cleaned;
-  } finally { ctl.activeCopyCount--; lockedHere.forEach(unlockSource); }
+  } finally { ctl.activeCopyCount--; lockedHere.forEach(unlockSource); offload.runEnded(); }
 });
 ipcMain.handle('cancel-copy', async () => { ctl.cancelCopy = true; ctl.pauseCopy = false; pauseEnd(); return true; });
 ipcMain.handle('pause-copy',  async () => { ctl.pauseCopy = true;  return true; });

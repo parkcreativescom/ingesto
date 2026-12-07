@@ -1,0 +1,392 @@
+#!/usr/bin/env node
+// Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
+//
+// Projects (Offload phase 5): the list under the projects root, what a
+// project already holds on the main and the backup drive (days, rolls,
+// camera letters), the project folders made on both drives, and the card
+// checked against the project's manifests ("already offloaded").
+//
+// The card check runs a real ingest through the real IPC handler.
+//
+//   node scripts/test-projects.js
+//
+const fs   = require('fs');
+const path = require('path');
+const H    = require('./lib/harness');
+const { cleanProjectName, rollFromVolumeName, nextDayNumber, firstFreeLetter, defaultProjectName } = require('../src/shared/offload-projects');
+
+let pass = 0, fail = 0;
+const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fail++; console.log('  FAIL ' + l); } };
+const throws = (fn, re) => { try { fn(); return false; } catch (e) { return re ? re.test(e.message) : true; } };
+const at = (p, t) => fs.utimesSync(p, t, t);
+// Every file and folder under dir with its size and dates, to prove a card
+// was not written on.
+function treeState(dir) {
+  const out = [];
+  (function walk(d) {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const p = path.join(d, e.name), st = fs.lstatSync(p);
+      out.push(path.relative(dir, p) + '|' + (e.isDirectory() ? 'dir' : st.size) + '|' + st.mtimeMs);
+      if (e.isDirectory()) walk(p);
+    }
+  })(dir);
+  return out.join('\n');
+}
+
+const CAM   = '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}';
+const SOUND = '{shootdate}_Day{day}/Sound_Media/{roll}';
+
+const { call } = H.loadMain({ version: 'test-projects' });
+// After loadMain: projects.js pulls in manifests.js, which takes `app` from
+// electron, and only the harness's stand-in has one.
+const P = require('../src/main/projects');
+
+(async () => {
+
+console.log('\nthe list: folders newest first, hidden ones left out, history merged');
+{
+  const root = H.fresh('list');
+  for (const n of ['OLD', 'MIDDLE', 'NEW', '.hidden', '_archive']) fs.mkdirSync(path.join(root, n));
+  fs.writeFileSync(path.join(root, 'loose.txt'), 'not a project');
+  at(path.join(root, 'OLD'), new Date('2026-11-01T10:00:00Z'));
+  at(path.join(root, 'MIDDLE'), new Date('2026-11-15T10:00:00Z'));
+  at(path.join(root, 'NEW'), new Date('2026-12-01T10:00:00Z'));
+  const names = P.listProjects(root, []).map(p => p.name);
+  ok(names.join() === 'NEW,MIDDLE,OLD', 'newest modification first (' + names.join(', ') + ')');
+  ok(!names.includes('.hidden') && !names.includes('_archive'), 'names starting with . or _ are skipped');
+  ok(!names.includes('loose.txt'), 'a loose file is not a project');
+  const first = P.listProjects(root, [])[0];
+  ok(first.path === path.join(root, 'NEW') && typeof first.mtime === 'number', 'each entry has its path and date');
+
+  const hist = [
+    { ts: new Date('2026-12-05T10:00:00Z').getTime(), rec: {}, dests: [{ name: 'RAID', path: path.join(root, 'ELSEWHERE') }] },
+    { ts: new Date('2026-12-06T10:00:00Z').getTime(), rec: {}, dests: [{ name: 'RAID', path: path.join(root, 'OLD') + '/' }] },
+    { ts: new Date('2026-12-07T10:00:00Z').getTime(), rec: {}, dests: [{ name: 'X', path: path.join(H.TMP, 'other', 'FOREIGN') }] },
+    { ts: new Date('2026-12-07T10:00:00Z').getTime(), rec: {}, dests: [{ name: 'X', path: path.join(root, '_tmp') }] },
+  ];
+  const merged = P.listProjects(root, hist);
+  const mn = merged.map(p => p.name);
+  ok(mn.includes('ELSEWHERE'), 'a project of the history under this root appears even without its folder');
+  ok(mn[0] === 'OLD' && mn[1] === 'ELSEWHERE', 'a recent offload puts a project first (' + mn.join(', ') + ')');
+  ok(mn.filter(n => n === 'OLD').length === 1, 'a project on disk and in the history is listed once');
+  ok(!mn.includes('FOREIGN'), 'a destination under another root is not listed');
+  ok(!mn.includes('_tmp'), 'nor a hidden name from the history');
+  ok(P.listProjects('', hist).length === 0 && P.listProjects('relative/root', []).length === 0, 'no root, or a relative one: nothing');
+
+  const many = H.fresh('many');
+  for (let i = 0; i < 20; i++) {
+    const d = path.join(many, 'P' + String(i).padStart(2, '0'));
+    fs.mkdirSync(d); at(d, new Date(Date.UTC(2026, 10, 1 + i)));
+  }
+  const capped = P.listProjects(many, []);
+  ok(capped.length === 15 && capped[0].name === 'P19' && capped[14].name === 'P05', 'capped at the 15 newest (' + capped.length + ')');
+
+  // Names the cleaning would change: a folder on the drive keeps its name, a
+  // name from the history alone must be clean. Whatever is listed can be used.
+  const odd = H.fresh('odd');
+  for (const n of ['Night Market', 'Caf\u00e9', ' padded', 'CLEAN']) fs.mkdirSync(path.join(odd, n));
+  const oddHist = [{ ts: Date.now(), rec: {}, dests: [{ name: 'X', path: path.join(odd, 'Gone Project') }, { name: 'Y', path: path.join(odd, 'GONE_CLEAN') }] }];
+  const on = P.listProjects(odd, oddHist).map(p => p.name).sort();
+  ok(on.join() === ['CLEAN', 'Caf\u00e9', 'GONE_CLEAN', 'Night Market'].sort().join(),
+     'a folder with a space or an accent is listed, a name with a leading space is not, nor an unclean name from the history alone (' + on.join(', ') + ')');
+  ok(on.every(n => P.projectNameOk(n, [odd])), 'every listed name passes projectNameOk');
+  ok(!P.projectNameOk('Gone Project', [odd]) && !P.projectNameOk('New Name', [odd]) && P.projectNameOk('New_Name', [odd]),
+     'a new name must be clean');
+  ok(!P.projectNameOk('../odd', [odd]) && !P.projectNameOk('.', [odd]) && !P.projectNameOk('a/b', [odd]) && !P.projectNameOk('', [odd]),
+     'a name that is not one plain folder name is refused');
+}
+
+console.log('\nthe Shooting Day, the free camera letter, the default name (shared with the panel)');
+{
+  const days = { '2026-12-01': 1, '2026-12-03': 2, '2026-12-05': 4 };
+  const nd = (d) => JSON.stringify(nextDayNumber(days, d));
+  ok(nd('2026-12-03') === JSON.stringify({ n: 2, conflict: false }), 'a date already in the project keeps its number (' + nd('2026-12-03') + ')');
+  ok(nd('2026-12-07') === JSON.stringify({ n: 5, conflict: false }), 'a date after all the others: the highest + 1 (' + nd('2026-12-07') + ')');
+  ok(nd('2026-12-04') === JSON.stringify({ n: 3, conflict: false }), 'a date between two days takes the free slot (' + nd('2026-12-04') + ')');
+  ok(nd('2026-12-02') === JSON.stringify({ n: 2, conflict: true }), 'an earlier date whose slot is taken is flagged (' + nd('2026-12-02') + ')');
+  ok(JSON.stringify(nextDayNumber({}, '2026-12-07')) === JSON.stringify({ n: 1, conflict: false }), 'the first day of a project is Day 1');
+  ok(firstFreeLetter({}, {}) === 'A', 'an empty project: A');
+  ok(firstFreeLetter({ A: 3, B: 1 }, { 'Sony FX3': 'C' }) === 'D', 'letters used by rolls and by remembered cameras are skipped');
+  ok(firstFreeLetter({ A: 1, B: 1, C: 1, D: 1, E: 1, F: 1, G: 1, H: 1, I: 1, J: 1, K: 1, L: 1, M: 1, N: 1, O: 1, P: 1, Q: 1, R: 1 }, {}) === 'T',
+     'S (sound) is never given to a camera');
+  ok(defaultProjectName(new Date(2026, 11, 7, 9)) === '20261207_PROJECT', 'the default project name is YYYYMMDD_PROJECT');
+}
+
+console.log('\nproject state: days, rolls and cameras over the main and the backup drive');
+const MAIN = H.fresh('main'), BACKUP = H.fresh('backup');
+{
+  H.card(path.join(MAIN, 'NIGHT_MARKET'), {
+    '20261205_Day02/Camera_Media/A_CAM/A001/CLIP/C0001.MP4': 100,
+    '20261205_Day02/Camera_Media/A_CAM/A002/CLIP/C0002.MP4': 100,
+    '20261205_Day02/Camera_Media/B_CAM/B001/CLIP/C0001.MP4': 100,
+    '20261205_Day02/Reports/A001_20261205_120000.pdf': 'x',
+    '20261206_Day03/Sound_Media/S003/TAKE_01.WAV': 100,
+    '20261332_Day09/notes.txt': 'not a real date',
+  });
+  H.card(path.join(BACKUP, 'NIGHT_MARKET'), {
+    '20261205_Day02/Camera_Media/A_CAM/A001/CLIP/C0001.MP4': 100,
+    '20261206_Day03/Sound_Media/S003/TAKE_01.WAV': 100,
+    '20261207_DAY04/Camera_Media/A_CAM/A003/CLIP/C0003.MP4': 100,
+    '20261205_Day07/notes.txt': 'the backup numbered this date differently',
+  });
+  const st = P.projectState(path.join(MAIN, 'NIGHT_MARKET'), path.join(BACKUP, 'NIGHT_MARKET'), [CAM, SOUND]);
+  ok(JSON.stringify(st.days) === JSON.stringify({ '2026-12-05': 2, '2026-12-06': 3, '2026-12-07': 4 }),
+     'days from the day folders of both drives, _DAY folders too, the main drive wins a date both have (' + JSON.stringify(st.days) + ')');
+  ok(!('2026-13-32' in st.days) && Object.keys(st.days).length === 3, 'a folder with a date that does not exist is not a day');
+  ok(st.byLetter.A === 3 && st.byLetter.B === 1 && st.byLetter.S === 3,
+     'rolls per letter over both drives and both templates (' + JSON.stringify(st.byLetter) + ')');
+  ok(JSON.stringify(st.cameras) === '{}', 'no camera remembered yet');
+  const one = P.projectState(path.join(MAIN, 'NIGHT_MARKET'), '', [CAM, SOUND]);
+  ok(one.byLetter.A === 2 && !('2026-12-07' in one.days), 'with the main drive alone, only what it holds');
+  const none = P.projectState(path.join(MAIN, 'NOPE'), path.join(BACKUP, 'NOPE'), [CAM, SOUND]);
+  ok(JSON.stringify(none) === JSON.stringify({ days: {}, byLetter: {}, cameras: {} }), 'a project not made yet is empty');
+}
+
+console.log('\nthe camera letters a project remembers (.offload.json)');
+{
+  const proj = path.join(MAIN, 'NIGHT_MARKET');
+  fs.writeFileSync(path.join(proj, '.offload.json'), JSON.stringify({ v: 1, note: 'keep me', cameras: { 'ARRI ALEXA 35': 'B' } }));
+  ok(P.rememberCamera(proj, 'Sony FX3', 'a') === true, 'a camera is remembered');
+  const j = JSON.parse(fs.readFileSync(path.join(proj, '.offload.json'), 'utf8'));
+  ok(j.v === 1 && j.note === 'keep me', 'other keys of the file are kept');
+  ok(j.cameras['Sony FX3'] === 'A' && j.cameras['ARRI ALEXA 35'] === 'B', 'the letter is stored upper case, next to the others');
+  ok(!fs.readdirSync(proj).some(n => n.includes('.offload.json') && n !== '.offload.json'), 'no temp file left behind');
+  const st = P.projectState(proj, path.join(BACKUP, 'NIGHT_MARKET'), [CAM, SOUND]);
+  ok(st.cameras['Sony FX3'] === 'A' && st.cameras['ARRI ALEXA 35'] === 'B', 'projectState reads them back');
+  P.rememberCamera(path.join(BACKUP, 'NIGHT_MARKET'), 'Sony FX3', 'C');
+  P.rememberCamera(path.join(BACKUP, 'NIGHT_MARKET'), 'Canon C70', 'D');
+  const both = P.projectState(proj, path.join(BACKUP, 'NIGHT_MARKET'), [CAM, SOUND]);
+  ok(both.cameras['Sony FX3'] === 'A' && both.cameras['Canon C70'] === 'D', 'the main drive wins, the backup fills in what it lacks');
+  ok(throws(() => P.rememberCamera(proj, 'Sony FX3', 'AB')) && throws(() => P.rememberCamera(proj, '  ', 'A')),
+     'a letter that is not A to Z, or no name, is refused');
+  ok(throws(() => P.rememberCamera(path.join(MAIN, 'NOPE'), 'Sony FX3', 'A'), /does not exist/) && !fs.existsSync(path.join(MAIN, 'NOPE')),
+     'a project folder that does not exist is not created for it');
+  fs.writeFileSync(path.join(proj, '.offload.json'), '{ broken');
+  ok(JSON.stringify(P.projectState(proj, '', [CAM]).cameras) === '{}', 'an unreadable file reads as no memory');
+  ok(P.rememberCamera(proj, 'Sony FX3', 'A') && JSON.parse(fs.readFileSync(path.join(proj, '.offload.json'), 'utf8')).cameras['Sony FX3'] === 'A',
+     'and is replaced by the next write');
+}
+
+console.log('\nensureProject: the folder on both drives, never a missing root');
+{
+  const r1 = H.fresh('roots1'), r2 = H.fresh('roots2');
+  const paths = P.ensureProject([r1, r2], 'Night_Market');
+  ok(paths.length === 2 && paths[0] === path.join(r1, 'Night_Market') && paths[1] === path.join(r2, 'Night_Market'), 'returns both paths');
+  ok(fs.statSync(paths[0]).isDirectory() && fs.statSync(paths[1]).isDirectory(), 'both folders exist');
+  ok(P.ensureProject([r1, r2], 'Night_Market').length === 2, 'again: no error when they exist');
+  ok(P.ensureProject([r1, r1 + '/'], 'Other').length === 1, 'the same root twice is made once');
+  ok(throws(() => P.ensureProject([r1, r2], 'Night Market!'), /project name/), 'a name the cleaning would change is refused');
+  ok(throws(() => P.ensureProject([r1], '../escape')) && !fs.existsSync(path.join(path.dirname(r1), 'escape')), 'a name climbing out of the root is refused');
+  ok(throws(() => P.ensureProject([r1], '')), 'an empty name is refused');
+  const gone = path.join(H.TMP, 'Volumes', 'UNPLUGGED');
+  ok(throws(() => P.ensureProject([r1, gone], 'Fresh'), /not available/), 'a root that does not exist is refused');
+  ok(!fs.existsSync(gone) && !fs.existsSync(path.join(r1, 'Fresh')), 'and nothing is made, on either drive');
+  ok(throws(() => P.ensureProject(['relative/root'], 'Fresh'), /full path/), 'a relative root is refused');
+  ok(throws(() => P.ensureProject([], 'Fresh'), /No projects folder/), 'no root at all is refused');
+  fs.writeFileSync(path.join(r2, 'AFILE'), 'x');
+  ok(throws(() => P.ensureProject([r1, r2], 'AFILE'), /file has the project name/) && !fs.existsSync(path.join(r1, 'AFILE')),
+     'a file in the way is refused before anything is made');
+}
+
+console.log('\nproject names and rolls from volume names (shared with the panel)');
+{
+  ok(cleanProjectName('Night Market!') === 'Night_Market', 'cleanProjectName("Night Market!") is Night_Market');
+  const r = (s) => JSON.stringify(rollFromVolumeName(s));
+  ok(r('A003') === JSON.stringify({ letter: 'A', n: 3, reel: 'A003' }), 'A003 (' + r('A003') + ')');
+  ok(r('A003R2VJ') === JSON.stringify({ letter: 'A', n: 3, reel: 'A003R2VJ' }), 'ARRI A003R2VJ');
+  ok(r('A001_C001') === JSON.stringify({ letter: 'A', n: 1, reel: 'A001_C001' }), 'RED A001_C001');
+  ok(r('A001C001') === JSON.stringify({ letter: 'A', n: 1, reel: 'A001C001' }), 'Venice A001C001');
+  ok(rollFromVolumeName('Untitled') === null, 'Untitled is not a roll');
+}
+
+console.log('\nthe card against the project: offloaded once, then seen as already offloaded');
+const DAY1 = '2026-12-05', DAY2 = '2026-12-06';
+const T0 = new Date(2026, 11, 4, 9, 0, 0), T1 = new Date(2026, 11, 5, 14, 0, 0), T2 = new Date(2026, 11, 6, 11, 0, 0);
+function makeCard(name, bigger) {
+  const dir = H.card(H.fresh(name), {
+    'CLIPS/A001C001.MOV': 40000,
+    'CLIPS/A001C002.MOV': bigger ? 30001 : 30000,
+    'CLIPS/A001C003.MOV': 20000,
+    'AUDIO/T001.WAV': 10000,
+    'CLIPS/A001.XML': '<clips/>',
+  });
+  for (const [rel, t] of [['CLIPS/A001C001.MOV', T1], ['CLIPS/A001C002.MOV', T1], ['CLIPS/A001C003.MOV', T2], ['AUDIO/T001.WAV', T2], ['CLIPS/A001.XML', T0]]) at(path.join(dir, rel), t);
+  return dir;
+}
+const PRO = { mode: 'pro', proAlgo: 'xxh64', proDoubleRead: false, folderTemplate: CAM,
+  writeChecksum: true, cksumList: false, cksumMhl: false, ascMhl: true, writeSentinel: false };
+const card = makeCard('card');
+const PROJ = path.join(MAIN, 'RUSHES'), PROJ_B = path.join(BACKUP, 'RUSHES');
+let keys = [];
+{
+  fs.mkdirSync(PROJ); fs.mkdirSync(PROJ_B);
+  const cardBefore = treeState(card);
+  const before = await P.cardVsProject([PROJ, PROJ_B], card, 4);
+  ok(before.totalMedia === 4 && before.totalIngested === 0, 'before: 4 media files, none offloaded');
+  ok(before.perDay[DAY1].media === 2 && before.perDay[DAY2].media === 2, 'two per recording date');
+  ok(Object.keys(before.perDay).length === 2 && !('2026-12-04' in before.perDay), 'the XML (its own date) has no date entry (not media)');
+
+  const R = await call('start-copy', {
+    sources: [{ name: 'A001', path: card, shootDate: '20261206', dayNo: 3, camLetter: 'A', rollNo: 1 }],
+    destinations: [{ name: 'Main', path: PROJ }, { name: 'Backup', path: PROJ_B }],
+    options: PRO });
+  ok(R.every(r => r.success === true), 'the offload succeeds on both drives (' + R.map(r => r.refusalCode || r.success).join() + ')');
+  const roll = path.join(PROJ, '20261206_Day03', 'Camera_Media', 'A_CAM', 'A001');
+  ok(fs.existsSync(path.join(roll, 'ascmhl')), 'the roll has its ASC MHL history');
+
+  const after = await P.cardVsProject([PROJ, PROJ_B], card, 4);
+  ok(after.totalMedia === 4 && after.totalIngested === 4 && after.totalOnSomeDrives === 0, 'after: all 4 media files are already offloaded (' + after.totalIngested + ')');
+  ok(after.perDay[DAY1].ingested === 2 && after.perDay[DAY2].ingested === 2, 'per date too');
+  ok(JSON.stringify(after.perDay[DAY1].rolls) === JSON.stringify([{ roll: 'A001', dayFolder: '20261206_Day03' }]),
+     'the roll and its day folder, once though both drives hold it (' + JSON.stringify(after.perDay[DAY1].rolls) + ')');
+  keys = [...after.skipKeysByDay[DAY1], ...after.skipKeysByDay[DAY2]];
+  const mt = Math.floor(fs.statSync(path.join(card, 'CLIPS/A001C001.MOV')).mtimeMs / 1000);
+  ok(keys.length === 4 && keys.includes('CLIPS/A001C001.MOV|40000|' + mt), 'skip keys in the engine form rel|size|mtimeSec (' + keys[0] + ')');
+  ok(!keys.some(k => k.startsWith('CLIPS/A001.XML')), 'no skip key for the XML');
+
+  const alone = await P.cardVsProject([PROJ_B], card, 4);
+  ok(alone.totalIngested === 4, 'for a run to the backup drive alone, its own rolls are enough');
+  const backupOnly = await P.cardVsProject([path.join(MAIN, 'NOPE'), PROJ_B], card, 4);
+  ok(backupOnly.totalIngested === 0 && backupOnly.totalOnSomeDrives === 4 && backupOnly.perDay[DAY1].onSomeDrives === 2,
+     'for a two-drive run, a file on one drive only is not offloaded (' + backupOnly.totalIngested + ', on some drives ' + backupOnly.totalOnSomeDrives + ')');
+  ok(Object.values(backupOnly.skipKeysByDay).flat().length === 0 && backupOnly.perDay[DAY1].rolls.length === 0, 'and gets no skip key, no roll');
+
+  const other = makeCard('card-bigger', true);
+  const diff = await P.cardVsProject([PROJ, PROJ_B], other, 4);
+  ok(diff.totalIngested === 3 && diff.perDay[DAY1].ingested === 1, 'a file with the same name and another size is not offloaded');
+  ok(!diff.skipKeysByDay[DAY1].some(k => k.startsWith('CLIPS/A001C002.MOV')), 'and gets no skip key');
+
+  // A camera that restarts its numbering after a format: same names, same
+  // sizes, another day. Not the same files.
+  const later = makeCard('card-later');
+  const T9 = new Date(2026, 11, 8, 15, 0, 0);
+  for (const rel of ['CLIPS/A001C001.MOV', 'CLIPS/A001C002.MOV', 'CLIPS/A001C003.MOV', 'AUDIO/T001.WAV']) at(path.join(later, rel), T9);
+  const lt = await P.cardVsProject([PROJ, PROJ_B], later, 4);
+  ok(lt.totalMedia === 4 && lt.totalIngested === 0 && lt.totalOnSomeDrives === 0, 'same names and sizes from another day are not offloaded (' + lt.totalIngested + ')');
+  const near = makeCard('card-near');
+  at(path.join(near, 'CLIPS/A001C001.MOV'), new Date(T1.getTime() + 1000));
+  at(path.join(near, 'CLIPS/A001C002.MOV'), new Date(T1.getTime() + 2000));
+  const nr = await P.cardVsProject([PROJ, PROJ_B], near, 4);
+  ok(nr.perDay[DAY1].ingested === 1, 'one second of slack on the date (FAT), not two (' + nr.perDay[DAY1].ingested + ')');
+
+  // The manifest lists a file the roll no longer holds at that size.
+  const clip3 = path.join(PROJ_B, '20261206_Day03', 'Camera_Media', 'A_CAM', 'A001', 'CLIPS', 'A001C003.MOV');
+  const keep = fs.readFileSync(clip3);
+  fs.writeFileSync(clip3, keep.subarray(0, 100)); at(clip3, T2);
+  const cut = await P.cardVsProject([PROJ, PROJ_B], card, 4);
+  ok(cut.totalIngested === 3 && cut.totalOnSomeDrives === 1, 'a copy cut short on one drive makes the file new again (' + cut.totalIngested + ')');
+  fs.writeFileSync(clip3, keep); at(clip3, T2);
+
+  const R2 = await call('start-copy', {
+    sources: [{ name: 'A001', path: card, shootDate: '20261206', dayNo: 3, camLetter: 'A', rollNo: 2 }],
+    destinations: [{ name: 'Main', path: PROJ }],
+    options: Object.assign({}, PRO, { skipKeys: keys }) });
+  ok(R2[0].success === true, 'a second offload with the skip keys succeeds (' + (R2[0].refusalCode || '') + ')');
+  ok(R2[0].skippedFiles === keys.length, 'the engine skips exactly those files (' + R2[0].skippedFiles + ' of ' + keys.length + ')');
+  ok(R2[0].copiedFiles === 1, 'only the XML is copied again (' + R2[0].copiedFiles + ')');
+  ok(!fs.existsSync(path.join(PROJ, '20261206_Day03', 'Camera_Media', 'A_CAM', 'A002', 'CLIPS', 'A001C001.MOV')), 'no clip in the new roll');
+  ok(treeState(card) === cardBefore, 'the card is untouched: same files, sizes and dates, nothing added');
+}
+
+console.log('\nmanifests: escaped paths, entries without a date');
+{
+  const roll = H.fresh('mhl-roll');
+  fs.mkdirSync(path.join(roll, 'ascmhl'));
+  fs.writeFileSync(path.join(roll, 'ascmhl', '0001_x.mhl'), [
+    '<hashlist>',
+    '<hash><path size="10" lastmodificationdate="2026-12-05T13:00:00+00:00">CLIPS/A&amp;B &lt;1&gt;.MOV</path></hash>',
+    '<hash><path size="11" lastmodificationdate="2026-12-05T14:00:00+01:00">CLIPS/Caf&#233;&#x41;.MOV</path></hash>',
+    '<hash><path size="12" lastmodificationdate="2026-12-05T13:00:00+00:00">CLIPS/lit&amp;#233;.MOV</path></hash>',
+    '<hash><path size="13">CLIPS/NODATE.MOV</path></hash>',
+    '<directoryhash><path lastmodificationdate="2026-12-05T13:00:00+00:00">CLIPS</path></directoryhash>',
+    '</hashlist>'].join('\n'));
+  const es = await P.readAscMhlEntries(roll);
+  const t = Date.UTC(2026, 11, 5, 13, 0, 0) / 1000;
+  ok(es.length === 3, 'a file without a date and a folder are left out (' + es.length + ')');
+  ok(es[0].rel === 'CLIPS/A&B <1>.MOV' && es[0].size === 10 && es[0].mtimeSec === t, 'named entities are decoded (' + es[0].rel + ')');
+  ok(es[1].rel === 'CLIPS/Caf\u00e9A.MOV' && es[1].mtimeSec === t, 'numeric entities too, and the date keeps its time zone (' + es[1].rel + ')');
+  ok(es[2].rel === 'CLIPS/lit&#233;.MOV', 'an escaped ampersand is decoded once only (' + es[2].rel + ')');
+}
+
+console.log('\nthe IPC handlers');
+{
+  const root = H.fresh('ipc-main'), broot = H.fresh('ipc-backup');
+  const saved = await call('offload-prefs-save', { projectsRoot: root, backupRoot: broot, cameraTemplate: CAM, soundTemplate: SOUND });
+  ok(saved.projectsRoot === root && saved.backupRoot === broot, 'the roots are saved in the settings');
+
+  const ens = await call('project-ensure', 'NIGHT_MARKET');
+  ok(ens.ok === true && ens.paths.length === 2 && ens.paths[1] === path.join(broot, 'NIGHT_MARKET'), 'project-ensure makes both folders');
+  const bad = await call('project-ensure', 'Night Market!');
+  ok(bad.ok === false && /project name/.test(bad.error) && Array.isArray(bad.paths), 'project-ensure refuses a raw name, with the reason');
+
+  await call('history-local-append', [{ ts: Date.now() + 1000, rec: { name: 'A001' }, dests: [{ name: 'RAID', path: path.join(root, 'FROM_HISTORY') }] }]);
+  const list = await call('projects-list');
+  ok(list.map(p => p.name).join() === 'FROM_HISTORY,NIGHT_MARKET', 'projects-list reads the root and the local history (' + list.map(p => p.name).join(', ') + ')');
+
+  fs.cpSync(PROJ, path.join(root, 'NIGHT_MARKET'), { recursive: true });
+  const chkMain = await call('project-card-check', 'NIGHT_MARKET', card, 4);
+  ok(chkMain.totalIngested === 0 && chkMain.totalOnSomeDrives === 4, 'project-card-check: on the main drive only, the backup still needs them');
+  fs.cpSync(PROJ_B, path.join(broot, 'NIGHT_MARKET'), { recursive: true });
+  const st = await call('project-state', 'NIGHT_MARKET');
+  ok(st.name === 'NIGHT_MARKET' && st.path === path.join(root, 'NIGHT_MARKET') && st.backupPath === path.join(broot, 'NIGHT_MARKET'),
+     'project-state: name and both paths');
+  ok(st.exists === true && st.days['2026-12-06'] === 3 && st.byLetter.A === 2, 'exists, days and rolls (' + JSON.stringify(st.byLetter) + ')');
+  const missing = await call('project-state', 'NOT_THERE');
+  ok(missing.exists === false && JSON.stringify(missing.days) === '{}', 'a project not made yet: exists false');
+  const escape = await call('project-state', '../ipc-main');
+  ok(escape.exists === false && escape.path === '' && escape.name === '', 'a name that is not clean is not looked up');
+
+  ok(await call('project-remember-camera', 'NIGHT_MARKET', 'Sony FX3', 'A') === true, 'project-remember-camera');
+  ok(JSON.parse(fs.readFileSync(path.join(broot, 'NIGHT_MARKET', '.offload.json'), 'utf8')).cameras['Sony FX3'] === 'A',
+     'written on the backup drive too');
+  ok((await call('project-state', 'NIGHT_MARKET')).cameras['Sony FX3'] === 'A', 'and read back by project-state');
+  ok(await call('project-remember-camera', 'NOT_THERE', 'Sony FX3', 'A') === false, 'no folder, nothing remembered');
+
+  const chk = await call('project-card-check', 'NIGHT_MARKET', card, 4);
+  ok(chk.totalMedia === 4 && chk.totalIngested === 4 && chk.skipKeysByDay[DAY2].length === 2, 'project-card-check sees the card as offloaded');
+  const empty = await call('project-card-check', 'NOT_THERE', card, 4);
+  ok(empty.totalMedia === 4 && empty.totalIngested === 0, 'against a project not made yet: nothing offloaded');
+
+  // A bad rollover hour falls back to the one in the settings.
+  await call('offload-prefs-save', { rolloverHour: 0 });
+  const night = H.card(H.fresh('card-night'), { 'CLIPS/N001.MOV': 1000 });
+  at(path.join(night, 'CLIPS/N001.MOV'), new Date(2026, 11, 6, 2, 0, 0));
+  const days = async (r) => Object.keys((await call('project-card-check', 'NIGHT_MARKET', night, r)).perDay).join();
+  ok(await days(4) === '2026-12-05', 'rollover 4: a 02:00 clip belongs to the day before');
+  ok(await days('x') === '2026-12-06' && await days(99) === '2026-12-06' && await days(-1) === '2026-12-06',
+     'a rollover that is not 0 to 11 uses the settings (0 here)');
+  await call('offload-prefs-save', { rolloverHour: 4 });
+
+  // Only the backup folder is there.
+  fs.mkdirSync(path.join(broot, 'BACKUP_ONLY'));
+  const bo = await call('project-state', 'BACKUP_ONLY');
+  ok(bo.exists === true && bo.backupPath === path.join(broot, 'BACKUP_ONLY'), 'project-state: a project on the backup drive alone exists');
+
+  // Folders made in the Finder: listed, and usable under their own name.
+  fs.mkdirSync(path.join(root, 'Night Market'));
+  fs.mkdirSync(path.join(root, 'Caf\u00e9'));
+  const listed = (await call('projects-list')).map(p => p.name);
+  const onDisk = listed.filter(n => fs.existsSync(path.join(root, n)));
+  ok(onDisk.includes('Night Market') && onDisk.includes('Caf\u00e9'), 'projects-list shows them (' + listed.join(', ') + ')');
+  let allExist = true;
+  for (const n of onDisk) { const s = await call('project-state', n); if (!(s.exists && s.name === n && s.path === path.join(root, n))) allExist = false; }
+  ok(allExist, 'every project folder projects-list returns gives exists:true from project-state');
+  const ensOdd = await call('project-ensure', 'Night Market');
+  ok(ensOdd.ok === true && ensOdd.paths[1] === path.join(broot, 'Night Market') && fs.statSync(ensOdd.paths[1]).isDirectory(),
+     'project-ensure accepts an existing folder by its name, and makes it on the backup drive (' + (ensOdd.error || '') + ')');
+  const ensNew = await call('project-ensure', 'Fresh Name');
+  ok(ensNew.ok === false && !fs.existsSync(path.join(root, 'Fresh Name')), 'a new name with a space is still refused');
+  ok(await call('project-remember-camera', 'Caf\u00e9', 'Sony FX3', 'B') === true, 'project-remember-camera works on such a folder');
+
+  // No main projects folder: nothing is made, not even on the backup drive.
+  await call('offload-prefs-save', { projectsRoot: '' });
+  const noMain = await call('project-ensure', 'ONLY_B');
+  ok(noMain.ok === false && /No projects folder/.test(noMain.error) && !fs.existsSync(path.join(broot, 'ONLY_B')),
+     'project-ensure with no projects folder refuses, and makes nothing on the backup drive');
+  await call('offload-prefs-save', { projectsRoot: root });
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+H.cleanup();
+process.exit(fail ? 1 : 0);
+})().catch(e => { console.error(e); H.cleanup(); process.exit(2); });

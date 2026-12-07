@@ -112,6 +112,52 @@ const ingestoAPI = {
   }
 };
 
+// Offload: the menu bar panel's own calls, in one block so upstream merges
+// touch nothing above. Inline because a sandboxed preload cannot require a
+// file of its own.
+Object.assign(ingestoAPI, {
+  popoverRendered:      ()              => ipcRenderer.send('popover-rendered'),
+  popoverResize:        (h)             => ipcRenderer.send('popover-resize', h),
+  popoverHold:          (on)            => ipcRenderer.send('popover-hold', !!on),
+  popoverHide:          ()              => ipcRenderer.send('popover-hide'),
+  openFullWindow:       ()              => ipcRenderer.invoke('open-full-window'),
+  ingestRunning:        ()              => ipcRenderer.invoke('ingest-running'),
+  onPopoverShown:       (cb)            => subscribe('popover-shown', (_, d) => cb(d)),
+  onIngestBusy:         (cb)            => subscribe('ingest-busy', (_, on) => cb(on)),
+  cardsCurrent:         ()              => ipcRenderer.invoke('cards-current'),
+  onCardInserted:       (cb)            => subscribe('card-inserted', (_, v) => cb(v)),
+  onCardGone:           (cb)            => subscribe('card-gone', (_, p) => cb(p)),
+  offloadPrefsLoad:     ()              => ipcRenderer.invoke('offload-prefs-load'),
+  offloadPrefsSave:     (p)             => ipcRenderer.invoke('offload-prefs-save', p),
+
+  // -- card days (phase 3) --
+  cardDays:             (p, rollover)   => ipcRenderer.invoke('card-days', p, rollover),
+
+
+  // -- rolls (phase 4) --
+  scanRolls:            (paths, tpl)    => ipcRenderer.invoke('scan-rolls', paths, tpl),
+  checkRollCollision:   (paths, letter, n, tpl) => ipcRenderer.invoke('check-roll-collision', paths, letter, n, tpl),
+
+
+  // -- projects (phase 5) --
+  projectsList:         ()              => ipcRenderer.invoke('projects-list'),
+  projectState:         (name)          => ipcRenderer.invoke('project-state', name),
+  projectCardCheck:     (name, card, rollover) => ipcRenderer.invoke('project-card-check', name, card, rollover),
+  projectEnsure:        (name)          => ipcRenderer.invoke('project-ensure', name),
+  projectRememberCamera: (name, label, letter) => ipcRenderer.invoke('project-remember-camera', name, label, letter),
+
+
+  // -- reports (phase 7b) --
+  offloadFinish:        (payload)       => ipcRenderer.invoke('offload-finish', payload),
+  openReport:           (p)             => ipcRenderer.invoke('open-report', p),
+
+
+  // -- end of the panel's calls --
+  browseFolderHeld:     ()              => ipcRenderer.invoke('offload-browse-folder'),
+  getLoginItem:         ()              => ipcRenderer.invoke('offload-login-item'),
+  setLoginItem:         (on)            => ipcRenderer.invoke('offload-login-item', !!on),
+});
+
 // main.js always creates the window with contextIsolation: true, so the API
 // goes through contextBridge. The other branch is a fallback for a window
 // created without isolation, where contextBridge is not available.

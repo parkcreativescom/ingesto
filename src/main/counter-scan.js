@@ -2,7 +2,7 @@
 // the folder names a template creates.
 'use strict';
 
-const { makeCounterMatcher, structuralLevelPatterns, templateDepth } = require('../shared/folder-names');
+const { makeCounterMatcher, makeRollMatcher, structuralLevelPatterns, templateDepth } = require('../shared/folder-names');   // Offload: makeRollMatcher
 const fs = require('fs');
 const path = require('path');
 
@@ -89,4 +89,48 @@ function scanCounterInDests(destPaths, template) {
   return { max: maxNum, next: Math.max(maxNum + 1, 1) };
 }
 
-module.exports = { walkCardFolders, walkDestination, scanCounterInDests };
+
+// Offload: the rolls, one counter per letter (A001, A002 for camera A, S001
+// for sound). Global to the destination like the counter: a roll of an
+// earlier day still counts, so the next one never reuses its name.
+// `template` is one template or a list (camera and sound); each is walked
+// with its own depth and its own structural levels.
+function rollTemplates(template) {
+  return (Array.isArray(template) ? template : [template]).filter(t => typeof t === 'string' && t);
+}
+function walkRolls(destPaths, template, onRoll) {
+  for (const tpl of rollTemplates(template)) {
+    const matcher = makeRollMatcher(tpl);
+    for (const destPath of (Array.isArray(destPaths) ? destPaths : [])) {
+      if (walkCardFolders(destPath, matcher, (r, rel) => onRoll(r, rel, destPath), templateDepth(tpl), structuralLevelPatterns(tpl))) return true;
+    }
+  }
+  return false;
+}
+// -> { byLetter: { A: 2, S: 3 }, next(letter) }: the highest roll per letter;
+// next() is one past it, 1 for a letter not used yet.
+function scanRollsInDests(destPaths, template) {
+  const byLetter = {};
+  walkRolls(destPaths, template, (r) => { if (!(byLetter[r.letter] >= r.n)) byLetter[r.letter] = r.n; });
+  const next = (letter) => (byLetter[String(letter || '').toUpperCase()] || 0) + 1;
+  return { byLetter, next };
+}
+// The first folder holding roll `letter` + `n` (n may be a list), mirror of
+// check-counter-collision in main.js: { letter, n, folder, dest, destPath,
+// absPath } or null.
+function findRollCollision(destPaths, letter, n, template) {
+  const L = String(letter || '').toUpperCase();
+  const wanted = new Set((Array.isArray(n) ? n : [n]).map(x => parseInt(x, 10)).filter(Number.isFinite));
+  if (!/^[A-Z]$/.test(L) || !wanted.size) return null;
+  let hit = null;
+  walkRolls(destPaths, template, (r, rel, destPath) => {
+    if (r.letter !== L || !wanted.has(r.n)) return;
+    hit = { letter: r.letter, n: r.n, folder: rel, dest: path.basename(destPath) || destPath,
+            destPath, absPath: path.join(destPath, rel) };
+    return false;
+  });
+  return hit;
+}
+
+module.exports = { walkCardFolders, walkDestination, scanCounterInDests,
+  scanRollsInDests, findRollCollision };   // Offload

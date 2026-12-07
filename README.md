@@ -1,3 +1,5 @@
+> Offload is a fork of ingesto by Just Edit (GPL-3.0-or-later) adding a macOS menu bar front end.
+
 # ingesto
 ### Professional Camera Media Ingest
 by just edit

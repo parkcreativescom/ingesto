@@ -73,8 +73,24 @@ function resolveTemplateVars(tpl, src, now) {
   // line before a folder is created: a value that reached the engine by another
   // door does not get to put a lower-case folder on a drive.
   const pp        = v((src.pp       ||'').trim()).replace(/[^A-Za-z0-9]/g,'').toUpperCase();
+  // Offload: the shooting day and the roll. Strict shapes, '' otherwise: a
+  // value that does not fit would build a name the roll scan cannot read back.
+  // shootDate is YYYYMMDD (YYYY-MM-DD accepted), dayNo and rollNo are whole
+  // numbers, camLetter one letter A to Z.
+  const whole = x => (/^\d+$/.test(String(x == null ? '' : x).trim()) ? parseInt(String(x).trim(), 10) : null);
+  const sdRaw = String(src.shootDate == null ? '' : src.shootDate).trim();
+  const shootdate = /^\d{8}$/.test(sdRaw) ? sdRaw : (/^\d{4}-\d{2}-\d{2}$/.test(sdRaw) ? sdRaw.replace(/-/g, '') : '');
+  const dayN = whole(src.dayNo), rollN = whole(src.rollNo);
+  const camL = String(src.camLetter == null ? '' : src.camLetter).trim().toUpperCase();
+  const cam  = /^[A-Z]$/.test(camL) ? camL : '';
+  const day  = dayN == null ? '' : String(dayN).padStart(2, '0');
+  const roll = cam && rollN != null ? cam + String(rollN).padStart(3, '0') : '';
   return String(tpl == null ? '' : tpl)
     .replaceAll('{counter}',   v(src.counter)       || '001')
+    .replaceAll('{shootdate}', shootdate)
+    .replaceAll('{day}',       day)
+    .replaceAll('{cam}',       cam)
+    .replaceAll('{roll}',      roll)
     .replaceAll('{cardname}',  v(src.name)          || 'CARD')
     .replaceAll('{operator}',  cameraman)   // canonical name
     .replaceAll('{cameraman}', cameraman)   // legacy alias — keeps old saved templates working
@@ -156,6 +172,11 @@ const MAX_FOLDER_DEPTH = 4;
 // One list, used by both: a token added here and forgotten there is the failure
 // the round-trip test in scripts/test-template-parity.js exists to catch.
 const CLOCK_TOKENS = { '{YYYY}':'\\d{4}', '{YY}':'\\d{2}', '{MM}':'\\d{2}', '{DD}':'\\d{2}', '{HH}':'\\d{2}', '{MIN}':'\\d{2}', '{SS}':'\\d{2}' };
+// Offload: the shooting date, the day number and the camera letter have a
+// fixed shape too, so the matchers treat them like the clock: a day folder
+// and a camera folder are then structure, never cards. They are never empty
+// on a drive: the engine refuses a template whose token has no value (PF-E13).
+const FIXED_TOKENS = { ...CLOCK_TOKENS, '{shootdate}':'\\d{8}', '{day}':'\\d{2,3}', '{cam}':'[A-Z]' };
 
 // Build a matcher that extracts the counter from a folder name, given the SAME
 // template used to create the folders. Reading only leading digits would see a
@@ -165,12 +186,20 @@ const CLOCK_TOKENS = { '{YYYY}':'\\d{4}', '{YY}':'\\d{2}', '{MM}':'\\d{2}', '{DD
 //
 // Returns { extract(name) -> number|null }. Falls back to "leading digits" when
 // no template (or no {counter} token) is available.
-function makeCounterMatcher(tpl) {
+function makeCounterMatcher(tpl, rollMode) {
   const leading = name => { const m = String(name).match(/^(\d{1,4})(?:[_\-]|$)/); return m ? parseInt(m[1],10) : null; };
   // Only the LAST segment of the template names a card folder; the levels
   // before it are subfolders (DAY1, A_CAM) and never carry a counter.
   if (tpl && typeof tpl === 'string' && tpl.includes('/')) tpl = templateSegments(tpl).pop();
-  if (!tpl || typeof tpl !== 'string' || !tpl.includes('{counter}')) return { extract: leading };
+  // Offload: a roll (A002) numbers the card too. Without a counter its number
+  // is the one read, so the scan, the collision check and every guard built
+  // on this matcher keep working on a roll template. rollMode is
+  // makeRollMatcher: the roll is read, letter and number. Outside rollMode the
+  // letter is NOT read, so B002 and A002 are both "2": the panel must count
+  // and check rolls with makeRollMatcher (scan-rolls, check-roll-collision),
+  // never with the counter IPC, or a second camera is refused for nothing.
+  const capTok = rollMode ? '{roll}' : (typeof tpl === 'string' && tpl.includes('{counter}') ? '{counter}' : '{roll}');
+  if (!tpl || typeof tpl !== 'string' || !tpl.includes(capTok)) return { extract: rollMode ? () => null : leading };
 
   // A date token contributes a FIXED number of digits to the folder name, so
   // the pattern knows exactly where the counter starts. {YYYY} is four of
@@ -178,7 +207,7 @@ function makeCounterMatcher(tpl) {
   // the whole pattern would stop matching — the scan would then find no card
   // at all, restart the counter at 001, and the folder guard would be the
   // only thing left between an ingest and an existing reel.
-  const FIXED = CLOCK_TOKENS;
+  const FIXED = FIXED_TOKENS;   // Offload: the clock plus the day and camera tokens
   // {operator} is the canonical name; {cameraman} the legacy alias. BOTH must be
   // here: a token missing from this set falls through to the literal branch and
   // the counter scan then never matches any folder, bringing back the
@@ -225,7 +254,8 @@ function makeCounterMatcher(tpl) {
   // "folder already exists" guard with nothing explaining why.
   for (let k = parts.length - 1; k >= 0; k--) {
     const last = parts[k];
-    if (last === '{counter}' || FIXED[last] || VAR.has(last)) break;   // a value can end in anything
+    // Offload: {roll} added, a value like {counter}.
+    if (last === '{counter}' || last === '{roll}' || FIXED[last] || VAR.has(last)) break;   // a value can end in anything
     const trimmed = String(last).replace(/[. ]+$/, '');
     if (trimmed === last) break;
     if (trimmed) { parts[k] = trimmed; break; }
@@ -233,7 +263,7 @@ function makeCounterMatcher(tpl) {
   }
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
-    if (p === '{counter}') {
+    if (p === capTok) {   // Offload: was '{counter}', now the token read
       const prev = parts[i - 1], next = parts[i + 1];
       // "^|" keeps the empty-value case working: "{camera}_{counter}" with no
       // camera creates the folder "001", where the separator is gone.
@@ -241,18 +271,46 @@ function makeCounterMatcher(tpl) {
                      ? '(?:^|(?<=[_\\-]))' : '';
       const after  = (i === parts.length - 1 || (next !== undefined && !FIXED[next] && !VAR.has(next) && begSep(next)))
                      ? '(?=[_\\-]|$)' : '';
-      re += before + '(\\d{1,4})' + after;
+      // Offload: the roll letter is read only in rollMode.
+      const cap = p === '{counter}' ? '(\\d{1,4})' : rollMode ? '([A-Z])(\\d{1,4})' : '[A-Z](\\d{1,4})';
+      re += before + cap + after;
     }
+    else if (p === '{counter}') re += '\\d{1,4}';      // Offload: the card token not read here
+    else if (p === '{roll}') re += '(?:[A-Z]\\d{1,4})?';   // empty when no letter was given
     else if (FIXED[p]) re += FIXED[p];
     else if (VAR.has(p)) re += '.*?';
     else re += esc(p.replace(/[<>:"|?*\/\\]/g, '_')).replace(/[_\-]+/g, '[_\\-]*');
   }
   re += '$';
   let rx = null; try { rx = new RegExp(re); } catch(_) { rx = null; }
+  if (rollMode) return { extract: name => {   // Offload: { letter, n }
+    const m = rx ? String(name).match(rx) : null;
+    return m && m[1] != null ? { letter: m[1], n: parseInt(m[2],10) } : null;
+  }};
   return { extract: name => {
     if (rx) { const m = String(name).match(rx); if (m && m[1] != null) return parseInt(m[1],10); return null; }
     return leading(name);
   }};
+}
+
+// Offload: the roll a folder name holds, read with the template that made it:
+// "A002" gives { letter: 'A', n: 2 }, any other name null.
+function makeRollMatcher(tpl) { return makeCounterMatcher(tpl, true); }
+
+// Offload: does the card's own folder (the last level) carry a token that
+// numbers cards? A subfolder level asked the same question must answer no.
+function templateHasCardToken(tpl) {
+  const leaf = templateLeaf(tpl);
+  return leaf.includes('{counter}') || leaf.includes('{roll}');
+}
+
+// Offload: the day and roll tokens a template uses that this card leaves
+// empty. An empty one does not always empty its level ("{shootdate}_Day{day}"
+// still gives "Day"), so the level guards would let a wrong folder through:
+// the engine refuses these by name (PF-E13).
+function templateUnfilledTokens(tpl, src, now) {
+  const t = String(tpl == null ? '' : tpl);
+  return ['{shootdate}', '{day}', '{cam}', '{roll}'].filter(k => t.includes(k) && resolveTemplateVars(k, src || {}, now) === '');
 }
 
 // How deep the cards of THIS template sit. A level that resolves to nothing
@@ -295,19 +353,33 @@ function structuralLevelPatterns(tpl) {
     if (!parts.length) continue;
     let re = '^', clockOnly = true;
     for (const p of parts) {
-      if (CLOCK_TOKENS[p]) { re += CLOCK_TOKENS[p]; continue; }
+      if (FIXED_TOKENS[p]) { re += FIXED_TOKENS[p]; continue; }   // Offload: clock, day and camera
       if (/^\{[a-zA-Z]+\}$/.test(p)) { clockOnly = false; break; }   // an operator-filled variable
       re += esc(p.replace(/[<>:"|?*\/\\]/g, '_')).replace(/[_\-]+/g, '[_\\-]*');
     }
     if (!clockOnly) continue;
-    try { out.push(new RegExp(re + '$')); } catch (_) {}
+    // Offload: a level made of the day tokens can look like a card ("{day}"
+    // reads "001" as a day). Such a level is not structure, or it would hide
+    // the cards: reading it as a card only over-counts. The samples are names
+    // the card level gives: the card tokens at a few widths, every other token
+    // empty, separators cleaned up.
+    let rx = null; try { rx = new RegExp(re + '$'); } catch (_) {}
+    if (rx && /\{(shootdate|day|cam)\}/.test(segs[i])) {
+      const leaf = String(segs[segs.length - 1]);
+      const looksLikeCard = ['001', '010', '099', '100', '999', '1000'].some(n => rx.test(leaf
+        .replace(/\{counter\}/g, n).replace(/\{roll\}/g, 'A' + n).replace(/\{[a-zA-Z]+\}/g, '')
+        .replace(/[_\-]{2,}/g, '_').replace(/^[_\-]+|[_\-]+$/g, '')));
+      if (looksLikeCard) continue;
+    }
+    if (rx) out.push(rx);
   }
   return out;
 }
 
 const api = { asciiFold, WIN_DEVICE_NAME, isSafeFolderName, resolveTemplateVars, cleanSegment,
   buildFolderSegments, buildFolderName, templateSegments, templateLeaf, MAX_FOLDER_DEPTH, CLOCK_TOKENS,
-  makeCounterMatcher, templateDepth, structuralLevelPatterns };
+  makeCounterMatcher, templateDepth, structuralLevelPatterns,
+  FIXED_TOKENS, makeRollMatcher, templateHasCardToken, templateUnfilledTokens };   // Offload
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 else root.IngestoShared = Object.assign(root.IngestoShared || {}, api);
 })(typeof window !== 'undefined' ? window : this);

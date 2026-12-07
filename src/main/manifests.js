@@ -109,6 +109,14 @@ function ascNextSeq(dir){
   } catch (_) {}
   return max + 1;
 }
+// Offload: <author role="DIT">Name</author>, the AuthorType of ASC MHL v2.0
+// (email and phone are attributes too; Offload has neither).
+function ascAuthor(a) {
+  const name = String(a.name || '').trim();
+  if (!name) return '';
+  const role = String(a.role || '').trim();
+  return `    <author${role ? ` role="${xmlEsc(role)}"` : ''}>${xmlEsc(name)}</author>\n`;
+}
 // destPath/ascmhl/NNNN_<folder>_<YYYY-MM-DD>_<HHMMSSZ>.mhl  +  ascmhl_chain.xml
 async function writeAscMhl(destPath, algo, entries, meta){
   try {
@@ -152,7 +160,11 @@ async function writeAscMhl(destPath, algo, entries, meta){
       + `    <creationdate>${created}</creationdate>\n`
       + `    <hostname>${xmlEsc(host)}</hostname>\n`
       + `    <tool version="${xmlEsc(app.getVersion())}">ingesto</tool>\n`
-      + (user ? `    <author name="${xmlEsc(user)}"></author>\n` : '')
+      // Offload: an author and a comment given by the caller are written the
+      // way the ASC MHL schema has them (name as text, role as an attribute,
+      // comment last). Without them the line above is unchanged.
+      + (meta && meta.author ? ascAuthor(meta.author) : user ? `    <author name="${xmlEsc(user)}"></author>\n` : '')
+      + (meta && meta.comment ? `    <comment>${xmlEsc(meta.comment)}</comment>\n` : '')
       + '  </creatorinfo>\n'
       + '  <processinfo>\n'
       + '    <process>transfer</process>\n'
