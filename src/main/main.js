@@ -43,6 +43,7 @@ const https = require('https');
 // ── Update check — reads a small shared JSON hosted on GitHub ──────────────
 // Never blocks startup, fails silently on any network issue.
 const UPDATE_URL = 'https://raw.githubusercontent.com/noar-justedit/ingesto/main/version.json';
+const OFFLOAD_NO_UPDATE_CHECK = true;   // Offload: see checkForUpdate()
 function semverGt(a, b) {
   const pa = String(a).split('.').map(n => parseInt(n, 10) || 0);
   const pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
@@ -74,6 +75,9 @@ function fetchFollow(url, hops, cb) {
   } catch (e) { cb(null); }
 }
 function checkForUpdate() {
+  // Offload: no upstream update check. The fork does not ship upstream's
+  // releases, so upstream's version.json would only nag about the wrong app.
+  if (OFFLOAD_NO_UPDATE_CHECK) return;
   fetchFollow(UPDATE_URL, 0, (body) => {
     if (!body) return;
     let data; try { data = JSON.parse(body); } catch (e) { return; }

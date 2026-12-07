@@ -1,10 +1,10 @@
 {
-  "name": "ingesto",
+  "name": "offload",
   "version": "2.16.0",
   "engines": {
     "node": ">=20.19"
   },
-  "description": "Professional camera media ingest application",
+  "description": "Menu bar SD card offload for macOS, a fork of ingesto",
   "main": "src/main/main.js",
   "author": "Just Edit <contact@just-edit.fr>",
   "license": "GPL-3.0-or-later",

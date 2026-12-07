@@ -28,6 +28,13 @@ if (spawnSync('git', ['--version']).status !== 0) {
 }
 
 const ROOT = path.join(__dirname, '..');
+// Offload: the release scripts this test runs are upstream's private files,
+// never on GitHub (see PRIVATE below), so a clone of the public repository
+// cannot run it. Skipped the same way as a machine without git.
+if (!['push_github.sh', 'push_github.command'].every(f => fs.existsSync(path.join(ROOT, 'scripts', f)))) {
+  console.log('\nthe release scripts are not in this copy (upstream keeps them private): test skipped.\n\n0 passed, 0 failed');
+  process.exit(0);
+}
 const TMP  = fs.mkdtempSync(path.join(os.tmpdir(), 'ingesto-push-'));
 const ENV  = Object.assign({}, process.env, {
   GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.com',
