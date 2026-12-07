@@ -118,6 +118,17 @@ console.log('\nthe start payload');
   ok(one.destinations.length === 1, 'no backup set: one destination');
 }
 
+console.log('\na new project\'s folder name');
+{
+  const N = (d, c, t) => L('newProjectName')(d, c, t);
+  ok(N('2026-03-21', 'Nike', 'Spring Spot') === '2026-03-21_Nike_Spring_Spot', 'Date_Client_Project, spaces as underscores');
+  ok(N('2026-03-21', '', 'Showreel') === '2026-03-21_Showreel', 'no client: Date_Project');
+  ok(N('2026-03-21', 'Acme', '') === '2026-03-21_Acme', 'no project: Date_Client');
+  ok(N('2026-03-21', '', '') === '', 'the date alone names nothing (Offload stays disabled)');
+  ok(N('2026-03-21', 'Café & Co', 'Été!') === '2026-03-21_Cafe_Co_Ete', 'accents folded, illegal characters dropped');
+  ok(N('', 'Nike', 'Spot') === 'Nike_Spot', 'no date: Client_Project');
+}
+
 console.log('\nticking dates with the modifier keys');
 {
   const D = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05'];

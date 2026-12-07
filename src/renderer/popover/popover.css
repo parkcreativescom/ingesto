@@ -113,6 +113,15 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;}
 .dd-list li[aria-selected="true"]{color:#fff;font-weight:600;}
 .dd-list .sub{color:var(--text3);font-size:var(--t-xs);}
 
+/* new project: the folder name, built from date, client and project */
+.new-proj{margin-top:var(--s2);}
+.preview{font-family:var(--mono);font-size:var(--t-sm);padding:6px var(--s2);border-radius:var(--r-sm);background:var(--bg2);
+  border:1px solid var(--line);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;}
+.preview .dim{color:var(--text3);}
+.three{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:var(--s2);margin-top:var(--s2);}
+.three .input{margin-top:0;}
+.three input[type=date]{padding:0 6px;color-scheme:dark;}
+
 /* dates on the card */
 .day{display:flex;align-items:flex-start;gap:var(--s2);padding:6px 0;}
 .day input{margin-top:2px;accent-color:var(--accent);}

@@ -60,16 +60,15 @@ async function openSetup(card, auto) {
   const last = P.projects.find(p => p.name === P.prefs.lastProject);
   if (last) { su.projectMode = 'existing'; su.projectName = last.name; su.projectExists = true; }
   // A new project starts empty: the field shows the pattern to type (bp 2026-12-07).
-  else { su.projectMode = 'new'; su.newName = ''; su.projectName = ''; }
+  else { su.projectMode = 'new'; su.projectName = ''; }
   const [facts, days] = await Promise.all([
     API.cardFacts(card.path).catch(() => null),
     API.cardDays(card.path, P.prefs.rolloverHour).catch(() => null),
   ]);
   if (P.su !== su || seq !== su.seq) return;
   su.facts = facts; su.days = days; su.allDays = (days && days.days) || [];
-  // A new project gets a suggested name from the card's latest recording
-  // date, in bp's pattern; the CLIENT_PROJECT part is selected on focus.
-  if (su.projectMode === 'new' && !su.newName) { su.newName = su.suggested = window.OffloadShared.defaultProjectName((days && days.latestDay) || new Date()); su.projectName = su.newName; }
+  // A new project's date is suggested from the card's latest recording date.
+  if (!su.newDate) su.newDate = (days && days.latestDay) || today();
   await loadProject(true);
   if (P.su !== su) return;
   if (auto) maybeAutoStart();
@@ -136,28 +135,29 @@ bind('#su-project-btn', 'click', (e) => {
     .concat(P.projects.map(p => ({ label: p.name, value: p.name, selected: su.projectMode === 'existing' && su.projectName === p.name })));
   openDropdown($('su-project-list'), items, (v) => {
     stopCountdown();
-    if (!v) { su.projectMode = 'new'; su.projectName = window.OffloadShared.cleanProjectName(su.newName || ''); }
+    if (!v) { su.projectMode = 'new'; su.projectName = newProjectName(su.newDate, su.newClient, su.newTitle); }
     else { su.projectMode = 'existing'; su.projectName = v; }
     loadProject(true);
   });
 });
 let nameTimer = null;
-bind('#su-project-name', 'focus', function () {
-  const su = P.su;
-  if (su && su.suggested && this.value === su.suggested) {
-    const at = this.value.indexOf('_') + 1;
-    // After the focus has settled, or the click would undo the selection.
-    setTimeout(() => this.setSelectionRange(at, this.value.length), 0);
-  }
-});
-bind('#su-project-name', 'input', function () {
+// The three parts of a new project's name. The folder name follows each key.
+function onNewPart() {
   const su = P.su; stopCountdown();
-  su.newName = this.value;
-  su.projectName = window.OffloadShared.cleanProjectName(this.value);
+  su.newDate = $('su-new-date').value;
+  su.newClient = $('su-new-client').value;
+  su.newTitle = $('su-new-title').value;
+  su.projectName = newProjectName(su.newDate, su.newClient, su.newTitle);
   renderSetup();
   clearTimeout(nameTimer);
   nameTimer = setTimeout(() => loadProject(false), 300);
-});
+}
+for (const id of ['#su-new-date', '#su-new-client', '#su-new-title']) bind(id, 'input', onNewPart);
+// The date's calendar opens in a window of its own and takes the focus: the
+// panel holds itself open while it is up.
+bind('#su-new-date', 'click', () => API.popoverHold(true));
+bind('#su-new-date', 'change', () => API.popoverHold(false));
+bind('#su-new-date', 'blur', () => API.popoverHold(false));
 // A date row: a click on the box or its text, with Shift, Option, Control or
 // Command for several dates at once (logic.js dayClick). The page decides the
 // new state itself, so the box never toggles on its own first. On a Mac,

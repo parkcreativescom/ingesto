@@ -20,11 +20,11 @@ const P = {
 function newSetup(card) {
   return {
     card, facts: null, days: null, allDays: [],
-    projectName: '', projectMode: 'new', projectExists: false, newName: '',
+    projectName: '', projectMode: 'new', projectExists: false, newName: '', newDate: '', newClient: '', newTitle: '',
     state: null, check: null,
     ticked: [], fileUnder: '', dayNo: 1, dayConflict: false, dayTouched: false,
     media: 'camera', letter: 'A', letterSource: 'free', rollNo: 1, rollSource: 'M', reel: '',
-    rollTouched: false, onlyNew: false, dayAnchor: '', suggested: '',
+    rollTouched: false, onlyNew: false, dayAnchor: '',
     collision: null, cardGone: false, destMissing: '',
     countdown: 0, countdownTimer: null, autoStarted: false,
     seq: 0,            // bumped by every reload, so a late answer of an older one is dropped

@@ -159,6 +159,18 @@ function startPayload(su, prefs, extra) {
   return { sources: [src], destinations, options };
 }
 
+// ── A new project's folder name: Date_Client_Project ────────────────────────
+// date 'YYYY-MM-DD'; client and title typed. Each part is cleaned to the
+// legal characters; empty parts are left out. No name without a client or a
+// project: the date alone names nothing.
+function newProjectName(date, client, title) {
+  const S = SH();
+  const c = S.cleanProjectName(client || ''), t = S.cleanProjectName(title || '');
+  if (!c && !t) return '';
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? date : '';
+  return S.cleanProjectName([d, c, t].filter(Boolean).join('_'));
+}
+
 // ── Ticking dates, with the modifier keys ───────────────────────────────────
 // all: every date on the card, in order; ticked: the dates ticked now; day:
 // the date clicked; mods: { shift, alt, invert }; anchor: the date clicked
