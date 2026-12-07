@@ -67,6 +67,9 @@ async function openSetup(card, auto) {
   ]);
   if (P.su !== su || seq !== su.seq) return;
   su.facts = facts; su.days = days; su.allDays = (days && days.days) || [];
+  // A new project gets a suggested name from the card's latest recording
+  // date, in bp's pattern; the CLIENT_PROJECT part is selected on focus.
+  if (su.projectMode === 'new' && !su.newName) { su.newName = su.suggested = window.OffloadShared.defaultProjectName((days && days.latestDay) || new Date()); su.projectName = su.newName; }
   await loadProject(true);
   if (P.su !== su) return;
   if (auto) maybeAutoStart();
@@ -139,6 +142,14 @@ bind('#su-project-btn', 'click', (e) => {
   });
 });
 let nameTimer = null;
+bind('#su-project-name', 'focus', function () {
+  const su = P.su;
+  if (su && su.suggested && this.value === su.suggested) {
+    const at = this.value.indexOf('_') + 1;
+    // After the focus has settled, or the click would undo the selection.
+    setTimeout(() => this.setSelectionRange(at, this.value.length), 0);
+  }
+});
 bind('#su-project-name', 'input', function () {
   const su = P.su; stopCountdown();
   su.newName = this.value;

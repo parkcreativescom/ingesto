@@ -24,7 +24,7 @@ function newSetup(card) {
     state: null, check: null,
     ticked: [], fileUnder: '', dayNo: 1, dayConflict: false, dayTouched: false,
     media: 'camera', letter: 'A', letterSource: 'free', rollNo: 1, rollSource: 'M', reel: '',
-    rollTouched: false, onlyNew: false, dayAnchor: '',
+    rollTouched: false, onlyNew: false, dayAnchor: '', suggested: '',
     collision: null, cardGone: false, destMissing: '',
     countdown: 0, countdownTimer: null, autoStarted: false,
     seq: 0,            // bumped by every reload, so a late answer of an older one is dropped
