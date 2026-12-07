@@ -15,7 +15,7 @@ function bind(selector, type, handler) {
 const today = () => window.OffloadShared.dayOf(Date.now(), P.prefs ? P.prefs.rolloverHour : 4);
 
 // ── Dropdowns: positioned lists inside the page, never a native select ──────
-let openDD = null;
+let openDD = null, openDDBtn = null;
 function openDropdown(list, items, onPick) {
   closeDropdown();
   list.textContent = '';
@@ -28,31 +28,41 @@ function openDropdown(list, items, onPick) {
     li.addEventListener('click', (e) => { e.stopPropagation(); closeDropdown(); onPick(it.value); });
     list.appendChild(li);
   }
-  list.hidden = false;
-  const btn = list.parentElement.querySelector('.dd-btn');
+  openPopup(list, list.parentElement.querySelector('.dd-btn'));
+}
+// Shows a list or the calendar under its button and holds the panel open.
+function openPopup(pop, btn) {
+  pop.hidden = false;
   if (btn) btn.setAttribute('aria-expanded', 'true');
-  openDD = list;
+  openDD = pop; openDDBtn = btn || null;
   API.popoverHold(true);
-  // A list near the bottom would be cut by the window edge: ask for the room.
-  const over = list.getBoundingClientRect().bottom - $('panel').getBoundingClientRect().bottom;
+  // A popup near the bottom would be cut by the window edge: ask for the room.
+  const over = pop.getBoundingClientRect().bottom - $('panel').getBoundingClientRect().bottom;
   if (over > 0) API.popoverResize(Math.ceil($('panel').getBoundingClientRect().height + over + 8));
 }
 function closeDropdown() {
   if (!openDD) return;
-  openDD.hidden = true;
-  const btn = openDD.parentElement.querySelector('.dd-btn');
+  const pop = openDD, btn = openDDBtn;
+  // Focus inside the popup goes back to its button, not to the page.
+  const hadFocus = pop.contains(document.activeElement);
+  pop.hidden = true;
   if (btn) btn.setAttribute('aria-expanded', 'false');
-  openDD = null;
+  openDD = null; openDDBtn = null;
   API.popoverHold(false);
+  if (hadFocus && btn) btn.focus();
   reportHeight();
 }
-document.addEventListener('click', (e) => { if (openDD && !openDD.parentElement.contains(e.target)) closeDropdown(); });
+document.addEventListener('click', (e) => {
+  if (openDD && !openDD.contains(e.target) && !(openDDBtn && openDDBtn.contains(e.target))) closeDropdown();
+});
 
 // ── Setup ───────────────────────────────────────────────────────────────────
 async function openSetup(card, auto) {
   stopCountdown();
   P.su = newSetup(card);
   const su = P.su;
+  // A new project always has a date: today until the card is read.
+  su.newDate = today();
   showScreen('setup');
   const seq = ++su.seq;
   try { P.projects = await API.projectsList(); } catch (_) { P.projects = []; }
@@ -65,10 +75,15 @@ async function openSetup(card, auto) {
     API.cardFacts(card.path).catch(() => null),
     API.cardDays(card.path, P.prefs.rolloverHour).catch(() => null),
   ]);
-  if (P.su !== su || seq !== su.seq) return;
+  // Only another card's setup drops this read: a name typed or a project
+  // picked while the card was read must not lose its dates (that left the
+  // Date field empty, bp 2026-12-07).
+  if (P.su !== su) return;
   su.facts = facts; su.days = days; su.allDays = (days && days.days) || [];
-  // A new project's date is suggested from the card's latest recording date.
-  if (!su.newDate) su.newDate = (days && days.latestDay) || today();
+  // A new project's date is suggested from the card's latest recording date,
+  // unless one was picked meanwhile.
+  if (!su.dateTouched && days && days.latestDay) su.newDate = days.latestDay;
+  if (su.projectMode === 'new') su.projectName = newProjectName(su.newDate, su.newClient, su.newTitle);
   await loadProject(true);
   if (P.su !== su) return;
   if (auto) maybeAutoStart();
@@ -144,22 +159,65 @@ let nameTimer = null;
 // The three parts of a new project's name. The folder name follows each key.
 function onNewPart() {
   const su = P.su; stopCountdown();
-  su.newDate = $('su-new-date').value;
   // Typed in capitals as they go in (the folder name uses capitals).
   for (const id of ['su-new-client', 'su-new-title']) { const e = $(id), at = e.selectionStart; const up = e.value.toUpperCase(); if (up !== e.value) { e.value = up; e.setSelectionRange(at, at); } }
   su.newClient = $('su-new-client').value;
   su.newTitle = $('su-new-title').value;
+  newNameChanged();
+}
+function newNameChanged() {
+  const su = P.su;
   su.projectName = newProjectName(su.newDate, su.newClient, su.newTitle);
   renderSetup();
   clearTimeout(nameTimer);
   nameTimer = setTimeout(() => loadProject(false), 300);
 }
-for (const id of ['#su-new-date', '#su-new-client', '#su-new-title']) bind(id, 'input', onNewPart);
-// The date's calendar opens in a window of its own and takes the focus: the
-// panel holds itself open while it is up.
-bind('#su-new-date', 'click', () => API.popoverHold(true));
-bind('#su-new-date', 'change', () => API.popoverHold(false));
-bind('#su-new-date', 'blur', () => API.popoverHold(false));
+for (const id of ['#su-new-client', '#su-new-title']) bind(id, 'input', onNewPart);
+
+// The project date: a calendar in the panel, beside the dates suggested from
+// the card. It always holds a date: there is nothing to clear (the native date
+// field could be emptied by its Clear button or Backspace, bp 2026-12-07).
+function calFocus(day, focus) {
+  const su = P.su;
+  su.calFocus = day;
+  if (monthOf(day) !== su.calMonth) su.calMonth = monthOf(day);
+  renderCalendar();
+  if (focus) { const b = $('su-cal-grid').querySelector('[data-day="' + day + '"]'); if (b) b.focus(); }
+}
+function pickNewDate(day) {
+  const su = P.su; if (!su || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+  stopCountdown();
+  su.newDate = day; su.dateTouched = true;
+  closeDropdown();
+  newNameChanged();
+}
+bind('#su-new-date', 'click', (e) => {
+  e.stopPropagation();
+  const su = P.su; if (!su) return;
+  if (openDD === $('su-cal')) { closeDropdown(); return; }
+  closeDropdown();
+  su.calFocus = su.newDate; su.calMonth = monthOf(su.newDate);
+  renderCalendar();
+  openPopup($('su-cal'), $('su-new-date'));
+  const sel = $('su-cal-grid').querySelector('[data-day="' + su.newDate + '"]'); if (sel) sel.focus();
+});
+bind('#su-new-date', 'keydown', (e) => {
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && openDD !== $('su-cal')) { e.preventDefault(); $('su-new-date').click(); }
+});
+bind('#su-cal-prev', 'click', (e) => { e.stopPropagation(); const su = P.su; su.calMonth = addMonths(su.calMonth, -1); su.calFocus = sameDayIn(su.calFocus || su.newDate, su.calMonth); renderCalendar(); });
+bind('#su-cal-next', 'click', (e) => { e.stopPropagation(); const su = P.su; su.calMonth = addMonths(su.calMonth, 1); su.calFocus = sameDayIn(su.calFocus || su.newDate, su.calMonth); renderCalendar(); });
+bind('#su-cal-grid', 'click', (e) => { const b = e.target.closest('button[data-day]'); if (b) { e.stopPropagation(); pickNewDate(b.dataset.day); } });
+bind('#su-cal-sugg', 'click', (e) => { const b = e.target.closest('button[data-day]'); if (b) { e.stopPropagation(); pickNewDate(b.dataset.day); } });
+// Tab out of the calendar closes it (what is under it would get the focus unseen).
+bind('#su-cal', 'focusout', (e) => {
+  const t = e.relatedTarget;
+  if (openDD === $('su-cal') && t && !$('su-cal').contains(t) && t !== $('su-new-date')) closeDropdown();
+});
+bind('#su-cal-grid', 'keydown', (e) => {
+  const b = e.target.closest('button[data-day]'); if (!b) return;
+  const to = calendarKey(b.dataset.day, e.key);
+  if (to) { e.preventDefault(); calFocus(to, true); }
+});
 // A date row: a click on the box or its text, with Shift, Option, Control or
 // Command for several dates at once (logic.js dayClick). The page decides the
 // new state itself, so the box never toggles on its own first. On a Mac,

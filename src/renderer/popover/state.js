@@ -20,7 +20,7 @@ const P = {
 function newSetup(card) {
   return {
     card, facts: null, days: null, allDays: [],
-    projectName: '', projectMode: 'new', projectExists: false, newName: '', newDate: '', newClient: '', newTitle: '',
+    projectName: '', projectMode: 'new', projectExists: false, newName: '', newDate: '', newClient: '', newTitle: '', dateTouched: false, calMonth: '', calFocus: '',
     state: null, check: null,
     ticked: [], fileUnder: '', dayNo: 1, dayConflict: false, dayTouched: false,
     media: 'camera', letter: 'A', letterSource: 'free', rollNo: 1, rollSource: 'M', reel: '',

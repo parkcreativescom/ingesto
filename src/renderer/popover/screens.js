@@ -18,6 +18,8 @@ function show(id, on) { const e = $(id); if (e) e.hidden = !on; }
 
 const TITLES = { idle: 'Offload', setup: 'Offload', running: 'Offloading', done: 'Offload', settings: 'Settings' };
 function showScreen(name) {
+  // A list or the calendar left open belongs to the screen going away.
+  if (typeof closeDropdown === 'function') closeDropdown();
   P.screen = name;
   for (const s of document.querySelectorAll('.screen')) s.classList.toggle('on', s.dataset.screen === name);
   setText('hd-title', TITLES[name] || 'Offload');
@@ -51,6 +53,46 @@ function renderIdle() {
 }
 
 // ── Setup ───────────────────────────────────────────────────────────────────
+// The new project's calendar: suggestions from the card beside one month.
+// su.calMonth 'YYYY-MM' is the month shown; su.calFocus the day the keys move.
+function renderCalendar() {
+  const su = P.su; if (!su || !su.calMonth) return;
+  const S = window.OffloadShared;
+  const today = S.dayOf(Date.now(), P.prefs.rolloverHour);
+  const recorded = new Set((su.allDays || []).map(d => d.day));
+  const thisYear = today.slice(0, 4);
+  const ul = $('su-cal-sugg'); ul.textContent = '';
+  for (const g of dateSuggestions(su.allDays, today)) {
+    const b = el('button', null); b.type = 'button'; b.dataset.day = g.day;
+    b.setAttribute('aria-current', g.day === su.newDate ? 'date' : 'false');
+    // "Sun 6 Dec" this year, "6 Dec 2025" another year (no room for both).
+    const label = S.displayDay(g.day);
+    b.appendChild(el('span', 's-day', g.day.slice(0, 4) === thisYear ? label.replace(/ \d{4}$/, '') : label.replace(/^\S+ /, '')));
+    const sub = suggestionSub(g); if (sub) b.appendChild(el('span', 's-sub', sub));
+    const li = el('li', null); li.appendChild(b); ul.appendChild(li);
+  }
+  setText('su-cal-month', monthTitle(su.calMonth));
+  const grid = $('su-cal-grid');
+  const refocus = grid.contains(document.activeElement);
+  grid.textContent = '';
+  const cells = monthGrid(su.calMonth);
+  for (let w = 0; w < 6; w++) {
+    const row = el('div', null); row.setAttribute('role', 'row'); row.style.display = 'contents';
+    for (const c of cells.slice(w * 7, w * 7 + 7)) {
+      const b = el('button', [c.inMonth ? '' : 'out', c.day === today ? 'today' : '', recorded.has(c.day) ? 'rec' : ''].filter(Boolean).join(' ') || null, Number(c.day.slice(8)));
+      b.type = 'button'; b.dataset.day = c.day;
+      b.setAttribute('role', 'gridcell');
+      b.setAttribute('aria-selected', String(c.day === su.newDate));
+      b.setAttribute('aria-label', S.displayDay(c.day) + (recorded.has(c.day) ? ', recorded on this card' : '') + (c.day === today ? ', today' : ''));
+      b.tabIndex = c.day === su.calFocus ? 0 : -1;
+      row.appendChild(b);
+    }
+    grid.appendChild(row);
+  }
+  // Drawn again while the keys were in it: the focus stays on its day.
+  if (refocus) { const b = grid.querySelector('[tabindex="0"]'); if (b) b.focus(); }
+}
+
 function renderSetup() {
   const su = P.su; if (!su) return;
   const S = Object.assign({}, window.IngestoShared, window.OffloadShared);
@@ -69,9 +111,11 @@ function renderSetup() {
   setText('su-project-text', existing ? su.projectName : 'New project');
   show('su-new', !existing);
   if (!existing) {
-    for (const [id, v] of [['su-new-date', su.newDate], ['su-new-client', su.newClient], ['su-new-title', su.newTitle]]) {
+    setText('su-new-date-text', su.newDate || 'YYYY-MM-DD');
+    for (const [id, v] of [['su-new-client', su.newClient], ['su-new-title', su.newTitle]]) {
       const e = $(id); if (document.activeElement !== e) e.value = v || '';
     }
+    if (typeof openDD !== 'undefined' && openDD === $('su-cal')) renderCalendar();
     // The folder name as it will be made; the parts not filled yet show
     // their pattern, dimmed.
     const pv = $('su-project-preview'); pv.textContent = '';

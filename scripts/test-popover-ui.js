@@ -129,6 +129,28 @@ console.log('\na new project\'s folder name');
   ok(N('', 'Nike', 'Spot') === 'NIKE_SPOT', 'no date: CLIENT_PROJECT');
 }
 
+console.log('\nthe new project\'s date: suggestions and calendar');
+{
+  const sug = L('dateSuggestions')([{ day: '2026-12-05', files: 3, mediaFiles: 3 }, { day: '2026-12-06', files: 1, mediaFiles: 1 }], '2026-12-07');
+  ok(sug.map(s => s.day).join() === '2026-12-07,2026-12-06,2026-12-05', 'the card\'s recording dates and today, latest first');
+  ok(L('suggestionSub')(sug[0]) === 'Today' && L('suggestionSub')(sug[1]) === '1 file' && L('suggestionSub')(sug[2]) === '3 files', 'each says today or how many files');
+  const same = L('dateSuggestions')([{ day: '2026-12-07', files: 2, mediaFiles: 2 }], '2026-12-07');
+  ok(same.length === 1 && L('suggestionSub')(same[0]) === 'Today, 2 files', 'today recorded on the card is listed once');
+  ok(L('dateSuggestions')(null, '2026-12-07').map(s => s.day).join() === '2026-12-07', 'a card not read yet: today');
+  const g = L('monthGrid')('2026-12');
+  ok(g.length === 42 && g[0].day === '2026-11-30' && !g[0].inMonth && g[1].day === '2026-12-01' && g[1].inMonth, 'December 2026 starts on Tuesday, Monday 30 Nov first');
+  ok(g.filter(c => c.inMonth).length === 31 && g[41].day === '2027-01-10', 'all 31 days, January fills the last row');
+  const mar = L('monthGrid')('2026-03');
+  ok(new Set(mar.map(c => c.day)).size === 42 && mar.filter(c => c.inMonth).length === 31, 'March (summer time starts) has no day twice or missing');
+  const K = (d, k) => L('calendarKey')(d, k);
+  ok(K('2026-12-31', 'ArrowRight') === '2027-01-01' && K('2026-12-01', 'ArrowLeft') === '2026-11-30', 'arrows cross months and years');
+  ok(K('2026-12-07', 'ArrowDown') === '2026-12-14' && K('2026-12-07', 'ArrowUp') === '2026-11-30', 'up and down move a week');
+  ok(K('2026-01-31', 'PageDown') === '2026-02-28' && K('2026-03-31', 'PageUp') === '2026-02-28', 'Page Up/Down: same day of the next month, or its last day');
+  ok(K('2026-12-09', 'Home') === '2026-12-07' && K('2026-12-09', 'End') === '2026-12-13', 'Home and End: Monday and Sunday of the week');
+  ok(K('2026-12-09', 'a') === '', 'other keys are left alone');
+  ok(L('monthTitle')('2026-12') === 'December 2026' && L('addMonths')('2026-12', 1) === '2027-01' && L('addMonths')('2026-01', -1) === '2025-12', 'month titles and steps');
+}
+
 console.log('\nticking dates with the modifier keys');
 {
   const D = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05'];
