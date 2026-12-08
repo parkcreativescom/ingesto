@@ -406,12 +406,33 @@ function startVolumeWatch() {
   const debounced = (() => { let t=null; return () => { clearTimeout(t); t=setTimeout(notify, 350); }; })();
 
   if (process.platform === 'darwin') {
-    try {
-      const w = fs.watch('/Volumes', { persistent: false }, () => debounced());
+    // Offload: a watcher that fails is said in the log and made again a second
+    // later, once per failure (it was swallowed and never made again, so mount
+    // events stopped for good). One that keeps failing, or cannot be made,
+    // waits twice as long each time, up to a minute; a watcher that lived a
+    // minute starts again at a second. card-watch polls meanwhile.
+    let wait = 1000;
+    const later = (fn, ms) => { const t = setTimeout(fn, ms); if (t.unref) t.unref(); };
+    const watchVolumes = () => {
+      let w;
+      try { w = fs.watch('/Volumes', { persistent: false }, () => debounced()); }
+      catch (e) { console.error('Volume watch failed:', e.message); later(watchVolumes, wait); wait = Math.min(wait * 2, 60000); return; }
+      const born = Date.now();
       // An FSWatcher that emits 'error' with no listener THROWS and takes the
-      // whole process down mid-ingest. Swallow it instead.
-      w.on('error', () => {});
-    } catch (e) { console.error('Volume watch failed:', e.message); }
+      // whole process down mid-ingest. Never without one.
+      let failed = false;
+      w.on('error', (e) => {
+        console.error('Volume watch failed:', (e && e.message) || e);
+        if (failed) return;
+        failed = true;
+        try { w.close(); } catch (_) {}
+        if (Date.now() - born > 60000) wait = 1000;
+        const ms = wait; wait = Math.min(wait * 2, 60000);
+        // A mount or unmount during the gap is caught by a look once it is back.
+        later(() => { watchVolumes(); debounced(); }, ms);
+      });
+    };
+    watchVolumes();
   } else if (process.platform === 'linux') {
     // Automount roots: /media/$USER (Debian/Ubuntu/Pop) or /run/media/$USER
     // (Fedora/Arch). The user subdirectory may not exist until the first card

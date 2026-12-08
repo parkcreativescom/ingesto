@@ -281,6 +281,34 @@ function dayClick(all, ticked, day, mods, anchor) {
   return { ticked: days.filter(d => on.has(d)), anchor: day };
 }
 
+// ── A card that goes ────────────────────────────────────────────────────────
+// What the panel does when the card at `path` is pulled. view: { screen, back,
+// su, done }. Returns { dropSetup, screen, back }: the screen and the Back
+// target to set, and whether the setup on hand goes (it is that card's).
+//   setup     the setup goes, idle shows
+//   settings  opened from that card's setup: Back lands on idle, not on a
+//             setup of a card that is gone (BRAVO, bp 2026-12-08)
+//   done      stays (renderDone hides Eject once the card is gone)
+//   running   untouched: the engine reports the pull itself
+// Another card's setup is untouched on every screen.
+function afterCardGone(view, path) {
+  const v = view || {};
+  const out = { dropSetup: false, screen: v.screen, back: v.back };
+  if (!path || !v.su || !v.su.card || v.su.card.path !== path || v.screen === 'running') return out;
+  out.dropSetup = true;
+  if (v.screen === 'setup') out.screen = 'idle';
+  if (v.screen === 'settings' && v.back === 'setup') out.back = 'idle';
+  return out;
+}
+// After main looked at the cards again (the panel opens): the paths the panel
+// still holds that are not mounted any more. known: the panel's card paths;
+// setupPath: the setup's card, or ''; now: the cards main has now.
+function goneCards(known, setupPath, now) {
+  const have = new Set((Array.isArray(now) ? now : []).map(c => c && c.path).filter(Boolean));
+  const held = (known || []).concat(setupPath ? [setupPath] : []);
+  return [...new Set(held)].filter(p => p && !have.has(p));
+}
+
 // ── Auto-start (opt-in): every condition, or no countdown ───────────────────
 function autoStartOk(su, prefs, ctx) {
   const c = ctx || {};

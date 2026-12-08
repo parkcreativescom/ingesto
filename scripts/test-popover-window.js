@@ -39,6 +39,16 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
   console.log('\nthe panel\'s IPC');
   for (const ch of ['popover-rendered', 'popover-resize', 'popover-hold', 'popover-hide', 'open-full-window'])
     ok(typeof handlers[ch] === 'function', ch + ' is registered');
+  for (const ch of ['cards-current', 'cards-refresh'])
+    ok(typeof handlers[ch] === 'function', ch + ' is registered');
+  {
+    const cw = require(path.join(H.ROOT, 'src', 'main', 'card-watch'));
+    const real = cw.refresh; let looks = 0;
+    cw.refresh = (...a) => { looks++; return real.apply(cw, a); };
+    const got = await call('cards-refresh');
+    cw.refresh = real;
+    ok(looks === 1 && Array.isArray(got), 'cards-refresh looks again (one scan) and answers the cards mounted now');
+  }
 
   const panel = made.windows.find(isPanel);
   const tray = made.trays[0];

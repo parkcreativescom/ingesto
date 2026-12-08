@@ -2,10 +2,13 @@
 //
 // Which mounted volumes are camera cards, and when one arrives or goes.
 //
-//   start({ getVolumes, onCard, onGone, enrich })  the first refresh fills the
-//                    baseline: cards already there at launch are listed, not
-//                    announced
-//   refresh()        after every mount event (main.js startVolumeWatch)
+//   start({ getVolumes, onCard, onGone, enrich, pollMs, probeMs, listMounts })
+//                    the first refresh fills the baseline: cards already
+//                    there at launch are listed, not announced. Then a poll
+//                    every pollMs (3 s) catches a mount event that was missed
+//   refresh()        after every mount event (main.js startVolumeWatch) and
+//                    when the panel opens
+//   stop()           ends the poll
 //   current()        the cards mounted now
 //   isCard(volume)   the rule, exported for the tests
 //
@@ -13,6 +16,21 @@
 'use strict';
 
 const fs = require('fs');
+const { statWithin, settleWithin, _ioInFlight, VOLUME_PROBE_MS } = require('./io-deadline');
+
+// The fallback poll. A card pulled while the /Volumes watcher missed it (or
+// failed) stayed in the panel for hours (BRAVO, bp 2026-12-08). Each known
+// card is asked with a deadline, never a synchronous stat: a yanked card can
+// hang a synchronous call. A card gone or not answering leads to a refresh,
+// whose scan decides (gone: dropped; not answering: not a card; both are
+// announced). A new name in /Volumes leads to one as well (a missed mount).
+const POLL_MS = 3000;
+const PROBE_MS = 1000;
+// The names under /Volumes, with a deadline; null when they cannot be read.
+async function volumesNames(ms) {
+  const r = await settleWithin('readdir:/Volumes', () => fs.promises.readdir('/Volumes'), ms);
+  return r.timeout || r.err ? null : r.v.slice().sort().join('\n');
+}
 
 // Folders a camera or recorder leaves at the root of its card.
 const CARD_DIRS = ['DCIM', 'PRIVATE', 'CONTENTS', 'XDROOT', 'BPAV', 'MISC'];
@@ -42,15 +60,65 @@ function isCard(v) {
   return v.fsType === 'sdcard' || v.camera != null || hasAnyDir(v.path, CARD_DIRS);
 }
 
-let opts = { getVolumes: async () => [], onCard: () => {}, onGone: () => {}, enrich: null };
+const DEFAULTS = { getVolumes: async () => [], onCard: () => {}, onGone: () => {}, enrich: null,
+  pollMs: POLL_MS, probeMs: PROBE_MS, listMounts: process.platform === 'darwin' ? volumesNames : null };
+let opts = Object.assign({}, DEFAULTS);
 let known = new Map();      // path -> volume, cards only
 let baseline = false;
 let running = null, again = false;
+let pollTimer = null, polling = false, lastNames = null, pollGen = 0;
 
 async function start(o) {
-  opts = Object.assign({}, opts, o || {});
-  known = new Map(); baseline = false;
+  stop();
+  opts = Object.assign({}, DEFAULTS, o || {});
+  known = new Map(); baseline = false; lastNames = null;
   await refresh();
+  lastNames = await mountNames();
+  const ms = Number(opts.pollMs) > 0 ? Number(opts.pollMs) : POLL_MS;
+  pollTimer = setInterval(poll, ms);
+  if (pollTimer.unref) pollTimer.unref();
+}
+
+function stop() {
+  pollGen++;          // a poll already under way scans nothing after this
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = null;
+}
+
+async function mountNames() {
+  if (typeof opts.listMounts !== 'function') return null;
+  try { return await opts.listMounts(Number(opts.probeMs) > 0 ? Number(opts.probeMs) : PROBE_MS); } catch (_) { return null; }
+}
+
+// One poll at a time, and none during a scan (the scan answers the same question).
+async function poll() {
+  if (polling || running) return;
+  polling = true;
+  const gen = pollGen;
+  try {
+    const ms = Number(opts.probeMs) > 0 ? Number(opts.probeMs) : PROBE_MS;
+    const paths = [...known.keys()];
+    const answers = await Promise.all(paths.map(p => statWithin(p, ms)));
+    let look = answers.some(a => a.err);
+    // A card that is only slow (a busy reader): its stat is still under way,
+    // and the scan's own probe would share it and get no answer at once, so a
+    // slow card would be announced gone. Wait for it, up to the scan's own
+    // deadline; a card still silent then is looked at. On Linux the volume
+    // list has no deadline of its own: a silent card is left to it.
+    const slow = paths.filter((p, i) => answers[i].timeout).map(p => _ioInFlight.get('stat:' + p)).filter(Boolean);
+    if (slow.length && process.platform !== 'linux') {
+      let t = null;
+      const late = new Promise(res => { t = setTimeout(() => res('late'), VOLUME_PROBE_MS); if (t.unref) t.unref(); });
+      const all = Promise.all(slow).then(rs => rs.some(r => r && r.err) ? 'err' : 'ok');
+      const r = await Promise.race([all, late]);
+      clearTimeout(t);
+      if (r !== 'ok') look = true;
+    }
+    const names = await mountNames();
+    if (names != null) { if (lastNames != null && names !== lastNames) look = true; lastNames = names; }
+    if (look && gen === pollGen) await refresh();
+  } catch (_) {
+  } finally { polling = false; }
 }
 
 async function scan() {
@@ -83,4 +151,4 @@ async function refresh() {
 
 function current() { return [...known.values()]; }
 
-module.exports = { start, refresh, current, isCard, isSlotCard, CARD_DIRS };
+module.exports = { start, stop, refresh, current, isCard, isSlotCard, CARD_DIRS, POLL_MS, PROBE_MS };

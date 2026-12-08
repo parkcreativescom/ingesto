@@ -59,6 +59,8 @@ document.addEventListener('click', (e) => {
 // ── Setup ───────────────────────────────────────────────────────────────────
 async function openSetup(card, auto) {
   stopCountdown();
+  // The room question belongs to the setup it was asked for.
+  show('su-space', false);
   P.su = newSetup(card);
   const su = P.su;
   // A new project always has a date: today until the card is read.
@@ -331,15 +333,20 @@ async function startOffload(spaceConfirmed) {
   // The project folders, on both drives: the engine refuses a destination that
   // does not exist, and it must never create one by itself.
   const ens = await API.projectEnsure(su.projectName).catch(e => ({ ok: false, error: String(e) }));
+  // After each wait: the card pulled meanwhile took its setup, another may be
+  // on screen now; nothing here is said about it.
+  if (P.su !== su) return;
   if (!ens || !ens.ok) return fail('The project folder could not be made' + (ens && ens.error ? ': ' + ens.error : '.'));
   const roots = ens.paths || [];
   // Card and destinations still there.
   const checks = await API.checkPaths([{ path: su.card.path, isMount: true }].concat(roots.map(p => ({ path: p })))).catch(() => null);
+  if (P.su !== su) return;
   if (!checks || !checks[0] || !checks[0].ok) { su.cardGone = true; renderStartButton(); go.disabled = true; return; }
   const deadRoot = checks.slice(1).findIndex(c => !c || !c.ok);
   if (deadRoot >= 0) { su.destMissing = roots[deadRoot]; renderStartButton(); return; }
   // The roll folder must not exist yet, on either drive.
   const hit = await API.checkRollCollision(roots, su.media === 'sound' ? 'S' : su.letter, su.rollNo, templateFor(su, P.prefs)).catch(() => null);
+  if (P.su !== su) return;
   if (hit) { su.collision = hit; renderStartButton(); return; }
   // Room on every destination, unless the operator said start anyway.
   const skipKeys = su.onlyNew && su.check && su.check.skipKeysByDay ? su.ticked.flatMap(d => su.check.skipKeysByDay[d] || []) : [];
@@ -348,12 +355,14 @@ async function startOffload(spaceConfirmed) {
   if (!spaceConfirmed && need > 0) {
     const short = [];
     for (const r of roots) { const f = await API.diskFree(r).catch(() => null); if (f && f.free < need) short.push(r + ': ' + fmtBytes(f.free) + ' free'); }
+    if (P.su !== su) return;
     if (short.length) {
       const what = wholeCard(su) ? 'The card holds ' + fmtBytes(need) + '.' : 'The ticked dates hold ' + fmtBytes(need) + '.';
       setText('su-space-text', what + ' Not enough room on ' + short.join(', ') + '. Files that do not fit will fail, so do not format the card.');
       show('su-space', true); go.disabled = false; return;
     }
   }
+  if (P.su !== su) return;
   const cam = cameraLabel(su.card.camera);
   if (cam && su.media === 'camera') API.projectRememberCamera(su.projectName, cam, su.letter).catch(() => {});
   savePrefs({ lastProject: su.projectName });
@@ -419,7 +428,8 @@ async function savePrefs(part) {
   try { P.prefs = await API.offloadPrefsSave(part); } catch (_) {}
   if (P.screen === 'settings') renderSettings();
 }
-bind('#btn-settings', 'click', () => { P.back = P.screen; showScreen('settings'); });
+// An auto-start countdown stops: it would start the offload behind Settings.
+bind('#btn-settings', 'click', () => { stopCountdown(); P.back = P.screen; showScreen('settings'); });
 // Back to where Settings was opened from; a setup is re-read, since a
 // changed root, template or rollover changes what it proposes.
 bind('#btn-back', 'click', () => {
@@ -477,11 +487,34 @@ API.onCardInserted((v) => {
   if (!P.run && (P.screen === 'idle' || (P.screen === 'done' && P.done && P.done.cardPath !== v.path))) openSetup(v, true);
   else if (P.screen === 'idle') renderIdle();
 });
-API.onCardGone((p) => {
+// A card that went: off the list, and its setup off every screen but a run's
+// (logic.js afterCardGone). Before, only a setup on screen went: one left
+// behind Settings came back with Back and stayed for good (BRAVO, bp 2026-12-08).
+function cardGone(p) {
   P.cards = P.cards.filter(c => c.path !== p);
-  if (P.su && P.su.card.path === p && P.screen === 'setup') { stopCountdown(); P.su = null; showScreen('idle'); return; }
+  const r = afterCardGone({ screen: P.screen, back: P.back, su: P.su, done: P.done }, p);
+  if (r.dropSetup) { stopCountdown(); P.su = null; show('su-space', false); }
+  P.back = r.back;
+  if (r.screen !== P.screen) { showScreen(r.screen); return; }
   if (P.screen === 'idle') renderIdle();
   if (P.screen === 'done') renderDone();
+}
+API.onCardGone(cardGone);
+// Each time the panel opens, main looks at the cards again (a mount event
+// missed, a card pulled while the panel was hidden). Main announces what
+// changed as usual; the panel also drops whatever it still holds that is not
+// in the answer, in case it missed an announcement.
+let cardsChecking = false;
+API.onPopoverShown(async () => {
+  if (cardsChecking) return;
+  cardsChecking = true;
+  let now = null;
+  try { now = await API.cardsRefresh(); } catch (_) { now = null; }
+  finally { cardsChecking = false; }
+  if (!Array.isArray(now)) return;
+  for (const p of goneCards(P.cards.map(c => c.path), P.su ? P.su.card.path : '', now)) cardGone(p);
+  now.forEach(upsertCard);
+  if (P.screen === 'idle') renderIdle();
 });
 API.onIngestBusy((on) => { P.busy = !!on; if (P.screen === 'idle') renderIdle(); if (P.screen === 'setup') renderStartButton(); });
 

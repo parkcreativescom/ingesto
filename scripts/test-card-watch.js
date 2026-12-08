@@ -79,6 +79,63 @@ const vol = (o) => Object.assign({ name: 'X', path: dir('plain'), isSystem: fals
     ok(seen.length === 1 && seen[0].camera && seen[0].camera.model === 'T1', 'the card announced carries what enrich added');
   }
 
+  console.log('\nthe fallback poll (a mount event missed: BRAVO stayed in the panel, bp 2026-12-08)');
+  {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const until = async (f, ms) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await wait(10); return f(); };
+    const BRAVO = vol({ name: 'BRAVO', path: dir('BRAVO', 'PRIVATE/M4ROOT') });
+    const LUMIX = vol({ name: 'LUMIX', path: dir('LUMIX', 'DCIM') });
+    let list = [BRAVO, LUMIX], calls = 0;
+    const cards = [], gone = [];
+    await W.start({ getVolumes: async () => { calls++; return list; }, onCard: v => cards.push(v.name), onGone: p => gone.push(p),
+      pollMs: 40, probeMs: 200, listMounts: null });
+    ok(W.current().length === 2, 'two cards at launch');
+    await wait(150);
+    ok(gone.length === 0 && calls === 1, 'cards that still answer: the poll looks no further (no scan)');
+    // BRAVO pulled: its folder is gone and the volume list no longer has it.
+    // Nobody calls refresh(): no mount event came.
+    fs.rmSync(BRAVO.path, { recursive: true, force: true });
+    list = [LUMIX];
+    ok(await until(() => gone.length > 0, 2000) && gone.join() === BRAVO.path, 'the poll announces the card whose path vanished, with no refresh() call');
+    ok(W.current().map(v => v.name).join() === 'LUMIX', 'and it is off the list; the other card stays');
+    await wait(150);
+    ok(gone.length === 1, 'announced once');
+    W.stop();
+    fs.rmSync(LUMIX.path, { recursive: true, force: true });
+    list = [];
+    const before = gone.length;
+    await wait(150);
+    ok(gone.length === before, 'stop() ends the poll');
+  }
+  {
+    // A missed mount: a new name under /Volumes leads to a scan.
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const NEW = vol({ name: 'NEW', path: dir('NEW', 'DCIM') });
+    let names = 'Macintosh HD', list = [];
+    const cards = [];
+    await W.start({ getVolumes: async () => list, onCard: v => cards.push(v.name), pollMs: 40, probeMs: 200, listMounts: async () => names });
+    list = [NEW]; names = 'Macintosh HD\nNEW';
+    const end = Date.now() + 2000;
+    while (!cards.length && Date.now() < end) await wait(10);
+    ok(cards.join() === 'NEW', 'the poll announces a card whose mount event was missed (a new name in /Volumes)');
+    W.stop();
+  }
+  {
+    // A card that is only slow (a busy reader, the stat takes longer than the
+    // poll's deadline) is waited for, not announced gone.
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const SLOW = vol({ name: 'SLOW', path: dir('SLOW', 'DCIM') });
+    let calls = 0; const gone = [];
+    await W.start({ getVolumes: async () => { calls++; return [SLOW]; }, onGone: p => gone.push(p), pollMs: 40, probeMs: 30, listMounts: null });
+    const realStat = fs.promises.stat;
+    fs.promises.stat = (p, ...a) => p === SLOW.path ? new Promise(r => setTimeout(() => r(realStat(p, ...a)), 120)) : realStat(p, ...a);
+    await wait(400);
+    fs.promises.stat = realStat;
+    W.stop();
+    ok(gone.length === 0 && calls === 1, 'a slow card (stat 120 ms, deadline 30 ms) is waited for: no scan, not announced gone');
+  }
+  ok(W.POLL_MS === 3000 && W.PROBE_MS === 1000, 'in the app: a poll every 3 s, each card asked with a 1 s deadline');
+
   console.log('\nthe panel\'s settings file');
   {
     const d = path.join(TMP, 'prefs');
