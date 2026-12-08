@@ -106,8 +106,18 @@ async function loadProject(fresh) {
   su.projectExists = !!(state && state.exists);
   su.check = check;
   const prop = proposeFor({ card: su.card, days: su.days, state: su.state, check, today: today() });
-  su.ticked = prop.ticked; su.fileUnder = prop.fileUnder;
-  if (fresh || !su.dayTouched) { su.dayNo = prop.dayNo; su.dayConflict = prop.dayConflict; }
+  // Dates the operator ticked or unticked stay as they are when the project
+  // is read again (a name typed, a project picked, the card read).
+  if (su.daysTouched) {
+    const have = new Set((su.allDays || []).map(d => d.day));
+    su.ticked = su.ticked.filter(d => have.has(d));
+    if (!su.ticked.includes(su.fileUnder)) su.fileUnder = su.ticked.length ? su.ticked[su.ticked.length - 1] : prop.fileUnder;
+  } else { su.ticked = prop.ticked; su.fileUnder = prop.fileUnder; }
+  if (fresh || !su.dayTouched) {
+    // The Shooting Day follows the Shooting Date kept with the operator's dates.
+    if (su.daysTouched && su.fileUnder !== prop.fileUnder) { const dn = window.OffloadShared.nextDayNumber(su.state.days || {}, su.fileUnder); su.dayNo = dn.n; su.dayConflict = dn.conflict; }
+    else { su.dayNo = prop.dayNo; su.dayConflict = prop.dayConflict; }
+  }
   if (fresh || !su.rollTouched) {
     su.media = prop.media; su.letter = prop.letter; su.letterSource = prop.letterSource;
     su.rollNo = prop.rollNo; su.rollSource = prop.rollSource; su.reel = prop.reel;
@@ -238,6 +248,7 @@ bind('#su-days', 'click', onDayClick);
 bind('#su-days', 'contextmenu', onDayClick);
 function setTicked(list) {
   const su = P.su;
+  su.daysTouched = true;
   su.ticked = list;
   // The Shooting Date stays among the ticked dates.
   if (su.ticked.length && !su.ticked.includes(su.fileUnder)) su.fileUnder = su.ticked[su.ticked.length - 1];
@@ -332,12 +343,14 @@ async function startOffload(spaceConfirmed) {
   if (hit) { su.collision = hit; renderStartButton(); return; }
   // Room on every destination, unless the operator said start anyway.
   const skipKeys = su.onlyNew && su.check && su.check.skipKeysByDay ? su.ticked.flatMap(d => su.check.skipKeysByDay[d] || []) : [];
-  const need = su.facts ? su.facts.bytes : 0;
+  // Only what is ticked is copied: the room needed is the selection's size.
+  const need = selectionBytes(su);
   if (!spaceConfirmed && need > 0) {
     const short = [];
     for (const r of roots) { const f = await API.diskFree(r).catch(() => null); if (f && f.free < need) short.push(r + ': ' + fmtBytes(f.free) + ' free'); }
     if (short.length) {
-      setText('su-space-text', 'The card holds ' + fmtBytes(need) + '. Not enough room on ' + short.join(', ') + '. Files that do not fit will fail and the card must not be formatted.');
+      const what = wholeCard(su) ? 'The card holds ' + fmtBytes(need) + '.' : 'The ticked dates hold ' + fmtBytes(need) + '.';
+      setText('su-space-text', what + ' Not enough room on ' + short.join(', ') + '. Files that do not fit will fail, so do not format the card.');
       show('su-space', true); go.disabled = false; return;
     }
   }

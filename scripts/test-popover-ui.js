@@ -151,6 +151,22 @@ console.log('\nthe new project\'s date: suggestions and calendar');
   ok(L('monthTitle')('2026-12') === 'December 2026' && L('addMonths')('2026-12', 1) === '2027-01' && L('addMonths')('2026-01', -1) === '2025-12', 'month titles and steps');
 }
 
+console.log('\nthe size of what is ticked (bp: one date ticked, the whole card sized)');
+{
+  const days = { days: [{ day: '2026-11-29', files: 8, bytes: 55.6e9 }, { day: '2026-12-01', files: 4, bytes: 30.0e9 }, { day: '2026-12-05', files: 33, bytes: 144.6e9 }, { day: '2026-12-07', files: 149, bytes: 4.1e9 }],
+    nonMedia: { files: 20, bytes: 2e6 }, latestDay: '2026-12-07' };
+  const su = { days, facts: { bytes: 234.302e9 }, ticked: ['2026-12-07'], onlyNew: false, check: null };
+  const SB = (x) => L('selectionBytes')(Object.assign({}, su, x));
+  ok(SB() === 4.1e9 + 2e6, 'only 7 Dec ticked: 4.1 GB (its media and the non-media files), not the card\'s 234.3 GB');
+  ok(L('fmtBytes')(SB()) === L('fmtBytes')(4.102e9), 'the button reads ' + L('fmtBytes')(SB()));
+  ok(SB({ ticked: days.days.map(d => d.day) }) === 55.6e9 + 30.0e9 + 144.6e9 + 4.1e9 + 2e6, 'every date ticked: the whole card');
+  ok(SB({ ticked: ['2026-11-29', '2026-12-07'] }) === 55.6e9 + 4.1e9 + 2e6, 'two dates: their sum');
+  ok(SB({ days: null }) === 234.302e9, 'the card not read yet: the whole card (the safe side)');
+  ok(SB({ onlyNew: true, check: { skipKeysByDay: { '2026-12-07': ['CLIP|A|0001.MP4|1000000000|1796600000'], '2026-11-29': ['X.MP4|5|1'] } } }) === 4.1e9 + 2e6 - 1e9,
+    'Copy only what is new: what is already on the drives is left out (only for ticked dates)');
+  ok(!L('wholeCard')(su) && L('wholeCard')(Object.assign({}, su, { ticked: days.days.map(d => d.day) })), 'the space warning says "ticked dates" unless every date is ticked');
+}
+
 console.log('\nticking dates with the modifier keys');
 {
   const D = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05'];
