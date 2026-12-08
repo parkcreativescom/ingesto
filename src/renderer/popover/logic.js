@@ -112,6 +112,29 @@ function destPreview(su, prefs, now) {
 }
 function joinPath(...parts) { return parts.filter(Boolean).map((p, i) => i ? String(p).replace(/^\/+|\/+$/g, '') : String(p).replace(/\/+$/, '')).join('/'); }
 
+// ── What the ticked dates hold ──────────────────────────────────────────────
+// The bytes an offload of the ticked dates copies: the media files of those
+// dates and every file that is not media (always copied, whatever the dates),
+// less what "Copy only what is new" skips. The engine applies the same day
+// filter (engine.js, dayFilter), so this is what lands on each destination.
+// The card not read yet: the whole card (facts), the safe side.
+function selectionBytes(su) {
+  const d = su && su.days;
+  if (!d || !Array.isArray(d.days)) return su && su.facts ? Number(su.facts.bytes) || 0 : 0;
+  const on = new Set(su.ticked || []);
+  let b = (d.nonMedia && Number(d.nonMedia.bytes)) || 0;
+  for (const x of d.days) if (on.has(x.day)) b += Number(x.bytes) || 0;
+  if (su.onlyNew && su.check && su.check.skipKeysByDay) {
+    // A key is 'rel|size|mtimeSec'; the name may hold '|', the last two fields do not.
+    for (const day of on) for (const k of su.check.skipKeysByDay[day] || []) {
+      const parts = String(k).split('|'); b -= Number(parts[parts.length - 2]) || 0;
+    }
+  }
+  return Math.max(0, b);
+}
+// Every date on the card ticked (or the dates not known yet).
+function wholeCard(su) { return !su.days || !Array.isArray(su.days.days) || (su.ticked || []).length >= su.days.days.length; }
+
 // ── Why Offload cannot start yet (empty: it can) ────────────────────────────
 function startReasons(su, prefs, extra) {
   const S = SH();

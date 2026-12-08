@@ -195,7 +195,8 @@ function renderStartButton() {
   const why = startReasons(su, P.prefs, { busy: P.busy, cardGone: su.cardGone, collision: su.collision, destMissing: su.destMissing });
   const go = $('su-go');
   go.disabled = why.length > 0;
-  const bytes = su.facts ? su.facts.bytes : 0;
+  // The size of what is ticked, not of the card (bp 2026-12-07).
+  const bytes = su.ticked.length ? selectionBytes(su) : 0;
   go.textContent = su.countdown > 0 ? 'Starting in ' + su.countdown + ' s' : 'Offload ' + (bytes ? fmtBytes(bytes) : '');
   setText('su-close', su.countdown > 0 ? 'Cancel' : 'Close');
   setText('su-reason', why[0] || '');
