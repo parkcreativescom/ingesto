@@ -9,7 +9,7 @@
 --bg:#0e0f13; --bg2:#121318; --bg3:#16181d; --bg4:#1b1d24;
 --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.13);
 --text:#e8eaf0; --text2:#aeb3bd; --text3:#8b909b;
---accent:#8b6ff0; --accent-d:rgba(139,111,240,.18);
+--accent:#8b6ff0; --accent-d:rgba(139,111,240,.18); --accent-h:rgba(139,111,240,.24);
 --green:#35c98b; --green-d:rgba(53,201,139,.14);
 --red:#f2555a; --red-d:rgba(242,85,90,.15);
 --blue:#4d90f0;
@@ -156,7 +156,15 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;}
 .cal-grid button[aria-selected="true"].rec::after{background:#fff;}
 
 /* dates on the card */
-.day{display:flex;align-items:flex-start;gap:var(--s2);padding:6px 0;}
+#su-days{display:flex;flex-direction:column;gap:var(--s1);}
+/* a row reaches out by its own padding so the box and text stay on the column's edge */
+.day{display:flex;align-items:flex-start;gap:var(--s2);padding:6px var(--s2);margin:0 calc(-1 * var(--s2));
+  border-radius:var(--r-sm);cursor:pointer;}
+.day:hover{background:var(--bg3);}
+.day.on{background:var(--accent-d);}
+.day.on:hover{background:var(--accent-h);}
+.day.on .day-name{color:#fff;}
+.day.on .day-facts{color:var(--text2);}
 .day input{margin-top:2px;accent-color:var(--accent);}
 .day-main{flex:1;min-width:0;}
 .day-name{font-weight:600;}

@@ -138,6 +138,8 @@ function renderSetup() {
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.dataset.day = d.day;
     cb.checked = su.ticked.includes(d.day);
     if (days.length === 1) cb.disabled = true;
+    // A ticked date is tinted across the row, not only its box (bp 2026-12-07).
+    row.classList.toggle('on', cb.checked);
     row.appendChild(cb);
     const m = el('div', 'day-main');
     m.appendChild(el('div', 'day-name', S.displayDay(d.day)));
