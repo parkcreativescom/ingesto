@@ -125,28 +125,41 @@ async function loadProject(fresh) {
     }
   }
   if (P.su !== su || seq !== su.seq) return;
-  su.state = state || { days: {}, byLetter: {}, cameras: {} };
   su.projectExists = !!(state && state.exists);
-  su.check = check;
-  const prop = proposeFor({ card: su.card, days: su.days, state: su.state, check, today: today() });
-  // Dates the operator ticked or unticked stay as they are when the project
-  // is read again (a name typed, a project picked, the card read).
-  if (su.daysTouched) {
-    const have = new Set((su.allDays || []).map(d => d.day));
-    su.ticked = su.ticked.filter(d => have.has(d));
-    if (!su.ticked.includes(su.fileUnder)) su.fileUnder = su.ticked.length ? su.ticked[su.ticked.length - 1] : prop.fileUnder;
-  } else { su.ticked = prop.ticked; su.fileUnder = prop.fileUnder; }
-  // A split's own Shooting Days follow the proposal again for a project picked.
-  if (fresh) su.dayFor = {};
-  if (fresh || !su.dayTouched) {
-    // The Shooting Day follows the Shooting Date kept with the operator's dates.
-    if (su.daysTouched && su.fileUnder !== prop.fileUnder) { const dn = window.OffloadShared.nextDayNumber(su.state.days || {}, su.fileUnder); su.dayNo = dn.n; su.dayConflict = dn.conflict; }
-    else { su.dayNo = prop.dayNo; su.dayConflict = prop.dayConflict; }
-  }
-  if (fresh || !su.rollTouched) {
-    su.media = prop.media; su.letter = prop.letter; su.letterSource = prop.letterSource;
-    su.rollNo = prop.rollNo; su.rollSource = prop.rollSource; su.reel = prop.reel;
-  }
+  const prop = proposeFor({ card: su.card, days: su.days, state: state || { days: {}, byLetter: {}, cameras: {} }, check, today: today() });
+  // The project read again is a change of what makes a roll (logic.js settleSetup).
+  // The answers it depends on (the project's state, the check, the card's kind and
+  // roll number) are set inside the change, so that settleSetup judges "is it one
+  // roll" with the answers it had before.
+  const opts = {};
+  settleSetup(su, (s) => {
+    s.state = state || { days: {}, byLetter: {}, cameras: {} };
+    s.check = check;
+    // The card's kind first: the Shooting Day below depends on it.
+    if (fresh || !s.rollTouched) {
+      s.media = prop.media; s.letter = prop.letter; s.letterSource = prop.letterSource;
+      s.rollNo = prop.rollNo; s.rollSource = prop.rollSource; s.reel = prop.reel;
+    }
+    // A date picked by hand: kept while it is a ticked date (a sound card: one that
+    // makes a roll) or not a date of the card (today). A project picked takes the
+    // proposal's date.
+    const picked = !fresh && s.datePicked ? s.fileUnder : '';
+    // Dates the operator ticked or unticked stay as they are when the project
+    // is read again (a name typed, a project picked, the card read).
+    if (s.daysTouched) {
+      const have = new Set((s.allDays || []).map(d => d.day));
+      s.ticked = s.ticked.filter(d => have.has(d));
+      if (!s.ticked.includes(s.fileUnder)) s.fileUnder = s.ticked.length ? s.ticked[s.ticked.length - 1] : prop.fileUnder;
+    } else { s.ticked = prop.ticked; s.fileUnder = prop.fileUnder; }
+    if (picked) {
+      const onCard = (s.allDays || []).some(d => d.day === picked);
+      const makes = (s.media === 'sound' ? effective(s) : s).ticked || [];
+      if (!onCard || makes.includes(picked)) { s.fileUnder = picked; opts.keepDate = true; }
+    }
+    if (!picked || s.fileUnder !== picked) s.datePicked = false;
+    // A project picked takes the proposal's numbers: the ones set by hand are dropped.
+    if (fresh) { s.dayFor = {}; s.dayTouched = false; }
+  }, opts);
   renderSetup();
   checkCollision();
 }
@@ -272,15 +285,10 @@ function onDayClick(e) {
 bind('#su-days', 'click', onDayClick);
 bind('#su-days', 'contextmenu', onDayClick);
 function setTicked(list) {
-  const su = P.su;
-  su.daysTouched = true;
-  su.ticked = list;
-  // The Shooting Date stays among the ticked dates.
-  if (su.ticked.length && !su.ticked.includes(su.fileUnder)) su.fileUnder = su.ticked[su.ticked.length - 1];
-  if (!su.dayTouched) { const dn = window.OffloadShared.nextDayNumber(su.state.days || {}, su.fileUnder); su.dayNo = dn.n; su.dayConflict = dn.conflict; }
+  settleSetup(P.su, (s) => { s.daysTouched = true; s.ticked = list; });
   edited();
 }
-bind('#su-only-new', 'change', function () { P.su.onlyNew = this.checked; edited(); });
+bind('#su-only-new', 'change', function () { const on = this.checked; settleSetup(P.su, (s) => { s.onlyNew = on; }); edited(); });
 bind('#su-date-btn', 'click', (e) => {
   e.stopPropagation();
   const su = P.su;
@@ -290,8 +298,12 @@ bind('#su-date-btn', 'click', (e) => {
   const opts = [...new Set(su.allDays.map(d => d.day).concat([today()]))].sort();
   openDropdown($('su-date-list'), opts.map(d => ({ label: window.OffloadShared.displayDay(d), value: d, selected: d === su.fileUnder,
     sub: d === today() ? 'today' : '' })), (v) => {
-    su.fileUnder = v;
-    if (!su.dayTouched) { const dn = window.OffloadShared.nextDayNumber(su.state.days || {}, v); su.dayNo = dn.n; su.dayConflict = dn.conflict; }
+    // A sound card's number set by hand stays with the date it was set for.
+    if (su.media === 'sound') settleSetup(su, (s) => { s.fileUnder = v; s.datePicked = true; }, { keepDate: true });
+    else {
+      su.fileUnder = v; su.datePicked = true;
+      if (!su.dayTouched) { const dn = window.OffloadShared.nextDayNumber(su.state.days || {}, v); su.dayNo = dn.n; su.dayConflict = dn.conflict; }
+    }
     edited();
   });
 });
@@ -319,7 +331,10 @@ bind('#su-roll-list', 'click', (e) => {
 });
 bind('.seg-btn', 'click', function () {
   const su = P.su; if (!su || su.media === this.dataset.media) return;
-  su.media = this.dataset.media; su.rollTouched = true; reproposeRoll();
+  const media = this.dataset.media;
+  // Through settleSetup like the other changes: the dates that make a roll, the Shooting Date
+  // and the Shooting Day follow the kind of card (a number set by hand stays with its date).
+  settleSetup(su, (s) => { s.media = media; s.rollTouched = true; reproposeRoll(); });
   edited();
 });
 bind('#su-eject', 'click', async () => {
@@ -380,7 +395,7 @@ async function startOffload(spaceConfirmed) {
   if (P.su !== su) return;
   if (hit) { su.collision = hit; renderStartButton(); return; }
   // Room on every destination, unless the operator said start anyway.
-  const skipKeys = su.onlyNew && su.check && su.check.skipKeysByDay ? su.ticked.flatMap(d => su.check.skipKeysByDay[d] || []) : [];
+  const skipKeys = su.onlyNew && su.check && su.check.skipKeysByDay ? effective(su).ticked.flatMap(d => su.check.skipKeysByDay[d] || []) : [];
   // Only what is ticked is copied: the room needed is the selection's size,
   // every roll of a split counted.
   const need = selectionBytes(su);
@@ -414,14 +429,17 @@ async function startOffload(spaceConfirmed) {
 // a Resume (the card is compared with the one the offload began with before
 // its first roll too); prior: the done screen it came from.
 async function runFrom(run, from, firstPayload, resume, prior) {
-  run.i = from; run.stopRequested = false; run.halt = null;
+  run.i = from; run.stopRequested = false; run.halt = null; run.writing = false; run.reporting = false; run.checking = false;
   renderRunning(null);
   API.setPowerBlock(true).catch(() => {});
+  // The panel stays open, and on top, for the whole offload: between two rolls main
+  // is not busy for a moment, and a click elsewhere would hide it for good.
+  API.popoverRun(true);
   let res = { done: [], next: -1, halt: null };
   try {
     res = await runRolls(run.rolls, from, {
       start: (i, payload) => {
-        run.i = i; run.state = {}; run.writing = false; run.rollStarted = Date.now();
+        run.i = i; run.state = {}; run.writing = false; run.reporting = false; run.checking = false; run.rollStarted = Date.now();
         // A stop question left open belongs to the roll that starts now.
         setText('rn-stop-text', stopText(run.rolls, i));
         if (P.run === run) renderRunning(null);
@@ -429,9 +447,14 @@ async function runFrom(run, from, firstPayload, resume, prior) {
       },
       finish: (i, results) => finishRoll(run, i, results),
       stopped: () => run.stopRequested,
-      sameCard: async () => cardVerdict(run.su.days, await API.cardDays(run.su.card.path, run.su.rolloverRead).catch(() => null)),
+      // The card comparison is its own phase on screen (it walks the whole card).
+      sameCard: async () => {
+        run.checking = true; if (P.run === run && P.screen === 'running') renderRunning(null);
+        try { return cardVerdict(run.su.days, await API.cardDays(run.su.card.path, run.su.rolloverRead).catch(() => null)); }
+        finally { run.checking = false; }
+      },
     }, { resume: !!resume, stoppedRoll: firstPayload && firstPayload.sources[0].resume ? from : -1 });
-  } finally { API.setPowerBlock(false).catch(() => {}); }
+  } finally { API.setPowerBlock(false).catch(() => {}); API.popoverRun(false); }
   run.next = res.next; run.halt = res.halt;
   if (run.rolls.length > 1) { await finishRun(run, res); return; }
   // One roll: its result is on screen already. The card was not the one, or a
@@ -473,7 +496,11 @@ async function finishRoll(run, i, results) {
   run.outcome[i] = R;
   const multi = run.rolls.length > 1;
   const r = run.rolls[i];
-  const summary = summarize(R, multi ? Object.assign({}, su, { rollNo: rollsOf(su)[i].rollNo }) : su, P.prefs);
+  // Whether the reports of this roll are written now (a refused roll has none).
+  const reports = R === fresh && fresh.length > 0 && !fresh.every(x => x && x.refused);
+  // The level this roll was started with, not the setting as it is now.
+  const pf = startedWith(r.payload, P.prefs);
+  const summary = summarize(R, multi ? Object.assign({}, su, { rollNo: rollsOf(su)[i].rollNo }) : su, pf);
   if (!multi) {
     P.run = null;
     // A refused Resume keeps the roll's own finish (its Report button).
@@ -484,20 +511,21 @@ async function finishRoll(run, i, results) {
     renderDone();
   } else {
     run.writing = true;
+    run.reporting = reports;
     // The roll is complete: an open stop question says so, not that it stays unfinished.
     setText('rn-stop-text', stopText(run.rolls, i, true));
     if (P.run === run && P.screen === 'running') renderRunning(null);
   }
-  if (R !== fresh || !fresh.length || fresh.every(x => x && x.refused)) return;
+  if (!reports) return;
   const off = r.payload.options.offload;
   let fin;
   try {
     fin = await API.offloadFinish({
       results: R, summary: { kind: summary.kind, title: summary.title, lead: summary.lead },
-      project: su.projectName, roll: r.roll, media: su.media, dayNo: r.dayNo, shootDate: multi ? r.day : su.fileUnder,
+      project: su.projectName, roll: r.roll, media: su.media, dayNo: r.dayNo, shootDate: r.day,
       camera: cameraLabel(su.card.camera), operator: off.operator, role: off.role,
-      verifyLevel: levelOf(P.prefs), verifyLabel: levelLabel(P.prefs),
-      partialDays: multi ? [r.day] : (su.ticked.length < su.allDays.length ? su.ticked : null),
+      verifyLevel: levelOf(pf), verifyLabel: levelLabel(pf),
+      partialDays: multi ? [r.day] : (effective(su).ticked.length < su.allDays.length ? effective(su).ticked : null),
       split: off.split || null, runId: run.runId || '',
       autoStarted: su.autoStarted, startedAt: multi ? run.rollStarted : run.started, endedAt: Date.now(),
       source: { path: su.card.path, name: su.card.label || su.card.name },
@@ -505,14 +533,16 @@ async function finishRoll(run, i, results) {
     });
   } catch (e) { fin = { errors: ['The report of ' + r.roll + ' could not be written: ' + String((e && e.message) || e)] }; }
   run.finishes[i] = fin;
-  if (!multi && P.done && P.done.results === R) { P.done.finish = fin; renderDone(); }
+  if (multi) { run.reporting = false; if (P.run === run && P.screen === 'running') renderRunning(null); }
+  // What main decided about the verification overrules the panel's word.
+  if (!multi && P.done && P.done.results === R) { P.done.finish = fin; P.done.summary = withMainVerdict(P.done.summary, fin); renderDone(); }
 }
 // After the last roll of several (or a stop): the done screen with every roll,
 // then the one notification and the eject.
 async function finishRun(run, res) {
   const su = run.su;
   if (P.run === run) P.run = null;
-  const summary = summarizeRun(run.rolls, run.outcome, su, P.prefs, res.halt);
+  const summary = summarizeRun(run.rolls, run.outcome, su, P.prefs, res.halt, run.finishes);
   P.done = { multi: true, run, summary, finishes: run.finishes, runFinish: null, cardPath: su.card.path,
     resume: run.next >= 0 ? resumePlan(run.rolls, run.outcome, run.next) : null };
   show('rn-stop', false);
@@ -525,7 +555,7 @@ async function finishRun(run, res) {
   try {
     done.runFinish = await API.offloadFinishRun({
       runId: run.runId, project: su.projectName, source: { path: su.card.path, name: su.card.label || su.card.name },
-      rolls: run.rolls.map(x => ({ roll: x.roll, dayNo: x.dayNo, shootDate: x.day })),
+      rolls: run.rolls.map(x => ({ roll: x.roll, dayNo: x.dayNo, shootDate: x.day })), leftOnCard: leftOnCard(su),
       eject: !!P.prefs.ejectAfterVerified && summary.kind === 'verified',
     });
   } catch (_) { done.runFinish = null; }
@@ -559,7 +589,12 @@ bind('#dn-resume', 'click', async () => {
 bind('#dn-eject', 'click', async () => {
   const p = P.done && P.done.cardPath; if (!p) return;
   const r = await API.ejectVolume(p).catch(() => null);
-  if (r && r.ok) { P.done.finish = Object.assign({}, P.done.finish, { ejected: true }); renderDone(); }
+  if (r && r.ok) {
+    // The done screen of several rolls reads runFinish, the one of a roll finish.
+    if (P.done.multi) P.done.runFinish = Object.assign({}, P.done.runFinish, { ejected: true });
+    else P.done.finish = Object.assign({}, P.done.finish, { ejected: true });
+    renderDone();
+  }
 });
 bind('#dn-done', 'click', () => { P.done = null; P.su = null; showScreen('idle'); });
 

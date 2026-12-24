@@ -247,6 +247,17 @@ const byDay = (r) => Object.fromEntries(r.days.map(d => [d.day, d]));
     ok(!('keys' in r4.days[0]) && Object.keys(r4.days[0]).sort().join() === 'bytes,day,files,mediaFiles,side', 'the answer stays small: no file list per day');
   }
 
+  // A folder with no media of its own takes its nearest ancestor's verdict (review 15).
+  {
+    const D = require('../src/shared/days');
+    const dd = D.folderDays([{ rel: '261129/A.WAV', media: true, day: '2026-11-29' }, { rel: '261201/B.WAV', media: true, day: '2026-12-01' }, { rel: '261201/take/C.WAV', media: true, day: '2026-12-01' }]);
+    const one = new Set(['2026-11-29']);
+    ok(D.folderGoesWith('261201', dd, one) === false && D.folderGoesWith('261201/EMPTY_SUB', dd, one) === false && D.folderGoesWith('261201/EMPTY_SUB/DEEPER', dd, one) === false, 'an empty folder inside another date\'s folder goes with that folder, however deep');
+    ok(D.folderGoesWith('261129/EMPTY_SUB', dd, one) === true, 'and with the date of its own folder when that is ticked');
+    ok(D.folderGoesWith('FALSE_TAKE', dd, one) === true && D.folderGoesWith('FALSE_TAKE/SUB', dd, one) === true, 'an empty folder beside the takes belongs to no date: every roll keeps it (the card\'s root is no ancestor)');
+    ok(D.nonMediaDay('261201/EMPTY_SUB/x.txt', dd) === '2026-12-01' && D.nonMediaDay('261201/x.txt', dd) === '2026-12-01' && D.nonMediaDay('FALSE_TAKE/x.txt', dd) === '', 'a file in such a folder follows the same rule; at the root it is shared');
+  }
+
   ok(snapshot(card) === before, 'nothing on the card was created, changed or touched');
 
   H.cleanup();

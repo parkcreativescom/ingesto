@@ -88,6 +88,20 @@ const LEVEL_ENGINE = {
   fast:   { mode: 'fast', proDoubleRead: false, ascMhl: false, verifies: false },
 };
 function levelOf(prefs) { return LEVEL_ENGINE[prefs && prefs.verifyLevel] ? prefs.verifyLevel : 'reread'; }
+// The prefs as they were when a roll was started: the level it was copied with
+// is in its own request. A result is judged by that level, never by the setting
+// as it is when the result is drawn (Stop, Settings, Resume would otherwise
+// call size-checked copies Verified).
+function startedWith(payload, prefs) {
+  const k = payload && payload.options && payload.options.offload && payload.options.offload.verifyLevel;
+  return LEVEL_ENGINE[k] ? Object.assign({}, prefs, { verifyLevel: k }) : prefs;
+}
+// What main decided for a roll overrules a "verified" the panel worked out:
+// { verified } from offload-finish. A summary that is not verified stays.
+function withMainVerdict(summary, fin) {
+  if (!summary || summary.kind !== 'verified' || !fin || fin.verified !== false) return summary;
+  return Object.assign({}, summary, { kind: 'copied', title: 'Copied, not verified', lead: 'The copies were not read back. Verify them before formatting the card.' });
+}
 function levelLabel(prefs) { return (VERIFY_LEVELS.find(l => l.key === levelOf(prefs)) || VERIFY_LEVELS[0]).label; }
 
 // ── What to propose for a card ──────────────────────────────────────────────
@@ -145,6 +159,34 @@ function destPreview(su, prefs, now) {
 }
 function joinPath(...parts) { return parts.filter(Boolean).map((p, i) => i ? String(p).replace(/^\/+|\/+$/g, '') : String(p).replace(/\/+$/, '')).join('/'); }
 
+// "Copy only what is new" on a sound card: a ticked date whose every media
+// file is in the project already has nothing new. It makes no roll (a numbered
+// roll with no recording in it, verified, would only mislead); it stays on the
+// card like an unticked date, and the panel says so under the button.
+function nothingNewDays(su) {
+  if (!su || su.media !== 'sound' || !su.onlyNew || !su.check || !su.check.skipKeysByDay || !Array.isArray(su.ticked)) return [];
+  return su.ticked.filter(day => {
+    const n = mediaFilesOn(su, day), keys = su.check.skipKeysByDay[day];
+    return n > 0 && Array.isArray(keys) && keys.length >= n;
+  });
+}
+// The setup as the offload will use it: the dates with nothing new left out.
+// The same object when there are none. Only the ticks differ: the Shooting Date
+// and Shooting Day are the setup's own (settleSetup keeps them right), so what
+// the screen shows is what is copied.
+function effective(su) {
+  const out = nothingNewDays(su);
+  if (!out.length) return su;
+  return Object.assign({}, su, { ticked: su.ticked.filter(d => !out.includes(d)) });
+}
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function shortDay(day) { const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(day)); return m ? Number(m[2]) + ' ' + SHORT_MONTHS[Number(m[1]) - 1] : String(day); }
+// "Nothing new on 29 Nov", "Nothing new on 29 Nov and 1 Dec"; '' when every ticked date has something.
+function nothingNewText(su) {
+  const out = nothingNewDays(su).map(shortDay);
+  if (!out.length) return '';
+  return 'Nothing new on ' + (out.length < 2 ? out[0] : out.slice(0, -1).join(', ') + ' and ' + out[out.length - 1]);
+}
 // ── What the ticked dates hold ──────────────────────────────────────────────
 // The bytes an offload of the ticked dates copies: the media files of those
 // dates and every file that is not media (always copied, whatever the dates),
@@ -155,6 +197,7 @@ function joinPath(...parts) { return parts.filter(Boolean).map((p, i) => i ? Str
 // the files of its own folders (side), and the files every roll gets
 // (shared), so the shared ones count once per roll.
 function selectionBytes(su) {
+  su = effective(su);
   const d = su && su.days;
   if (!d || !Array.isArray(d.days)) return su && su.facts ? Number(su.facts.bytes) || 0 : 0;
   const on = new Set(su.ticked || []);
@@ -175,17 +218,19 @@ function selectionBytes(su) {
   return Math.max(0, b);
 }
 // Every date on the card ticked (or the dates not known yet).
-function wholeCard(su) { return !su.days || !Array.isArray(su.days.days) || (su.ticked || []).length >= su.days.days.length; }
+function wholeCard(su) { su = effective(su); return !su.days || !Array.isArray(su.days.days) || (su.ticked || []).length >= su.days.days.length; }
 
 // ── Why Offload cannot start yet (empty: it can) ────────────────────────────
 function startReasons(su, prefs, extra) {
   const S = SH();
   const x = extra || {};
   const why = [];
+  const nothing = nothingNewText(su), raw = su;
+  su = effective(su);
   if (x.busy) why.push('Another offload is running.');
   if (!prefs.projectsRoot) why.push('Choose a projects folder in Settings.');
   if (!su.projectName) why.push('Name the project.');
-  if (!su.ticked || !su.ticked.length) why.push('Tick at least one recording date.');
+  if (!su.ticked || !su.ticked.length) why.push(nothing ? nothing + '. Untick Copy only what is new to copy ' + (nothingNewDays(raw).length > 1 ? 'them' : 'it') + ' again.' : 'Tick at least one recording date.');
   if (su.media === 'camera' && !/^[A-Z]$/.test(su.letter || '')) why.push('Pick a camera letter.');
   if (!(su.rollNo > 0)) why.push('Pick a roll number.');
   if (!(su.dayNo > 0)) why.push('Pick a Shooting Day.');
@@ -200,6 +245,7 @@ function startReasons(su, prefs, extra) {
 
 // ── The start payload (window.ingesto.startCopy) ────────────────────────────
 function startPayload(su, prefs, extra) {
+  su = effective(su);
   const x = extra || {};
   const lv = LEVEL_ENGINE[levelOf(prefs)];
   const src = sourceFor(su, prefs);
@@ -215,7 +261,7 @@ function startPayload(su, prefs, extra) {
     offload: {
       project: su.projectName, day: su.dayNo, shootDate: src.shootDate, roll: rollName(su),
       camera: src.camera, cameraLetter: src.camLetter, media: su.media,
-      operator: src.cameraman, role: prefs.role || 'DIT', verifyLabel: levelLabel(prefs),
+      operator: src.cameraman, role: prefs.role || 'DIT', verifyLabel: levelLabel(prefs), verifyLevel: levelOf(prefs),
       appName: 'Offload', appVersion: x.appVersion || '', autoStarted: !!x.autoStarted,
     },
   };
@@ -227,7 +273,7 @@ function startPayload(su, prefs, extra) {
 // ── A sound card: one roll per recording date (PLAN section 11) ────────────
 // More than one date ticked on a sound card: the offload is one roll per
 // date, copied one after another. One date ticked: one roll, as before.
-function isSplit(su) { return !!su && su.media === 'sound' && Array.isArray(su.ticked) && su.ticked.length > 1; }
+function isSplit(su) { su = effective(su); return !!su && su.media === 'sound' && Array.isArray(su.ticked) && su.ticked.length > 1; }
 const pad2 = n => String(n).padStart(2, '0');
 function dayLabel(n) { return 'Day' + pad2(n); }
 
@@ -240,6 +286,7 @@ function dayLabel(n) { return 'Day' + pad2(n); }
 // (su.rollNo). A Shooting Day another date already has is a conflict, as
 // for one roll.
 function rollsOf(su) {
+  su = effective(su);
   const S = SH();
   if (!isSplit(su)) return [{ day: su.fileUnder, shootDate: S.compactDay(su.fileUnder), dayNo: su.dayNo, dayConflict: !!su.dayConflict, rollNo: su.rollNo, roll: rollName(su) }];
   const days = Object.assign({}, (su.state && su.state.days) || {});
@@ -255,6 +302,7 @@ function rollsOf(su) {
 }
 // The dates of the card that are not ticked: they stay on it.
 function leftOnCard(su) {
+  su = effective(su);
   const on = new Set(su.ticked || []);
   return (su.allDays || []).map(d => (typeof d === 'string' ? d : d.day)).filter(d => d && !on.has(d)).sort();
 }
@@ -272,6 +320,7 @@ function mediaFilesOn(su, day) {
 // where the other dates went (offload.split). A sound roll of one date out
 // of several does the same. A camera roll is unchanged.
 function rollPayloads(su, prefs, extra) {
+  su = effective(su);
   const x = extra || {};
   const rows = rollsOf(su);
   const left = leftOnCard(su);
@@ -306,11 +355,56 @@ function splitPreview(su, prefs, now) {
   const first = rel(rows[0]), last = rel(rows[rows.length - 1]);
   return { count: rows.length, first, last, text: rows.length + ' rolls: ' + first + ' to ' + last };
 }
-// Under the Offload button of a split: "3 rolls on 3 days".
+// Every change of what makes a roll goes through here: the dates ticked, "Copy
+// only what is new", a project read again, a date picked. apply(su) makes the
+// change. So that the setup always holds the Shooting Date and Shooting Day the
+// offload will use, nothing has to correct them later:
+//  1. one sound roll whose Shooting Day was set by hand: the number is kept in
+//     su.dayFor under its recording date, where it stays with that date;
+//  2. the change is made;
+//  3. the Shooting Date stays while it is a date that makes a roll, or one picked
+//     by hand that is not a date of the card (today); else it is the last date
+//     that makes a roll (a camera card: the last date ticked). opts.keepDate:
+//     the date was just picked, leave it;
+//  4. one sound roll now: its own number from su.dayFor, else the automatic one
+//     (dayTouched says which); a split has its own rows. A camera card keeps a
+//     number set by hand.
+function settleSetup(su, apply, opts) {
+  const o = opts || {};
+  const sound = su.media === 'sound';
+  if (sound && !isSplit(su) && su.dayTouched && su.fileUnder && su.dayNo > 0) su.dayFor = Object.assign({}, su.dayFor, { [su.fileUnder]: su.dayNo });
+  if (typeof apply === 'function') apply(su);
+  const sound2 = su.media === 'sound';
+  const makes = (sound2 ? effective(su) : su).ticked || [];
+  if (!o.keepDate && makes.length) {
+    if (sound2) {
+      const onCard = new Set((su.allDays || []).map(d => (typeof d === 'string' ? d : d.day)));
+      if (!makes.includes(su.fileUnder) && !(su.fileUnder && !onCard.has(su.fileUnder))) { su.fileUnder = makes[makes.length - 1]; su.datePicked = false; }
+    } else if (!makes.includes(su.fileUnder)) { su.fileUnder = makes[makes.length - 1]; su.datePicked = false; }
+  }
+  if (!su.state || !su.fileUnder) return;
+  if (sound2) {
+    if (isSplit(su)) return;
+    const own = su.dayFor ? su.dayFor[su.fileUnder] : 0;
+    if (own > 0) {
+      su.dayNo = own; su.dayTouched = true;
+      su.dayConflict = Object.entries(su.state.days || {}).some(([k, m]) => m === own && k !== su.fileUnder);
+    } else {
+      const dn = SH().nextDayNumber(su.state.days || {}, su.fileUnder); su.dayNo = dn.n; su.dayConflict = dn.conflict; su.dayTouched = false;
+    }
+  } else if (!su.dayTouched) {
+    const dn = SH().nextDayNumber(su.state.days || {}, su.fileUnder); su.dayNo = dn.n; su.dayConflict = dn.conflict;
+  }
+}
+// Under the Offload button of a split: "3 rolls, one per recording date" (the
+// rows may share a Shooting Day, so the count is of recording dates).
 function splitLine(su) {
-  if (!isSplit(su)) return '';
-  const n = su.ticked.length;
-  return n + ' rolls on ' + n + ' days';
+  const nothing = nothingNewText(su);
+  // No date left: the reason above the button says it, not a second time under it.
+  if (!effective(su).ticked.length) return '';
+  if (!isSplit(su)) return nothing;
+  const n = effective(su).ticked.length;
+  return n + ' rolls, one per recording date' + (nothing ? '. ' + nothing : '');
 }
 
 // ── Running the rolls, one after another (PLAN section 8: one job at a time) ─
@@ -420,6 +514,16 @@ function resumeButton(dn, cardMounted, busy) {
   const shown = holdsResume(dn) && !!cardMounted;
   return { shown, disabled: shown && !!busy, title: shown && busy ? 'Another offload is running' : '' };
 }
+// What the running screen says between two copy events. A roll that finished
+// has its reports written (reporting), then the card is compared with the one
+// the offload began with (checking), then the next roll starts: each its own
+// word, so a slow card check is never called "Writing the reports". run:
+// { reporting, checking }.
+function runPhaseWord(run) {
+  if (run && run.reporting) return 'Writing the reports';
+  if (run && run.checking) return 'Checking the card';
+  return 'Starting';
+}
 // The stop question while a roll copies. writing: the roll is complete and its
 // reports are being written, so it does not stay unfinished.
 function stopText(rolls, i, writing) {
@@ -444,8 +548,7 @@ function rollState(R) {
 // The done screen of a split: one row per roll and one verdict. outcome:
 // { [i]: results } of the rolls that ran. halt: why the offload ended when it
 // was not a stop (runRolls), said once under the rows.
-function summarizeRun(rolls, outcome, su, prefs, halt) {
-  const lv = LEVEL_ENGINE[levelOf(prefs)];
+function summarizeRun(rolls, outcome, su, prefs, halt, finishes) {
   const out = { multi: true, roll: rolls.length ? rolls[0].roll + ' to ' + rolls[rolls.length - 1].roll : '', kind: 'failed', title: '', lead: '', rows: [], lines: [], copies: '' };
   let nDest = 0;
   // A file that failed on Main and on Backup is one line, said once.
@@ -455,8 +558,12 @@ function summarizeRun(rolls, outcome, su, prefs, halt) {
     const st = rollState(R);
     const okN = (R || []).filter(r => r && r.success && !r.canceled && !(r.errors > 0)).length;
     if (R && R.length) nDest = Math.max(nDest, R.length);
-    const word = st.kind === 'ok' ? (lv.verifies ? 'Verified' : 'Copied, not verified') : st.word;
-    const kind = st.kind === 'ok' ? (lv.verifies ? 'verified' : 'copied') : st.kind;
+    // Each roll by the level it was started with, and by what main decided for it.
+    const lv = LEVEL_ENGINE[levelOf(startedWith(rolls[i].payload, prefs))];
+    const fin = finishes && finishes[i];
+    const verifies = lv.verifies && !(fin && fin.verified === false);
+    const word = st.kind === 'ok' ? (verifies ? 'Verified' : 'Copied, not verified') : st.word;
+    const kind = st.kind === 'ok' ? (verifies ? 'verified' : 'copied') : st.kind;
     const r0 = (R || []).find(r => r && !r.refused) || {};
     out.rows.push({ roll: rolls[i].roll, day: rolls[i].day, dayNo: rolls[i].dayNo, files: r0.totalFiles || 0, bytes: r0.totalBytes || 0,
       skipped: r0.skippedFiles || 0, copies: okN, state: word, kind });
@@ -467,7 +574,7 @@ function summarizeRun(rolls, outcome, su, prefs, halt) {
   }
   const kinds = out.rows.map(r => r.kind);
   const n = rolls.length, days = new Set(rolls.map(r => r.day)).size;
-  const head = n + ' rolls on ' + days + ' days';
+  const head = n + ' rolls on ' + days + (days === 1 ? ' recording date' : ' recording dates');
   if (kinds.every(k => k === 'verified')) {
     out.kind = 'verified'; out.title = 'Verified';
     out.lead = nDest === 1 ? head + ', verified on one copy. Make a second copy before formatting.' : head + ', ' + nDest + ' copies of each verified.';
@@ -490,9 +597,9 @@ function summarizeRun(rolls, outcome, su, prefs, halt) {
   // Only under a Failed verdict (a roll refused in the middle included). A
   // stopped result offers Resume, which says the opposite.
   if (out.kind === 'failed') say(RETRY_NOTE);
-  if (leftOnCard(su).length) out.lines.push('PARTIAL: media from unticked dates stayed on the card. Do not format the card from this result.');
+  if (leftOnCard(su).length) out.lines.push('PARTIAL: media from other recording dates stayed on the card. Do not format the card from this result.');
   const skipped = out.rows.reduce((a, r) => a + r.skipped, 0);
-  if (skipped) out.lines.push(skipped + ' files were already offloaded and were not copied again.');
+  if (skipped) out.lines.push(skippedLine(skipped));
   return out;
 }
 
@@ -631,7 +738,7 @@ function needsReread(su, prefs) { return !!su && !!prefs && su.rolloverRead !== 
 // reading.
 function forgetDates(su) {
   su.days = null; su.allDays = []; su.ticked = []; su.dayFor = {}; su.daysTouched = false;
-  su.dayAnchor = ''; su.fileUnder = ''; su.check = null;
+  su.dayAnchor = ''; su.fileUnder = ''; su.datePicked = false; su.check = null;
 }
 // Whether a card announced as mounted opens its setup. view: { screen,
 // running, done, known }; known: the card was in the panel's list before this
@@ -705,10 +812,14 @@ function summarize(results, su, prefs) {
     out.lead = 'The copies were not read back. Verify them before formatting the card.';
   }
   out.copies = n === 1 ? '1 copy. Netflix asks for three before a card is wiped.' : n + ' copies. Netflix asks for three before a card is wiped.';
-  if (out.partial) out.lines.push('PARTIAL: media from unticked dates stayed on the card. Do not format the card from this result.');
+  if (out.partial) out.lines.push('PARTIAL: media from other recording dates stayed on the card. Do not format the card from this result.');
   const skipped = R[0].skippedFiles || 0;
-  if (skipped) out.lines.push(skipped + ' files were already offloaded and were not copied again.');
+  if (skipped) out.lines.push(skippedLine(skipped));
   return out;
+}
+// "1 file was already offloaded and was not copied again." (the same words, singular).
+function skippedLine(n) {
+  return n === 1 ? '1 file was already offloaded and was not copied again.' : n + ' files were already offloaded and were not copied again.';
 }
 function refusalText(r) {
   const e = (r.errorList || [])[0];

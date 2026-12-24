@@ -53,11 +53,94 @@ function isSlotCard(v) {
   return v.fsType === 'sdcard' || hasAnyDir(v.path, CARD_DIRS);
 }
 
+// Whether a volume holds one of the destinations (the project drives of the
+// prefs): such a drive is never a card, whatever its folders look like while an
+// offload is being copied onto it. roots: the configured root folders.
+function holdsDestination(volPath, roots) {
+  const v = String(volPath || '').replace(/\/+$/, '');
+  if (!v) return false;
+  return (roots || []).some(r => {
+    const x = String(r || '').replace(/\/+$/, '');
+    return !!x && (x === v || x.startsWith(v + '/'));
+  });
+}
+
+// A recorder the layout or a WAV header named is a card on any volume. The
+// answer "Audio recorder" (sound and nothing else, no name) is only accepted
+// on a volume that can be a card: the SD protocol, or removable USB under 2 TB.
+// Otherwise any drive of podcasts or music without artwork would be offered.
+const SOUND_ONLY_CAP = 2e12;
+function unnamedRecorder(c) { return !!c && c.audio === true && c.brand === 'Audio recorder'; }
+// removable: what diskutil says of the volume (card readers, sticks and disk
+// images are "Removable", a portable SSD or hard disk "Fixed"); undefined when
+// it did not say, then USB is taken as removable. Every USB drive has the USB
+// protocol, so the protocol alone cannot tell a stick from a portable SSD.
+function canBeCard(v) {
+  if (v.fsType === 'sdcard') return true;
+  if (Number(v.totalSize) > SOUND_ONLY_CAP) return false;
+  if (v.removable === true) return true;
+  if (v.removable === false) return false;
+  return v.fsType === 'usb';
+}
+// "Removable Media: Removable" is true, "Fixed" false, anything else null.
+function removableFrom(info) {
+  const m = /Removable Media:\s+(\S+)/i.exec(String(info || ''));
+  if (!m) return null;
+  if (/^removable$/i.test(m[1])) return true;
+  if (/^fixed$/i.test(m[1])) return false;
+  return null;
+}
+// Puts `removable` on the volumes that need it: only those whose sound-only answer
+// is the unnamed "Audio recorder" and that are not on the SD protocol (the others
+// are cards or not by what they are). ask(path) -> Promise<true|false|null>,
+// asynchronous with its own deadline: this runs while a copy may be running.
+async function markRemovable(vols, ask) {
+  return Promise.all((vols || []).map(async (v) => {
+    if (!v || !unnamedRecorder(v.camera) || v.fsType === 'sdcard') return v;
+    let r = null;
+    try { r = await ask(v.path); } catch (_) { r = null; }
+    return typeof r === 'boolean' ? Object.assign({}, v, { removable: r }) : v;
+  }));
+}
+
+// The volumes the card watch looks at, with the sound answer taken back from a
+// drive the offloads go to: while its first roll is copied there it holds sound
+// and nothing else, whatever the template calls the folders. A volume holds a
+// destination when a configured folder is there on it now (a name alone, as for
+// a drive not connected, proves nothing: a camera card may mount under it).
+// Only the audio answer goes; the volume stays in the list and isCard decides
+// as before. exists: fs.existsSync, for the tests.
+function dropDestinationSound(vols, roots, exists) {
+  const ex = exists || fs.existsSync;
+  const list = (roots || []).filter(r => r);
+  if (!list.length) return vols;
+  // Only a volume that has the sound answer is asked (it was just read, so it
+  // answers), and only for the folders under its path: a drive that has gone to
+  // sleep must not block the main process at every scan.
+  let changed = false;
+  const out = (vols || []).map(v => {
+    if (!v || !v.camera || !v.camera.audio) return v;
+    const under = list.filter(r => holdsDestination(v.path, [r]));
+    if (!under.some(r => ex(r))) return v;
+    changed = true;
+    return Object.assign({}, v, { camera: null });
+  });
+  return changed ? out : vols;
+}
+
+// What the card watch is given: the volumes, the sound answer taken back from the
+// drives the offloads go to, and `removable` on the volumes that need it.
+async function watchedVolumes(o) {
+  const vols = dropDestinationSound(await o.getVolumes(), o.roots, o.exists);
+  return markRemovable(vols, o.ask);
+}
+
 function isCard(v) {
   if (!v || typeof v.path !== 'string' || !v.path) return false;
   if (v.isNetwork || v.isVirtual || v.unresponsive || v.hde) return false;
   if (v.isSystem) return isSlotCard(v);
-  return v.fsType === 'sdcard' || v.camera != null || hasAnyDir(v.path, CARD_DIRS);
+  const seen = v.camera != null && !(unnamedRecorder(v.camera) && !canBeCard(v));
+  return v.fsType === 'sdcard' || seen || hasAnyDir(v.path, CARD_DIRS);
 }
 
 const DEFAULTS = { getVolumes: async () => [], onCard: () => {}, onGone: () => {}, enrich: null,
@@ -151,4 +234,4 @@ async function refresh() {
 
 function current() { return [...known.values()]; }
 
-module.exports = { start, stop, refresh, current, isCard, isSlotCard, CARD_DIRS, POLL_MS, PROBE_MS };
+module.exports = { start, stop, refresh, current, isCard, isSlotCard, holdsDestination, dropDestinationSound, markRemovable, watchedVolumes, removableFrom, canBeCard, CARD_DIRS, POLL_MS, PROBE_MS };

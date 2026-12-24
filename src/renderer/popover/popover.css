@@ -54,6 +54,8 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;}
 .hint.indent{margin-left:24px;margin-top:0;margin-bottom:var(--s2);}
 .warn{font-size:var(--t-sm);color:var(--orange);margin-top:var(--s2);line-height:1.45;}
 .path{font-family:var(--mono);font-size:var(--t-xs);color:var(--text2);overflow-wrap:anywhere;line-height:1.5;}
+/* The running screen's file line keeps one line of room when empty: the window does not shrink between two rolls. */
+#rn-file{min-height:1.5em;}
 .mono{font-family:var(--mono);font-size:var(--t-sm);}
 
 /* buttons */
@@ -72,7 +74,8 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;}
 /* Done and Resume wrap together: Resume never sits alone on a line of its own. */
 .btn-pair{display:flex;gap:var(--s2);}
 /* The buttons stay at the bottom of the window while the dates scroll (several dates push them below the fold). */
-#scr-setup .actions{position:sticky;bottom:0;z-index:1;background:var(--bg);padding-bottom:var(--s4);margin-bottom:calc(-1 * var(--s4));}
+/* The footer reaches the window's edges: the date rows reach past the screen's padding, and their tinted ends would show beside it. */
+#scr-setup .actions{position:sticky;bottom:0;z-index:1;background:var(--bg);padding-bottom:var(--s4);margin-bottom:calc(-1 * var(--s4));margin-left:calc(-1 * var(--s4));margin-right:calc(-1 * var(--s4));padding-left:var(--s4);padding-right:var(--s4);}
 .actions{padding-top:var(--s3);border-top:1px solid var(--line);margin-top:var(--s1);}
 .reason{font-size:var(--t-sm);color:var(--orange);margin-bottom:var(--s2);text-align:right;}
 .reason:empty{display:none;}
@@ -221,6 +224,8 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;}
 @media (prefers-reduced-motion:reduce){.bar-fill{transition:none;}}
 .run-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s2);margin-bottom:var(--s3);}
 .val{font-weight:600;font-variant-numeric:tabular-nums;}
+/* The four values of the running screen have the room of two lines: "-" is one line, "2.3 GB of 16.4 GB" two, and the window must not move by one line between two rolls. */
+#scr-running .val{min-height:2lh;}
 
 /* running: which roll of several */
 .run-step{font-size:var(--t-sm);color:var(--text2);margin:calc(-1 * var(--s2)) 0 var(--s3);}

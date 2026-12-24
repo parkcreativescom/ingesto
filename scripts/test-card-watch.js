@@ -40,6 +40,86 @@ const vol = (o) => Object.assign({ name: 'X', path: dir('plain'), isSystem: fals
      'the boot volume\'s own link in /Volumes is not a slot card');
   ok(!W.isSlotCard({ path: '/Volumes/../etc', fsType: 'sdcard' }), 'a path that is not directly under /Volumes is not either');
 
+  console.log('\nwhich drive is a card (review 2 and 6)');
+  {
+    const named = { brand: 'Sound Devices', model: '702T', audio: true }, unnamed = { brand: 'Audio recorder', model: 'Audio recorder', audio: true };
+    ok(W.isCard(vol({ camera: unnamed, fsType: 'sdcard' })) && W.isCard(vol({ camera: unnamed, fsType: 'usb', totalSize: 64e9 })), 'sound and nothing else, no name: a card on the SD protocol and on a removable USB drive');
+    ok(!W.isCard(vol({ camera: unnamed, fsType: 'ssd', totalSize: 1e12 })) && !W.isCard(vol({ camera: unnamed, fsType: 'external', totalSize: 1e12 })), 'but not on an SSD or an external drive');
+    ok(!W.isCard(vol({ camera: unnamed, fsType: 'usb', totalSize: 4e12 })) && W.isCard(vol({ camera: unnamed, fsType: 'usb', totalSize: 2e12 })) && W.isCard(vol({ camera: unnamed, fsType: 'usb', totalSize: 0 })), 'nor on a USB drive over 2 TB (2 TB, and a size not known, are inside)');
+    ok(W.isCard(vol({ camera: named, fsType: 'ssd', totalSize: 4e12 })) && W.isCard(vol({ camera: named, fsType: 'external' })), 'a recorder named by its layout or header stays a card on any volume');
+    ok(W.isCard(vol({ camera: unnamed, fsType: 'external', path: dir('dcim2', 'DCIM') })), 'a volume with a card\'s folders is a card whatever the walk said');
+    ok(W.canBeCard(vol({ fsType: 'sdcard' })) && !W.canBeCard(vol({ fsType: 'ssd' })), 'canBeCard');
+    // G6: a USB protocol says nothing about a portable SSD; what diskutil says of removable media does.
+    ok(W.isCard(vol({ camera: unnamed, fsType: 'external', removable: true, totalSize: 32e9 })) && W.isCard(vol({ camera: unnamed, fsType: 'ssd', removable: true, totalSize: 64e9 })), 'removable media (a disk image, a reader, a stick): a card whatever the protocol');
+    ok(!W.isCard(vol({ camera: unnamed, fsType: 'usb', removable: false, totalSize: 1e12 })), 'a portable SSD on USB, "Fixed": not a card');
+    ok(!W.isCard(vol({ camera: unnamed, fsType: 'usb', removable: true, totalSize: 4e12 })) && W.isCard(vol({ camera: unnamed, fsType: 'usb', removable: true, totalSize: 2e12 })), 'removable but over 2 TB: not a card');
+    ok(W.isCard(vol({ camera: named, fsType: 'usb', removable: false })) && W.isCard(vol({ camera: unnamed, fsType: 'sdcard', removable: false })), 'a named recorder, and the SD protocol, do not depend on it');
+    ok(W.removableFrom('   Removable Media:          Removable\n') === true && W.removableFrom('   Removable Media:          Fixed') === false && W.removableFrom('   Removable Media:          Unknown') === null && W.removableFrom('') === null && W.removableFrom(null) === null, 'diskutil\'s answer: Removable, Fixed, anything else is no answer');
+    if (process.platform === 'darwin') {
+      const real = require('child_process').spawnSync('diskutil', ['info', '/'], { encoding: 'utf8' });
+      ok(real.status !== 0 || W.removableFrom(real.stdout) === false, 'the real diskutil on the startup volume: Fixed');
+    }
+    {
+      const asked = [];
+      const vs = [{ path: '/Volumes/A', fsType: 'usb', camera: unnamed }, { path: '/Volumes/B', fsType: 'sdcard', camera: unnamed }, { path: '/Volumes/C', fsType: 'usb', camera: named },
+        { path: '/Volumes/D', fsType: 'usb', camera: null }, { path: '/Volumes/E', fsType: 'usb', camera: unnamed }, { path: '/Volumes/F', fsType: 'usb', camera: unnamed }];
+      const out = await W.markRemovable(vs, async (p) => { asked.push(p); if (p === '/Volumes/E') throw new Error('x'); return p === '/Volumes/A' ? false : p === '/Volumes/F' ? null : true; });
+      ok(asked.join() === '/Volumes/A,/Volumes/E,/Volumes/F', 'only the volumes with the unnamed answer, off the SD protocol, are asked (' + asked.join() + ')');
+      ok(out[0].removable === false && out[1] === vs[1] && out[2] === vs[2] && out[3] === vs[3] && !('removable' in out[4]) && !('removable' in out[5]), 'the answer goes on the volume; no answer, or an error: nothing is put there (as now)');
+      ok(W.isCard(out[4]) && !W.isCard(out[0]), 'and isCard follows: the one macOS did not answer for stays a USB card, the Fixed one is not');
+    }
+    {
+      // The whole of it, with stand-ins for the volume list and for diskutil.
+      const asked = [];
+      const list = [{ path: '/Volumes/RAID', fsType: 'ssd', camera: named }, { path: '/Volumes/Stick', fsType: 'usb', camera: unnamed }, { path: '/Volumes/SSD', fsType: 'usb', camera: unnamed }];
+      const got = await W.watchedVolumes({ getVolumes: async () => list, roots: ['/Volumes/RAID/Projects'], exists: (p) => p === '/Volumes/RAID/Projects',
+        ask: async (p) => { asked.push(p); return p === '/Volumes/Stick'; } });
+      ok(got[0].camera === null && got[1].removable === true && got[2].removable === false && asked.join() === '/Volumes/Stick,/Volumes/SSD', 'watchedVolumes: the destination loses its sound answer, only the unnamed ones are asked');
+      ok(W.isCard(got[1]) && !W.isCard(got[2]) && !W.isCard(got[0]), 'so the stick is a card, the portable SSD and the destination are not');
+    }
+    const H2 = W.holdsDestination;
+    ok(H2('/Volumes/RAID', ['/Volumes/RAID/Projects']) && H2('/Volumes/RAID/', ['/Volumes/RAID']) && H2('/Volumes/RAID', ['/Volumes/RAID/']), 'a volume that holds a configured root');
+    ok(!H2('/Volumes/RAID', ['/Volumes/RAID2/Projects']) && !H2('/Volumes/RAID', ['/Volumes/Other']) && !H2('/Volumes/RAID', []) && !H2('', ['/x']) && !H2('/Volumes/RAID', ['']) && !H2('/Volumes/RAID', null), 'a volume of a similar name, or none: no');
+    const mc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'offload-main.js'), 'utf8');
+    ok(/getVolumes: cardVolumes/.test(mc) && /cardWatch\.watchedVolumes\(/.test(mc), 'main gives the card watch watchedVolumes (the wiring, read: it is inside ready())');
+    // G7: only the sound answer goes, and only from a drive that holds a destination now.
+    const there = (p) => p === '/Volumes/RAID/Projects';
+    const vols = [{ path: '/Volumes/RAID', fsType: 'ssd', camera: { brand: 'Sound Devices', model: '702T', audio: true } },
+      { path: '/Volumes/Untitled', fsType: 'sdcard', camera: { brand: 'Sony', model: 'FX3' } },
+      { path: '/Volumes/Zoom', fsType: 'sdcard', camera: { brand: 'ZOOM', model: 'F6', audio: true } }];
+    const out = W.dropDestinationSound(vols, ['/Volumes/RAID/Projects', '/Volumes/Untitled/Backup'], there);
+    ok(out.length === 3 && out[0].camera === null && out[0].path === '/Volumes/RAID', 'the drive that holds a configured folder now: its sound answer goes, it stays in the list');
+    ok(out[1] === vols[1] && out[1].camera.brand === 'Sony', 'a backup folder named only (the drive is not there): a camera card mounted under that name is left alone');
+    ok(out[2] === vols[2], 'another recorder card is left alone');
+    ok(!W.isCard(out[0]) && W.isCard(out[1]) && W.isCard(out[2]), 'isCard decides as before: the destination SSD is no card, the camera card and the recorder card are');
+    ok(W.dropDestinationSound(vols, ['/Volumes/RAID/Projects'], () => false) === vols && W.dropDestinationSound(vols, [], there) === vols, 'no folder there, no folder configured: the list as it was');
+    // J1: nothing is asked of a volume that has no sound answer, and only the folders under a sound volume's path.
+    {
+      const calls = [];
+      const rec = (p) => { calls.push(p); return true; };
+      const net = { path: '/Volumes/NAS', isNetwork: true, fsType: 'smbfs', camera: null };
+      const cam = { path: '/Volumes/Untitled', fsType: 'sdcard', camera: { brand: 'Sony', model: 'FX3' } };
+      const r1 = W.dropDestinationSound([cam, net], ['/Volumes/RAID/Projects', '/Volumes/NAS/Backup'], rec);
+      ok(calls.length === 0 && r1[0] === cam && r1[1] === net, 'a camera card and a network volume with the backup folder on it: no call');
+      const snd = { path: '/Volumes/RAID', fsType: 'ssd', camera: { brand: 'Sound Devices', model: '702T', audio: true } };
+      const r2 = W.dropDestinationSound([cam, net, snd], ['/Volumes/RAID/Projects', '/Volumes/NAS/Backup'], rec);
+      ok(calls.length === 1 && calls[0] === '/Volumes/RAID/Projects', 'a sound volume with one of the two folders on it: one call, for that folder');
+      ok(r2[2].camera === null && r2[0] === cam && r2[1] === net, 'and its answer is dropped as before');
+      calls.length = 0;
+      const r3 = W.dropDestinationSound([snd], ['/Volumes/NAS/Backup', '/Volumes/RAID2/x'], rec);
+      ok(calls.length === 0 && r3[0] === snd, 'a sound volume with neither folder under its path: no call, the answer stays');
+    }
+    // The whole chain on a real folder: a destination whose first roll is half copied, with a template of its own.
+    const WAV = require('./lib/wav'), { detectCamera } = require('../src/main/camera-detect');
+    const drive = dir('dest-own-template', 'NIGHT_MARKET/Sound/S001');
+    WAV.writeWav(path.join(drive, 'NIGHT_MARKET', 'Sound', 'S001', 'T001.WAV'), { originator: 'Sound Dev: 702T S#1' });
+    const seen = detectCamera(drive);
+    ok(seen && seen.audio === true, 'without the rule such a drive looks like a recorder card (the walk finds sound and nothing else)');
+    const vol2 = { name: 'RAID', path: drive, isSystem: false, isNetwork: false, fsType: 'ssd', camera: seen };
+    const kept = W.dropDestinationSound([vol2], [path.join(drive, 'NIGHT_MARKET', '..')], fs.existsSync);
+    ok(!W.isCard(kept[0]) && kept.length === 1, 'the configured folder is on it: no card, and no Sound_Media needed to tell');
+  }
+
   console.log('\narrivals and departures');
   {
     const A = vol({ name: 'A', path: dir('A', 'DCIM') });

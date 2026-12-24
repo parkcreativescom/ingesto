@@ -160,7 +160,7 @@ function writeReport(file, content) {
 async function finishRoll(payload, deps) {
   const out = {
     reports: { rollHtml: null, rollPdf: null, rollCsv: null, dayHtml: null, dayPdf: null, projectReport: null },
-    historyAdded: false, notified: false, ejected: false, ejectError: null, errors: [], notes: [],
+    historyAdded: false, notified: false, ejected: false, ejectError: null, verified: false, errors: [], notes: [],
   };
   const err = (what, e) => out.errors.push(what + ': ' + msg(e));
   const D = deps || {};
@@ -223,6 +223,18 @@ async function finishRoll(payload, deps) {
     const overruled = kind === 'verified' && !allVerified;
     const verdict = overruled ? { kind: 'copied', title: 'Copied, not verified', lead: '' }
       : { kind, title: str(summary.title), lead: str(summary.lead) };
+    // Main's word on this roll, for the panel's result: the panel's "verified" counts
+    // only when the copies were read back (allVerified), for one roll as for several.
+    // Set here, where the verdict is made: a step of the reports that throws later
+    // must not turn a roll that was read back into one that was not. For an offload
+    // of several rolls the same, as judged here, for finishRun, which says the whole
+    // offload once.
+    out.verified = verdict.kind === 'verified' && allVerified;
+    if (runId) {
+      const okN = states.filter(s => s === 'Verified' || s === 'Copied, not verified').length;
+      runRecord(runId).set(roll, { roll, dayNo, shootDate, verified: out.verified,
+        copied: verdict.kind === 'copied' || out.verified, title: verdict.title || '', okN });
+    }
     if (!dests.length && R.some(r => !r.refused && r.destPath)) {
       err('Reports', 'no report and no history entry were written for ' + roll + ': none of its folders belongs to the offload this app started'
         + ' (was the app restarted?). The copies themselves are not affected.');
@@ -303,7 +315,7 @@ async function finishRoll(payload, deps) {
         try {
           const rec = Object.assign({}, newRecs[0]);
           rec.offload = {
-            project, roll, dayFolder: main.dayFolder, shootDate, dayNo, cameraLetter, media, partial,
+            project, roll, dayFolder: main.dayFolder, shootDate, dayNo, cameraLetter, media, partial, split,
             destResults: R.map((r, i) => ({ name: i === 0 ? 'Main' : 'Backup', state: states[i] })),
           };
           current = { ts: endedAt, rec, dests: dests.map(d => ({ name: d.name, path: d.root })) };
@@ -357,15 +369,8 @@ async function finishRoll(payload, deps) {
       }
     }
 
-    // An offload of several rolls: this roll as judged here, for finishRun,
-    // which says the whole offload once.
-    if (runId) {
-      const okN = states.filter(s => s === 'Verified' || s === 'Copied, not verified').length;
-      runRecord(runId).set(roll, { roll, dayNo, shootDate, verified: verdict.kind === 'verified' && allVerified,
-        copied: verdict.kind === 'copied' || (verdict.kind === 'verified' && allVerified), title: verdict.title || '', okN });
-      out.verified = verdict.kind === 'verified' && allVerified;
-      return out;
-    }
+    // An offload of several rolls: its notification and eject wait for finishRun.
+    if (runId) return out;
 
     // 6. The notification.
     if (typeof D.notify === 'function' && R.length) {
@@ -417,7 +422,7 @@ async function finishRun(payload, deps) {
     const nVerified = rows.filter(r => r.rec && r.rec.verified).length;
     out.verified = verified;
     const project = str(p.project);
-    const rolls = n + (n === 1 ? ' roll' : ' rolls'), days = dates + (dates === 1 ? ' day' : ' days');
+    const rolls = n + (n === 1 ? ' roll' : ' rolls'), days = dates + (dates === 1 ? ' recording date' : ' recording dates');
     const okN = rows.reduce((m, r) => Math.min(m, r.rec ? r.rec.okN : 0), Infinity);
     const span = (a, b) => (a === b ? a : a + ' to ' + b);
     let title, tail;
@@ -431,6 +436,9 @@ async function finishRun(payload, deps) {
       tail = rows.map(r => r.roll + ' ' + (!r.rec ? 'not started' : r.rec.verified ? 'verified' : (r.rec.title || 'not verified').toLowerCase())).join(', ')
         + '. Do not format this card.';
     }
+    // Dates left on the card say so, as the notification of one roll does.
+    const left = (Array.isArray(p.leftOnCard) ? p.leftOnCard : []).some(d => typeof d === 'string' && DAY_RE.test(d));
+    if (left) tail += ' PARTIAL.';
     if (typeof D.notify === 'function') {
       try { out.notified = D.notify({ title, body: (project ? project + '. ' : '') + tail }) !== false; }
       catch (e) { out.errors.push('Notification: ' + msg(e)); }

@@ -238,7 +238,8 @@ function dayReportHtml(d) {
     const results = o.destResults || e.destResults || [];
     const copies = results.filter(x => x.state === 'Verified').length;
     return { roll: o.roll || e.rec.n, camera: [o.cameraLetter, e.rec.cam].filter(Boolean).join(', '), files: e.rec.files || 0, bytes: e.rec.bytes || 0,
-      clips: e.rec.clips, results, copies, ok: e.rec.rclass === 'r-ok', result: e.rec.result, time: e.ts, partial: !!o.partial, media: o.media };
+      clips: e.rec.clips, results, copies, ok: e.rec.rclass === 'r-ok', result: e.rec.result, time: e.ts, partial: !!o.partial, media: o.media,
+      split: o.split && Array.isArray(o.split.rolls) ? o.split : null };
   });
   const byCam = new Map(), byDest = new Map();
   for (const r of rolls) {
@@ -256,9 +257,10 @@ ${failures.length ? `<div class="note bad"><b>${failures.length} roll${failures.
 <dl><dt>Rolls</dt><dd>${rolls.length}</dd><dt>Files</dt><dd>${total.files} files, ${h(bytes(total.bytes))}</dd></dl>
 <h2>Rolls</h2>
 <table><thead><tr><th>Roll</th><th>Camera</th><th class="n">Files</th><th class="n">Size</th><th>Destinations</th><th class="n">Copies</th><th>Time</th></tr></thead><tbody>
-${rolls.map(r => `<tr><td><b>${h(r.roll)}</b>${r.partial ? ' <span class="warn">PARTIAL</span>' : ''}</td><td>${h(r.media === 'sound' ? 'Sound' : r.camera)}</td><td class="n">${r.files}${r.clips != null && Number.isFinite(r.clips) ? ' (' + r.clips + ' clips)' : ''}</td><td class="n">${h(bytes(r.bytes))}</td>`
+${rolls.map(r => `<tr><td><b>${h(r.roll)}</b>${rollMark(r)}</td><td>${h(r.media === 'sound' ? 'Sound' : r.camera)}</td><td class="n">${r.files}${r.clips != null && Number.isFinite(r.clips) ? ' (' + r.clips + ' clips)' : ''}</td><td class="n">${h(bytes(r.bytes))}</td>`
   + `<td>${r.results.map(x => `${h(x.name)}: <span class="${x.state === 'Verified' ? 'ok' : x.state.startsWith('Copied') ? 'warn' : 'bad'}">${h(x.state)}</span>`).join('<br>')}</td><td class="n">${r.copies}</td><td>${h(stamp(r.time).slice(11, 16))}</td></tr>`).join('')}
 </tbody></table>
+${rolls.filter(r => r.split).map(r => `<div class="note${r.split.leftOnCard.length ? ' warn' : ''}">${h(splitNote(r))}</div>`).join('')}
 <h2>Per camera</h2>
 <table><thead><tr><th>Camera</th><th class="n">Rolls</th><th class="n">Files</th><th class="n">Size</th></tr></thead><tbody>
 ${[...byCam].map(([k, c]) => `<tr><td>${h(k)}</td><td class="n">${c.rolls}</td><td class="n">${c.files}</td><td class="n">${h(bytes(c.bytes))}</td></tr>`).join('')}
@@ -269,6 +271,28 @@ ${[...byDest].map(([k, t]) => `<tr><td>${h(k)}</td><td class="n">${t.rolls}</td>
 </tbody></table>
 <footer>${h(HIDDEN_LINE)}<br>From the offload history of this computer. ${h(d.appName || 'Offload')} ${h(d.appVersion || '')}, a fork of ingesto by Just Edit. Updated ${h(stamp(d.now || Date.now()))}.</footer>`;
   return page(`${d.dayFolder} ${d.project} day report`, body, d.fontUrl);
+}
+
+// The marker next to a roll in the Day report. PARTIAL means media stayed on the
+// card. A roll that is one date of a card split by recording date, with every
+// other date in a roll of the same offload, is not that: it says so in a note.
+function rollMark(r) {
+  const whole = r.split && Array.isArray(r.split.leftOnCard) && r.split.leftOnCard.length === 0;
+  return r.partial && !whole ? ' <span class="warn">PARTIAL</span>' : '';
+}
+// What is true of a roll of a sound card split by recording date at any time
+// (the Day report is written when the roll ends and not again): which kind of
+// roll it is, where the card's other dates go, and when to format. The words of
+// the roll report, with the dates. It does not say that the other rolls exist:
+// they may be stopped or never started.
+function splitNote(r) {
+  const sp = r.split, others = sp.rolls.filter(x => x.roll !== r.roll);
+  const list = (xs) => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1];
+  let t = r.roll + ' holds one recording date of a sound card.';
+  if (others.length) t += ' The card\'s other dates go to ' + list(others.map(x => x.roll + ' (' + displayDate(x.day) + ')')) + ' of the same offload.';
+  t += sp.leftOnCard.length ? ' Media from ' + list(sp.leftOnCard.map(displayDate)) + ' stayed on the card. Do not format the card from this result.'
+    : ' Format the card only when every roll of this offload is verified.';
+  return t;
 }
 
 module.exports = { rollReportHtml, rollCsv, dayReportHtml, manifestHashes, names, dayNames, dayFolderOf, ALGO, HIDDEN_LINE };

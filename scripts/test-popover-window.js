@@ -78,6 +78,35 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     ok(!panel.visible, 'a second click on the icon closes it');
   }
 
+  console.log('\nan offload is on in the panel (G1)');
+  {
+    const trayMod = require(path.join(H.ROOT, 'src', 'main', 'tray'));
+    ok(typeof handlers['popover-run'] === 'function', 'popover-run is registered');
+    tray.events.click[0]();
+    ok(panel.visible && panel.alwaysOnTop === true, 'the panel is open and on top');
+    call('popover-run', true);
+    ok(trayMod.isRun() === true && panel.alwaysOnTop === true, 'an offload on: nothing else changes, the panel stays on top');
+    panel.emit('blur');
+    ok(panel.visible && panel.alwaysOnTop === true, 'a click elsewhere: still open, still on top');
+    trayMod.setBusy(false);
+    panel.emit('blur');
+    ok(panel.visible && panel.alwaysOnTop === true, 'between two rolls (main not busy): the same');
+    trayMod.setBusy(true); trayMod.setBusy(false);
+    call('popover-hold', true);
+    ok(panel.alwaysOnTop === false && trayMod.isRun() === true, 'a menu or a dialog during the offload still drops "on top"');
+    panel.emit('blur');
+    ok(panel.visible, 'and holds it open');
+    call('popover-hold', false);
+    ok(panel.alwaysOnTop === true && panel.visible, 'and gives it back');
+    call('popover-run', false);
+    panel.emit('blur');
+    ok(!panel.visible && trayMod.isRun() === false, 'the offload over: a click elsewhere hides it again');
+    // A page that is drawn again has no offload of its own.
+    tray.events.click[0](); call('popover-run', true); call('popover-rendered');
+    ok(trayMod.isRun() === false, 'a page drawn again clears a flag left behind');
+    panel.emit('blur'); ok(!panel.visible, 'so it hides on blur');
+  }
+
   console.log('\nthe tray menu');
   {
     tray.events['right-click'][0]();

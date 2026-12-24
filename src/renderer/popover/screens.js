@@ -260,13 +260,33 @@ function renderStartButton() {
 }
 
 // ── Running ─────────────────────────────────────────────────────────────────
+// The bar empty, the counts "-", the file and the error line empty.
+function resetGauge() {
+  const bar = $('rn-bar');
+  bar.style.width = '0%'; bar.className = 'bar-fill';
+  $('rn-bar-wrap').setAttribute('aria-valuenow', '0');
+  // The four values read "-" (as fmtRate and fmtLeft do for nothing) and the file line
+  // keeps its room (popover.css), so the window keeps its height between two rolls.
+  for (const id of ['rn-bytes', 'rn-files', 'rn-speed', 'rn-eta']) setText(id, '-');
+  for (const id of ['rn-file', 'rn-errors']) setText(id, '');
+  show('rn-errors', false);
+}
 function renderRunning(d) {
   const run = P.run; if (!run) return;
   const cur = run.rolls[run.i] || run.rolls[0];
   setText('rn-roll', cur.roll);
   // Several rolls: which one, its date and its day.
   setText('rn-step', run.rolls.length > 1 ? 'Roll ' + (run.i + 1) + ' of ' + run.rolls.length + ', ' + window.OffloadShared.displayDay(cur.day) + ', ' + dayLabel(cur.dayNo) : '');
-  if (!d) { setText('rn-phase', run.writing ? 'Writing the reports' : 'Starting'); return; }
+  if (!d) {
+    setText('rn-phase', runPhaseWord(run));
+    $('rn-phase').className = 'phase';
+    // The reports of a finished roll are written under its full gauge. Any other
+    // moment without a copy event (a roll about to start, a card being checked, a
+    // Resume) starts from an empty one, so nothing of the roll before shows under
+    // this roll's name.
+    if (!run.reporting) resetGauge();
+    return;
+  }
   const reread = d.phase === 'verify' && d.pass === 'source';
   const verify = d.phase === 'verify' && !reread;
   const n = run.plan.destinations;
@@ -311,6 +331,8 @@ function renderDone() {
   if (fin.errors && fin.errors.length) for (const t of fin.errors) ul.appendChild(el('li', 'partial', t));
   if (fin.notes && fin.notes.length) for (const t of fin.notes) ul.appendChild(el('li', null, t));
   if (fin.ejected) ul.appendChild(el('li', null, 'The card was ejected.'));
+  // Why main kept the card in, when it was asked to eject it.
+  else if (fin.ejectError) ul.appendChild(el('li', 'partial', fin.ejectError));
   if (dn.resume && dn.resume.why) ul.appendChild(el('li', 'partial', dn.resume.why));
   { const note = resumeNote(dn, P.cards.some(c => c.path === dn.cardPath)); if (note) ul.appendChild(el('li', null, note)); }
   if (dn.halt) ul.appendChild(el('li', 'partial', dn.halt));
@@ -364,6 +386,7 @@ function renderDoneRun(dn) {
   for (const t of notes) ul.appendChild(el('li', null, t));
   const rf = dn.runFinish || {};
   if (rf.ejected) ul.appendChild(el('li', null, 'The card was ejected.'));
+  else if (rf.ejectError) ul.appendChild(el('li', 'partial', rf.ejectError));
   setText('dn-copies', s.copies);
   const wrote = Object.values(dn.run.outcome || {}).some(R => (R || []).some(r => r && !r.refused && r.destPath));
   show('dn-finder', wrote);

@@ -119,6 +119,7 @@ Object.assign(ingestoAPI, {
   popoverRendered:      ()              => ipcRenderer.send('popover-rendered'),
   popoverResize:        (h)             => ipcRenderer.send('popover-resize', h),
   popoverHold:          (on)            => ipcRenderer.send('popover-hold', !!on),
+  popoverRun:           (on)            => ipcRenderer.send('popover-run', !!on),
   popoverHide:          ()              => ipcRenderer.send('popover-hide'),
   openFullWindow:       ()              => ipcRenderer.invoke('open-full-window'),
   ingestRunning:        ()              => ipcRenderer.invoke('ingest-running'),

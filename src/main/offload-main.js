@@ -23,6 +23,7 @@ const tray = require('./tray');
 const cardWatch = require('./card-watch');
 const offloadPrefs = require('./offload-prefs');
 const { getMountedVolumes } = require('./volumes');
+const { tryExecFile } = require('./util');
 const { detectCamera } = require('./camera-detect');
 const { MODE, modeVerifiesContents } = require('../shared/modes');
 const { overallProgress } = require('../shared/offload-run');
@@ -42,6 +43,7 @@ function init(c) {
   ipcMain.on('popover-rendered', () => tray.onRendered());
   ipcMain.on('popover-resize', (_, h) => tray.onResize(h));
   ipcMain.on('popover-hold', (_, on) => tray.setHold(on));
+  ipcMain.on('popover-run', (_, on) => tray.setRun(on));
   ipcMain.on('popover-hide', () => tray.hidePopover());
   ipcMain.handle('open-full-window', async () => { openFull(); return true; });
   ipcMain.handle('ingest-running', async () => !!run);
@@ -194,7 +196,14 @@ function ready() {
   tray.createTray({ onOpenFull: openFull, onQuit: () => app.quit(), preload: path.join(__dirname, 'preload.js') });
   // For screenshots and checks by hand: open the panel at launch.
   if (process.argv.includes('--show-panel')) tray.showPopover('launch');
-  cardWatch.start({ getVolumes: getMountedVolumes, onCard, onGone, enrich: enrichCard })
+  // A drive the offloads go to holds no recorder's card, even while its first roll is half copied;
+  // removable or fixed is asked of the volumes that need it only, without blocking (a copy may be running).
+  const cardVolumes = () => {
+    const p = prefs();
+    return cardWatch.watchedVolumes({ getVolumes: getMountedVolumes, roots: [p.projectsRoot, p.backupRoot].filter(Boolean),
+      ask: async (vp) => cardWatch.removableFrom(await tryExecFile('diskutil', ['info', vp], 3000)) });
+  };
+  cardWatch.start({ getVolumes: cardVolumes, onCard, onGone, enrich: enrichCard })
     .then(() => tray.setCardPresent(cardWatch.current().length > 0)).catch(() => {});
 }
 
