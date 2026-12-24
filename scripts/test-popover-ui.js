@@ -188,6 +188,33 @@ console.log('\nticking dates with the modifier keys');
   ok(click(['2026-12-01'], '1999-01-01').ticked.join() === '2026-12-01', 'a date not on the card changes nothing');
 }
 
+console.log('\na card that goes (BRAVO, Sony A7M3, 2470 files, 71.1 GB, pulled 23:58, still shown at 01:48)');
+{
+  const BRAVO = { name: 'BRAVO', path: '/Volumes/BRAVO' }, LUMIX = { name: 'LUMIX', path: '/Volumes/LUMIX' };
+  const su = { card: BRAVO, facts: { files: 2470, bytes: 71.1e9 } };
+  const G = (v, p) => L('afterCardGone')(v, p);
+  let r = G({ screen: 'setup', back: 'idle', su }, BRAVO.path);
+  ok(r.dropSetup && r.screen === 'idle', 'its setup on screen: dropped, idle');
+  r = G({ screen: 'settings', back: 'setup', su }, BRAVO.path);
+  ok(r.dropSetup && r.screen === 'settings' && r.back === 'idle', 'Settings open over its setup: setup dropped, Back lands on idle');
+  r = G({ screen: 'done', back: 'idle', su, done: { cardPath: BRAVO.path } }, BRAVO.path);
+  ok(r.dropSetup && r.screen === 'done', 'its result on screen: the result stays');
+  r = G({ screen: 'settings', back: 'done', su, done: { cardPath: BRAVO.path } }, BRAVO.path);
+  ok(r.back === 'done', 'Settings open over its result: Back still goes to the result');
+  r = G({ screen: 'setup', back: 'idle', su: { card: LUMIX } }, BRAVO.path);
+  ok(!r.dropSetup && r.screen === 'setup', 'another card\'s setup on screen: untouched');
+  r = G({ screen: 'settings', back: 'setup', su: { card: LUMIX } }, BRAVO.path);
+  ok(!r.dropSetup && r.back === 'setup', 'Settings over another card\'s setup: Back still goes to it');
+  r = G({ screen: 'running', back: 'idle', su }, BRAVO.path);
+  ok(!r.dropSetup && r.screen === 'running', 'during its run: untouched (the engine reports the pull)');
+  r = G({ screen: 'idle', back: 'idle', su: null }, BRAVO.path);
+  ok(!r.dropSetup && r.screen === 'idle', 'no setup: idle stays idle');
+  const GC = (k, s, n) => L('goneCards')(k, s, n).join();
+  ok(GC([BRAVO.path, LUMIX.path], BRAVO.path, [LUMIX]) === BRAVO.path, 'the panel opens: a card main no longer has is gone, once');
+  ok(GC([], BRAVO.path, []) === BRAVO.path, 'a setup whose card the panel had already dropped from its list is gone too');
+  ok(GC([LUMIX.path], LUMIX.path, [LUMIX]) === '', 'a card still mounted is kept');
+}
+
 console.log('\nauto-start (opt-in)');
 {
   const on = Object.assign({}, PREFS, { autoStart: true });
@@ -233,6 +260,13 @@ console.log('\nthe panel\'s markup and code');
   const binds = [...js.matchAll(/bind\('(#[a-z0-9-]+)'/g)].map(m => m[1].slice(1));
   const missB = [...new Set(binds)].filter(id => !html.includes('id="' + id + '"'));
   ok(missB.length === 0, 'every bound control exists' + (missB.length ? ': ' + missB.join(', ') : ''));
+  // The wiring of a card that goes (bindings.js is not run here, so read).
+  const B = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'bindings.js'), 'utf8');
+  const cg = (B.match(/function cardGone\(p\) \{[\s\S]*?\n\}/) || [''])[0];
+  ok(/afterCardGone\(\{ screen: P\.screen, back: P\.back, su: P\.su/.test(cg) && /r\.dropSetup\) \{ stopCountdown\(\); P\.su = null;/.test(cg)
+     && /P\.back = r\.back;/.test(cg) && /showScreen\(r\.screen\)/.test(cg), 'card-gone applies afterCardGone: setup, Back and screen');
+  ok(/API\.onCardGone\(cardGone\)/.test(B) && /API\.onPopoverShown\(/.test(B) && /API\.cardsRefresh\(\)/.test(B) && /goneCards\(/.test(B),
+     'the panel re-checks the cards each time it opens');
   const pre = fs.readFileSync(path.join(ROOT, 'src', 'main', 'preload.js'), 'utf8');
   const calls = [...new Set([...js.matchAll(/API\.([a-zA-Z]+)\(/g)].map(m => m[1]))];
   const absent = calls.filter(c => !new RegExp('\\b' + c + ':').test(pre));

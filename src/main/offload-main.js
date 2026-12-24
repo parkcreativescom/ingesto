@@ -47,6 +47,9 @@ function init(c) {
   ipcMain.handle('ingest-running', async () => !!run);
   // Cards and settings.
   ipcMain.handle('cards-current', async () => cardWatch.current());
+  // The panel opens: look again (a mount event missed, a card pulled while it
+  // was hidden). The scan announces what changed; the answer is the list now.
+  ipcMain.handle('cards-refresh', async () => { await cardWatch.refresh(); return cardWatch.current(); });
   ipcMain.handle('offload-prefs-load', async () => prefs());
   ipcMain.handle('offload-prefs-save', async (_, p) => withDefaults(offloadPrefs.save(userData(), p)));
 
