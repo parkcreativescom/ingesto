@@ -69,6 +69,10 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;}
 .btn-block{width:100%;}
 .btn-row{display:flex;justify-content:flex-end;gap:var(--s2);}
 .btn-wrap{flex-wrap:wrap;}
+/* Done and Resume wrap together: Resume never sits alone on a line of its own. */
+.btn-pair{display:flex;gap:var(--s2);}
+/* The buttons stay at the bottom of the window while the dates scroll (several dates push them below the fold). */
+#scr-setup .actions{position:sticky;bottom:0;z-index:1;background:var(--bg);padding-bottom:var(--s4);margin-bottom:calc(-1 * var(--s4));}
 .actions{padding-top:var(--s3);border-top:1px solid var(--line);margin-top:var(--s1);}
 .reason{font-size:var(--t-sm);color:var(--orange);margin-bottom:var(--s2);text-align:right;}
 .reason:empty{display:none;}
@@ -187,6 +191,21 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;}
 .seg-btn{border:none;background:transparent;padding:0 var(--s3);color:var(--text2);cursor:pointer;}
 .seg-btn[aria-checked="true"]{background:var(--accent-d);color:#fff;font-weight:600;}
 
+/* a sound card with several dates ticked: one roll per date, in the order of
+   the folders it makes (date, Shooting Day, roll). The roll names are the
+   slate's markings here, set in the display face. */
+.rolls{margin-bottom:var(--s3);}
+.roll-list{list-style:none;}
+.roll-row{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(64px,auto);align-items:center;gap:var(--s3);
+  padding:var(--s2) 0;border-top:1px solid var(--line);}
+.roll-row:first-child{border-top:none;padding-top:var(--s1);}
+.rr-date{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.rr-roll{font-family:var(--font-display);font-weight:700;font-size:var(--t-xl);line-height:1;text-align:right;
+  letter-spacing:.01em;font-variant-numeric:tabular-nums;}
+.roll-row.conflict .step-val{color:var(--orange);}
+.go-sub{font-size:var(--t-sm);color:var(--text3);text-align:right;margin-top:var(--s1);}
+.go-sub:empty{display:none;}
+
 /* destination preview */
 .dest{padding:var(--s1) 0 var(--s2);}
 .dest-role{font-size:var(--t-sm);font-weight:600;color:var(--text2);}
@@ -203,12 +222,32 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;}
 .run-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s2);margin-bottom:var(--s3);}
 .val{font-weight:600;font-variant-numeric:tabular-nums;}
 
+/* running: which roll of several */
+.run-step{font-size:var(--t-sm);color:var(--text2);margin:calc(-1 * var(--s2)) 0 var(--s3);}
+.run-step:empty{display:none;}
+
 /* done */
+.roll-name.range{font-size:var(--t-xl);}
+/* every roll of an offload of several, one row each */
+.done-rolls{list-style:none;margin-bottom:var(--s2);}
+.done-rolls li{padding:var(--s2) 0;border-top:1px solid var(--line);}
+.done-rolls li:first-child{border-top:none;padding-top:0;}
+.dr-top,.dr-sub{display:flex;align-items:baseline;gap:var(--s2);}
+.dr-roll{font-weight:600;font-variant-numeric:tabular-nums;min-width:40px;}
+.dr-when{flex:1;min-width:0;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.dr-state{font-weight:600;white-space:nowrap;}
+.dr-state.verified{color:var(--green);} .dr-state.copied{color:var(--blue);}
+.dr-state.failed,.dr-state.cancelled{color:var(--red);} .dr-state.none,.dr-state.refused{color:var(--text3);}
+.dr-sub{font-size:var(--t-sm);color:var(--text3);padding-left:calc(40px + var(--s2));}
+.dr-facts{flex:1;min-width:0;}
+/* A target of at least 24 px high; the negative margin keeps the text where it was. */
+.link-btn{border:none;background:transparent;color:var(--accent);font-size:var(--t-sm);font-weight:600;cursor:pointer;padding:var(--s2) var(--s1);margin:calc(-1 * var(--s2)) calc(-1 * var(--s1));}
+.link-btn:hover{text-decoration:underline;}
 .done-hd{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s3);margin-bottom:var(--s2);}
 .verdict{font-family:var(--font-display);font-weight:700;font-size:var(--t-lg);}
 .verdict.verified{color:var(--green);} .verdict.copied{color:var(--blue);}
 .verdict.failed,.verdict.cancelled{color:var(--red);} .verdict.refused{color:var(--orange);}
-.lead{color:var(--text);margin-bottom:var(--s2);}
+.lead{color:var(--text);margin-bottom:var(--s3);}
 .lines{list-style:none;font-size:var(--t-sm);color:var(--text2);}
 .lines li{padding:3px 0;overflow-wrap:anywhere;}
 .lines li.partial{color:var(--orange);}

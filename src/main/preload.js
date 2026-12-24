@@ -150,6 +150,7 @@ Object.assign(ingestoAPI, {
 
   // -- reports (phase 7b) --
   offloadFinish:        (payload)       => ipcRenderer.invoke('offload-finish', payload),
+  offloadFinishRun:     (payload)       => ipcRenderer.invoke('offload-finish-run', payload),
   openReport:           (p)             => ipcRenderer.invoke('open-report', p),
 
 

@@ -46,7 +46,7 @@
     <div id="idle-cards"></div>
     <div id="idle-empty" class="empty">
       <h1>Insert a card</h1>
-      <p>This panel opens by itself when a camera card is mounted.</p>
+      <p>This panel opens by itself when a camera or recorder card is mounted.</p>
     </div>
     <div id="idle-busy" class="hint" hidden>An offload is running in the full ingesto window.</div>
   </section>
@@ -110,20 +110,26 @@
     </div>
 
     <div class="slate">
-      <div class="slate-roll">
+      <div class="slate-roll" id="su-slate-roll">
         <div class="label">Roll</div>
         <div id="su-roll" class="roll-name"></div>
         <div id="su-roll-src" class="hint"></div>
       </div>
+      <!-- A sound card with several dates ticked: one roll per date (PLAN section 11) -->
+      <div class="rolls" id="su-rolls" hidden>
+        <div class="label" id="su-rolls-label">Rolls, one per recording date</div>
+        <ol id="su-roll-list" class="roll-list" aria-labelledby="su-rolls-label"></ol>
+        <div id="su-rolls-src" class="hint"></div>
+      </div>
       <div class="slate-grid">
-        <div class="cell">
+        <div class="cell" id="su-date-cell">
           <div class="label">Shooting Date</div>
           <div class="dd" id="su-date-dd">
             <button id="su-date-btn" class="dd-btn dd-sm" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="su-date-text"></span></button>
             <ul id="su-date-list" class="dd-list" role="listbox" hidden></ul>
           </div>
         </div>
-        <div class="cell">
+        <div class="cell" id="su-day-cell">
           <div class="label">Shooting Day</div>
           <div class="stepper"><button class="step" data-step="day" data-d="-1" type="button" aria-label="Lower day number">&#8722;</button><span id="su-day" class="step-val"></span><button class="step" data-step="day" data-d="1" type="button" aria-label="Higher day number">+</button></div>
         </div>
@@ -139,7 +145,7 @@
           <div class="stepper"><button class="step" data-step="letter" data-d="-1" type="button" aria-label="Previous letter">&#8722;</button><span id="su-letter" class="step-val"></span><button class="step" data-step="letter" data-d="1" type="button" aria-label="Next letter">+</button></div>
         </div>
         <div class="cell">
-          <div class="label">Roll number</div>
+          <div class="label" id="su-rollno-label">Roll number</div>
           <div class="stepper"><button class="step" data-step="roll" data-d="-1" type="button" aria-label="Lower roll number">&#8722;</button><span id="su-rollno" class="step-val"></span><button class="step" data-step="roll" data-d="1" type="button" aria-label="Higher roll number">+</button></div>
         </div>
       </div>
@@ -155,8 +161,9 @@
       <div id="su-reason" class="reason"></div>
       <div class="btn-row">
         <button id="su-close" class="btn btn-quiet" type="button">Close</button>
-        <button id="su-go" class="btn btn-primary" type="button">Offload</button>
+        <button id="su-go" class="btn btn-primary" type="button" aria-describedby="su-go-sub">Offload</button>
       </div>
+      <div id="su-go-sub" class="go-sub"></div>
       <div id="su-space" class="confirm" hidden>
         <p id="su-space-text"></p>
         <div class="btn-row"><button id="su-space-cancel" class="btn btn-quiet" type="button">Cancel</button><button id="su-space-go" class="btn btn-warn" type="button">Start anyway</button></div>
@@ -170,6 +177,7 @@
       <div id="rn-roll" class="roll-name"></div>
       <div id="rn-phase" class="phase"></div>
     </div>
+    <div id="rn-step" class="run-step"></div>
     <div class="bar" id="rn-bar-wrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Offload progress"><div id="rn-bar" class="bar-fill"></div></div>
     <div class="run-grid">
       <div><div class="label">Done</div><div id="rn-bytes" class="val"></div></div>
@@ -182,7 +190,7 @@
     <div class="actions">
       <div class="btn-row"><button id="rn-cancel" class="btn btn-quiet" type="button">Cancel</button></div>
       <div id="rn-stop" class="confirm" hidden>
-        <p>Stop this offload? The card is untouched. The roll folder stays unfinished and can be resumed from the full window.</p>
+        <p id="rn-stop-text">Stop this offload? The card is untouched. The roll folder stays unfinished and can be resumed here.</p>
         <div class="btn-row"><button id="rn-stop-no" class="btn btn-primary" type="button">Keep copying</button><button id="rn-stop-yes" class="btn btn-danger" type="button">Stop</button></div>
       </div>
     </div>
@@ -195,6 +203,7 @@
       <div id="dn-verdict" class="verdict"></div>
     </div>
     <p id="dn-lead" class="lead"></p>
+    <ol id="dn-rolls" class="done-rolls" hidden></ol>
     <ul id="dn-lines" class="lines"></ul>
     <div id="dn-copies" class="hint"></div>
     <div class="actions">
@@ -202,7 +211,10 @@
         <button id="dn-finder" class="btn btn-quiet" type="button">Show in Finder</button>
         <button id="dn-report" class="btn btn-quiet" type="button">Report</button>
         <button id="dn-eject" class="btn btn-quiet" type="button">Eject card</button>
-        <button id="dn-done" class="btn btn-primary" type="button">Done</button>
+        <span class="btn-pair">
+          <button id="dn-done" class="btn btn-primary" type="button">Done</button>
+          <button id="dn-resume" class="btn btn-primary" type="button" hidden>Resume</button>
+        </span>
       </div>
     </div>
   </section>

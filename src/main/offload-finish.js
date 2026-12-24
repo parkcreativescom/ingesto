@@ -16,8 +16,20 @@
 //                     off, so the roll is not recorded there), appVersion, fontUrl,
 //                     printPdf(htmlPath) -> Buffer, notify({ title, body }),
 //                     eject(cardPath) -> { ok, error } }
+//   finishRun(payload, deps) -> { notified, ejected, ejectError, verified }
+//                     after the last roll of an offload of several rolls (a
+//                     sound card split by recording date, PLAN section 11):
+//                     its one notification and its eject. Each of its rolls
+//                     went through finishRoll with payload.runId, which
+//                     writes the roll's reports and history line but leaves
+//                     the notification and the eject to this. Whether a roll
+//                     counts as verified is what finishRoll decided for it in
+//                     this process, never what the panel says.
+//                     payload: { runId, project, rolls: [{ roll, dayNo,
+//                     shootDate }] (the whole plan, in order), source, eject }
 //   openReport(p, open) -> true only for a report this process wrote
-//   register(ipcMain, ctx)   the IPC: 'offload-finish' and 'open-report'
+//   register(ipcMain, ctx)   the IPC: 'offload-finish', 'offload-finish-run'
+//                     and 'open-report'
 //
 // Where things go, on every destination that wrote something:
 //   <project>/<YYYYMMDD>_Day<NN>/Reports/<roll>_<stamp>.html|.csv|.pdf
@@ -44,6 +56,20 @@ const DAY_RE = /^\d{4}-?\d{2}-?\d{2}$/;
 
 // Every report this process wrote, so 'open-report' opens nothing else.
 const written = new Set();
+// The rolls of the offloads of several rolls, as finishRoll judged them:
+// runId -> Map(roll -> { roll, dayNo, shootDate, verified, copied, title, okN }).
+// The last few runs only.
+const runs = new Map();
+const RUNS_MAX = 20;
+const RUN_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+function runRecord(runId) {
+  let m = runs.get(runId);
+  if (!m) {
+    m = new Map(); runs.set(runId, m);
+    while (runs.size > RUNS_MAX) runs.delete(runs.keys().next().value);
+  }
+  return m;
+}
 
 function msg(e) { return String((e && e.message) || e); }
 function real(p) { try { return fs.realpathSync.native(p); } catch (_) { return path.resolve(p); } }
@@ -156,6 +182,16 @@ async function finishRoll(payload, deps) {
     const partial = R.some(r => r.partial) || partialDays.length > 0;
     const shootDate = typeof p.shootDate === 'string' && DAY_RE.test(p.shootDate) ? p.shootDate : '';
     const dayNo = str(p.dayNo, 8);
+    // One roll of an offload of several: its notification and eject wait for
+    // finishRun.
+    const runId = typeof p.runId === 'string' && RUN_ID_RE.test(p.runId) ? p.runId : '';
+    // A sound card split by recording date: the dates in the other rolls of
+    // the offload and the dates left on the card, for the roll report.
+    const split = p.split && typeof p.split === 'object' && Array.isArray(p.split.rolls) ? {
+      rolls: p.split.rolls.filter(x => x && typeof x.day === 'string' && DAY_RE.test(x.day) && typeof x.roll === 'string' && ROLL_RE.test(x.roll))
+        .slice(0, 400).map(x => ({ day: x.day, roll: x.roll })),
+      leftOnCard: (Array.isArray(p.split.leftOnCard) ? p.split.leftOnCard : []).filter(d => typeof d === 'string' && DAY_RE.test(d)).slice(0, 400),
+    } : null;
     if (!ROLL_RE.test(roll)) { err('Reports', 'the roll name "' + roll + '" cannot name a file'); return out; }
 
     // The destinations that wrote something, each checked against the run
@@ -216,7 +252,7 @@ async function finishRoll(payload, deps) {
         html = report.rollReportHtml(Object.assign({}, common, {
           startedAt, endedAt, source, results: R, destinations, states, verifies,
           verdict,
-          partial, partialDays: partialDays.length ? partialDays : null,
+          partial, partialDays: partialDays.length ? partialDays : null, split,
           skipped, skippedCount, autoStarted: !!p.autoStarted, note: str(p.note, 2000),
           manifest: isDir(path.join(main.rollDir, 'ascmhl')), csvName: nm.csv,
         }));
@@ -321,6 +357,16 @@ async function finishRoll(payload, deps) {
       }
     }
 
+    // An offload of several rolls: this roll as judged here, for finishRun,
+    // which says the whole offload once.
+    if (runId) {
+      const okN = states.filter(s => s === 'Verified' || s === 'Copied, not verified').length;
+      runRecord(runId).set(roll, { roll, dayNo, shootDate, verified: verdict.kind === 'verified' && allVerified,
+        copied: verdict.kind === 'copied' || (verdict.kind === 'verified' && allVerified), title: verdict.title || '', okN });
+      out.verified = verdict.kind === 'verified' && allVerified;
+      return out;
+    }
+
     // 6. The notification.
     if (typeof D.notify === 'function' && R.length) {
       try {
@@ -346,6 +392,63 @@ async function finishRoll(payload, deps) {
       }
     }
   } catch (e) { err('Finishing the roll', e); }
+  return out;
+}
+
+// ── An offload of several rolls ends ────────────────────────────────────────
+// The rolls are said in the plan's order; one finishRoll did not see is "not
+// started". "Verified" only when finishRoll judged every roll of the plan so.
+function pad2(n) { return String(n).padStart(2, '0'); }
+function dayWord(dayNo) { const n = parseInt(dayNo, 10); return Number.isFinite(n) && n > 0 ? 'Day' + pad2(n) : ''; }
+async function finishRun(payload, deps) {
+  const out = { notified: false, ejected: false, ejectError: null, verified: false, errors: [] };
+  const D = deps || {};
+  try {
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const runId = typeof p.runId === 'string' && RUN_ID_RE.test(p.runId) ? p.runId : '';
+    const plan = (Array.isArray(p.rolls) ? p.rolls : []).filter(x => x && typeof x.roll === 'string' && ROLL_RE.test(x.roll)).slice(0, 400);
+    if (!runId || !plan.length) { out.errors.push('Finishing the offload: no rolls'); return out; }
+    const seen = runs.get(runId) || new Map();
+    const rows = plan.map(x => ({ roll: x.roll, dayNo: str(x.dayNo, 8), shootDate: typeof x.shootDate === 'string' && DAY_RE.test(x.shootDate) ? x.shootDate : '', rec: seen.get(x.roll) || null }));
+    const n = rows.length;
+    const dates = new Set(rows.map(r => r.shootDate).filter(Boolean)).size || n;
+    const verified = rows.every(r => r.rec && r.rec.verified);
+    const copied = rows.every(r => r.rec && r.rec.copied);
+    const nVerified = rows.filter(r => r.rec && r.rec.verified).length;
+    out.verified = verified;
+    const project = str(p.project);
+    const rolls = n + (n === 1 ? ' roll' : ' rolls'), days = dates + (dates === 1 ? ' day' : ' days');
+    const okN = rows.reduce((m, r) => Math.min(m, r.rec ? r.rec.okN : 0), Infinity);
+    const span = (a, b) => (a === b ? a : a + ' to ' + b);
+    let title, tail;
+    if (verified || copied) {
+      title = rolls + ' on ' + days + (verified ? ', verified' : ', copied, not verified');
+      const dw = rows.map(r => dayWord(r.dayNo)).filter(Boolean);
+      tail = span(rows[0].roll, rows[n - 1].roll) + (dw.length ? ', ' + span(dw[0], dw[dw.length - 1]) : '') + '. '
+        + copyLine(Number.isFinite(okN) ? okN : 0, verified);
+    } else {
+      title = nVerified + ' of ' + rolls + ' verified';
+      tail = rows.map(r => r.roll + ' ' + (!r.rec ? 'not started' : r.rec.verified ? 'verified' : (r.rec.title || 'not verified').toLowerCase())).join(', ')
+        + '. Do not format this card.';
+    }
+    if (typeof D.notify === 'function') {
+      try { out.notified = D.notify({ title, body: (project ? project + '. ' : '') + tail }) !== false; }
+      catch (e) { out.errors.push('Notification: ' + msg(e)); }
+    }
+    // The eject, asked for and only after every copy of every roll was read back.
+    if (p.eject === true) {
+      const source = p.source && typeof p.source === 'object' ? { path: str(p.source.path, 4096) } : { path: '' };
+      if (!verified) out.ejectError = 'Not every roll was verified; the card stays in.';
+      else if (!/^\/Volumes\/[^/]+\/?$/.test(source.path)) out.ejectError = 'Not a card: ' + source.path;
+      else if (typeof D.eject === 'function') {
+        try {
+          const r = await D.eject(source.path);
+          out.ejected = !!(r && r.ok);
+          if (!out.ejected) out.ejectError = (r && r.error) || 'The card could not be ejected.';
+        } catch (e) { out.ejectError = msg(e); }
+      }
+    }
+  } catch (e) { out.errors.push('Finishing the offload: ' + msg(e)); }
   return out;
 }
 
@@ -413,7 +516,8 @@ function register(ipcMain, ctx) {
       printPdf: printPdfElectron, notify: notifyElectron, eject: ejectDiskutil,
     });
   });
+  ipcMain.handle('offload-finish-run', async (_, payload) => finishRun(payload, { notify: notifyElectron, eject: ejectDiskutil }));
   ipcMain.handle('open-report', async (_, p) => openReport(p, (f) => require('electron').shell.openPath(f)));
 }
 
-module.exports = { finishRoll, openReport, register, printPdfElectron, rootOf, destStateOf, skippedOf, fullWindowEntry, historyLocalOn, wasWritten: (p) => written.has(path.resolve(String(p))) };
+module.exports = { finishRoll, finishRun, openReport, register, printPdfElectron, rootOf, destStateOf, skippedOf, fullWindowEntry, historyLocalOn, wasWritten: (p) => written.has(path.resolve(String(p))) };

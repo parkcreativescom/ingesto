@@ -131,8 +131,9 @@ function destState(r, d, i) {
 // { name, path, bytes }, results, destinations: [{ role, name, path }],
 // states (one per result, offload-finish's destStateOf: 'Verified' only
 // after a read-back), verifies (the run's mode reads the copies back),
-// verdict: { kind, title, lead }, partial, partialDays, skipped, skippedCount,
-// autoStarted, note, manifest, csvName, fontUrl }
+// verdict: { kind, title, lead }, partial, partialDays, split ({ rolls: [{ day,
+// roll }], leftOnCard: [day] } for a sound card split by date), skipped,
+// skippedCount, autoStarted, note, manifest, csvName, fontUrl }
 function rollReportHtml(d) {
   const R = d.results || [];
   const r0 = R[0] || {};
@@ -148,7 +149,19 @@ function rollReportHtml(d) {
   }).join('');
   const fails = R.flatMap((r, i) => (r.errorList || []).map(e => ({ dest: ((d.destinations || [])[i] || {}).role || '', file: e.file || '', error: e.error || '' })));
   const notes = [];
-  if (d.partialDays && d.partialDays.length) notes.push(`<div class="note warn"><b>PARTIAL.</b> Only media recorded on ${h(d.partialDays.map(displayDate).join(', '))} was copied; media from other dates stayed on the card. Do not format the card from this result.</div>`);
+  // A roll of a sound card split by recording date (PLAN section 11): which
+  // date it holds and where the card's other dates are.
+  const sp = d.split && Array.isArray(d.split.rolls) ? d.split : { rolls: [] };
+  const others = sp.rolls.filter(x => x.roll !== d.roll);
+  const left = Array.isArray(sp.leftOnCard) ? sp.leftOnCard : [];
+  if (others.length || left.length) {
+    const mine = sp.rolls.find(x => x.roll === d.roll);
+    let t = `<b>PARTIAL.</b> This roll holds the media recorded on ${h(displayDate(mine ? mine.day : d.shootDate))}.`;
+    if (others.length) t += ` The card's other dates go to ${h(others.map(x => x.roll + ' (' + displayDate(x.day) + ')').join(', '))} of the same offload.`;
+    t += left.length ? ` Media from ${h(left.map(displayDate).join(', '))} stayed on the card. Do not format the card from this result.`
+      : ' Format the card only when every roll of this offload is verified.';
+    notes.push(`<div class="note warn">${t}</div>`);
+  } else if (d.partialDays && d.partialDays.length) notes.push(`<div class="note warn"><b>PARTIAL.</b> Only media recorded on ${h(d.partialDays.map(displayDate).join(', '))} was copied; media from other dates stayed on the card. Do not format the card from this result.</div>`);
   else if (d.partial) notes.push('<div class="note warn"><b>PARTIAL.</b> Media from dates that were not ticked stayed on the card. Do not format the card from this result.</div>');
   if (fails.length) notes.push(`<div class="note bad"><b>Do not format this card.</b> ${fails.length} file${fails.length === 1 ? '' : 's'} failed; listed below.</div>`);
   if (d.verdict && d.verdict.kind === 'verified' && R.length === 1 && destState(R[0], d, 0) === 'Verified') notes.push('<div class="note">One verified copy. Make a second copy before formatting the card; Netflix asks for three before a card is wiped.</div>');

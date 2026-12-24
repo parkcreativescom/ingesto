@@ -29,6 +29,7 @@
 
 const fs   = require('fs');
 const path = require('path');
+const recorder = require('./recorder-detect');   // Offload: which sound recorder (PLAN section 11)
 
 // Utility: safe existsSync
 function has(root, sub) {
@@ -782,6 +783,7 @@ const DETECTORS = [
   detectTascam,         // SOUND/ + UTILITY/ + dr-xxx.sys signature
   detectPicoMic,        // PicoRecorder/ folder or fw_rec*.par at root
   detectZoom,           // ZOOM####_BU/LR/TrN.WAV at root
+  recorder.detectRecorderLayout,   // Offload: Sound Devices, Rode, Zoom, Tascam by their folders
   detectRED,
   detectARRI,
   detectPanasonic,
@@ -791,6 +793,7 @@ const DETECTORS = [
   detectSonyAVCHD,
   detectZCAM,           // Z###C####_… MOV at root or DCIM (before generic)
   detectGenericDCIM,    // Nikon/Fuji/Phantom/Sony stills fallback
+  recorder.detectSoundOnly,        // Offload: a card of sound and nothing else, after every camera
 ];
 
 function detectCamera(rootPath) {

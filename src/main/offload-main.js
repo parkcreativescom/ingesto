@@ -26,7 +26,7 @@ const { getMountedVolumes } = require('./volumes');
 const { detectCamera } = require('./camera-detect');
 const { MODE, modeVerifiesContents } = require('../shared/modes');
 const { overallProgress } = require('../shared/offload-run');
-const { cardDays } = require('./card-days');
+const { cardDays, cardPrint, cardFileList } = require('./card-days');
 
 let ctx = { createWindow: () => {}, getMainWindow: () => null, sendUI: () => {} };
 let run = null;   // the ingest in progress: { plan, state, pct }
@@ -54,7 +54,12 @@ function init(c) {
   ipcMain.handle('offload-prefs-save', async (_, p) => withDefaults(offloadPrefs.save(userData(), p)));
 
   // -- card days (phase 3) --
-  ipcMain.handle('card-days', (_, p, rollover) => cardDays(String(p), Number(rollover) || 0));
+  // Offload: the card's dates, and a print of the card that tells another card of the same names apart.
+  ipcMain.handle('card-days', async (_, p, rollover) => {
+    // One walk of the card, for the dates and for the print.
+    const hour = Number(rollover) || 0, list = cardFileList(String(p), hour);
+    const r = cardDays(String(p), hour, list); r.print = await cardPrint(String(p), hour, list); return r;
+  });
 
 
   // -- rolls (phase 4) --

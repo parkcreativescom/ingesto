@@ -290,6 +290,71 @@ let keys = [];
   ok(treeState(card) === cardBefore, 'the card is untouched: same files, sizes and dates, nothing added');
 }
 
+console.log('\ntwo look-alike transmitters: same name, size and date, other bytes (review C1)');
+{
+  // Two Rode transmitters write 00001_Wireless PRO.WAV, and the same size and
+  // end second are possible. A recording of the second must never be called
+  // offloaded because the first was.
+  const WAVNAME = '00001_Wireless PRO.WAV', SIZE = 200000, TT = new Date(2026, 11, 6, 11, 0, 0);
+  const tx = (name, flipAt) => {
+    const dir = H.card(H.fresh(name), { [WAVNAME]: SIZE });
+    if (flipAt != null) { const b = fs.readFileSync(path.join(dir, WAVNAME)); b[flipAt] ^= 0xFF; fs.writeFileSync(path.join(dir, WAVNAME), b); }
+    at(path.join(dir, WAVNAME), TT);
+    return dir;
+  };
+  const txA = tx('tx-a'), txB = tx('tx-b', 100000);
+  const SND = Object.assign({}, PRO, { folderTemplate: '{shootdate}_Day{day}/Sound_Media/{roll}' });
+  const PX = path.join(MAIN, 'TX'), PXB = path.join(BACKUP, 'TX');
+  fs.mkdirSync(PX); fs.mkdirSync(PXB);
+  const run = (cardDir, rollNo) => call('start-copy', {
+    sources: [{ name: 'S', path: cardDir, shootDate: '20261206', dayNo: 1, camLetter: 'S', rollNo }],
+    destinations: [{ name: 'Main', path: PX }, { name: 'Backup', path: PXB }], options: SND });
+  ok(fs.statSync(path.join(txA, WAVNAME)).size === fs.statSync(path.join(txB, WAVNAME)).size
+     && Math.floor(fs.statSync(path.join(txA, WAVNAME)).mtimeMs / 1000) === Math.floor(fs.statSync(path.join(txB, WAVNAME)).mtimeMs / 1000)
+     && !fs.readFileSync(path.join(txA, WAVNAME)).equals(fs.readFileSync(path.join(txB, WAVNAME))), 'the two cards: one name, one size, one second, other bytes');
+  const rA = await run(txA, 1);
+  ok(rA.every(r => r.success), 'the first transmitter is offloaded as S001 on both drives');
+  const a1 = await P.cardVsProject([PX, PXB], txA, 4), b1 = await P.cardVsProject([PX, PXB], txB, 4);
+  ok(a1.totalIngested === 1 && JSON.stringify(a1.perDay['2026-12-06'].rolls.map(r => r.roll)) === '["S001"]', 'the first is offloaded, in S001');
+  ok(b1.totalMedia === 1 && b1.totalIngested === 0 && b1.totalOnSomeDrives === 0 && b1.perDay['2026-12-06'].rolls.length === 0 && Object.values(b1.skipKeysByDay).flat().length === 0,
+     'the second is not: its date stays ticked, no skip key, no roll named (' + b1.totalIngested + ')');
+  const rB = await run(txB, 2);
+  ok(rB.every(r => r.success), 'the second gets its own roll, S002');
+  const a2 = await P.cardVsProject([PX, PXB], txA, 4), b2 = await P.cardVsProject([PX, PXB], txB, 4);
+  ok(JSON.stringify(a2.perDay['2026-12-06'].rolls.map(r => r.roll)) === '["S001"]' && a2.totalIngested === 1, 'now the first names S001 only');
+  ok(JSON.stringify(b2.perDay['2026-12-06'].rolls.map(r => r.roll)) === '["S002"]' && b2.totalIngested === 1, 'and the second names S002 only (' + JSON.stringify(b2.perDay['2026-12-06'].rolls) + ')');
+  // A roll on one drive only is a copy of the card there and not here: one drive's roll is bad, the other's is not.
+  const copyB = path.join(PXB, '20261206_Day01', 'Sound_Media', 'S002', WAVNAME);
+  const goodB = fs.readFileSync(copyB), badB = Buffer.from(goodB); badB[100000] ^= 0xFF;
+  const stB = fs.statSync(copyB);
+  fs.writeFileSync(copyB, badB); fs.utimesSync(copyB, stB.atime, stB.mtime);
+  const b3 = await P.cardVsProject([PX, PXB], txB, 4);
+  ok(b3.totalIngested === 0 && b3.totalOnSomeDrives === 1, 'a copy on the backup drive that differs from the card: not offloaded for a run to both drives (' + b3.totalIngested + ')');
+  const b3main = await P.cardVsProject([PX], txB, 4);
+  ok(b3main.totalIngested === 1, 'and still offloaded for a run to the drive whose copy is good');
+  fs.writeFileSync(copyB, goodB); fs.utimesSync(copyB, stB.atime, stB.mtime);
+  // A copy that cannot be read counts as not offloaded.
+  if (process.getuid && process.getuid() === 0) { console.log('  skip a copy that cannot be read (running as root, chmod does not stop it)'); }
+  else {
+    const copyA = path.join(PX, '20261206_Day01', 'Sound_Media', 'S001', WAVNAME);
+    fs.chmodSync(copyA, 0);
+    const a3 = await P.cardVsProject([PX, PXB], txA, 4);
+    fs.chmodSync(copyA, 0o644);
+    ok(a3.totalIngested === 0 && a3.totalOnSomeDrives === 1 && a3.perDay['2026-12-06'].rolls.length === 0, 'a copy that cannot be read counts as not offloaded (' + a3.totalIngested + ')');
+    const a4 = await P.cardVsProject([PX, PXB], txA, 4);
+    ok(a4.totalIngested === 1, 'readable again: offloaded again');
+  }
+  // A camera card is as before: a real copy counts.
+  const camAgain = await P.cardVsProject([PROJ, PROJ_B], card, 4);
+  ok(camAgain.totalIngested === 4, 'a camera card offloaded earlier: all four files, as before');
+  // Small files (whole file) and files that vanished.
+  const tiny = H.card(H.fresh('tx-tiny'), { 'T.WAV': 100 }); at(path.join(tiny, 'T.WAV'), TT);
+  const tiny2 = H.card(H.fresh('tx-tiny2'), { 'T.WAV': 100 }); { const b = fs.readFileSync(path.join(tiny2, 'T.WAV')); b[50] ^= 1; fs.writeFileSync(path.join(tiny2, 'T.WAV'), b); } at(path.join(tiny2, 'T.WAV'), TT);
+  await call('start-copy', { sources: [{ name: 'S', path: tiny, shootDate: '20261206', dayNo: 1, camLetter: 'S', rollNo: 3 }],
+    destinations: [{ name: 'Main', path: PX }, { name: 'Backup', path: PXB }], options: SND });
+  ok((await P.cardVsProject([PX, PXB], tiny, 4)).totalIngested === 1 && (await P.cardVsProject([PX, PXB], tiny2, 4)).totalIngested === 0, 'a file under 48 KB is compared whole');
+}
+
 console.log('\nmanifests: escaped paths, entries without a date');
 {
   const roll = H.fresh('mhl-roll');

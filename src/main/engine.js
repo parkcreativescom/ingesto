@@ -403,6 +403,7 @@ async function scanCard(run) {
   // still opens in the camera's own tools. Such a roll is PARTIAL (see notes).
   const DF = offloadEngine.dayFilterOf(options);
   run.excludedByDay = 0;
+  run.mediaDays = DF && DF.nonMediaByDay ? [] : null;   // Offload: a sound roll per date (offload-engine keepOwnDays)
   const allFiles=[], allDirs=[], skippedRels=[];
   // What the OS puts on a volume by itself is never footage. The same list as
   // the card inspection (sentinel.js) and the destination guard
@@ -453,6 +454,7 @@ async function scanCard(run) {
           const s = sr.v;
           const rel = path.relative(source.path, full).replace(/\\/g, '/');
           run.seenFiles++;
+          if (run.mediaDays && isMediaFile(e.name)) run.mediaDays.push({ rel, media: true, day: dayOf(s.mtimeMs, DF.rollover) });   // Offload: every media file's date, kept or not
           if (onlyRel && !onlyRel.has(rel)) continue;
           if (skipKeys.size) {
             const key = `${rel}|${s.size}|${Math.floor(s.mtimeMs/1000)}`;
@@ -483,6 +485,8 @@ async function scanCard(run) {
       } catch(e) { scanFail(full, e, 'entry'); }
     }
   })(source.path);
+  if (run.mediaDays) offloadEngine.keepOwnDays(run, DF, allFiles, allDirs, source.path);   // Offload: other dates' sidecars and folders stay out
+  { const why = offloadEngine.mediaCountRefusal(run, DF, scanErrors); if (why) return abort('OF-E2', why, { card: source.name }); }   // Offload: fewer media files of this date than the panel read
   run.totalFiles = allFiles.length;
   run.clips = countClips(allFiles.map(f => f.rel));   // of the files this run takes
 
@@ -596,11 +600,7 @@ async function scanCard(run) {
   }
   // Offload: a roll that left media on the card says so on every destination,
   // so nobody formats the card from this result.
-  if (run.excludedByDay > 0) for (const r of R) {
-    (r.notes || (r.notes = [])).push({ code: 'OF-1',
-      text: `PARTIAL: ${run.excludedByDay} media file${run.excludedByDay > 1 ? 's' : ''} left on the card by date selection.`,
-      detail: 'Do not format the card from this result.' });
-  }
+  if (run.excludedByDay > 0) for (const r of R) (r.notes || (r.notes = [])).push(offloadEngine.partialNote(run));
   Object.assign(run, { onlyRel, FF, ffReorg, allFiles, allDirs, skippedRels, scanErrors });
   return null;
 }
