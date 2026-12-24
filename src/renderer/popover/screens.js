@@ -102,7 +102,7 @@ function renderSetup() {
   const items = [protocolLabel(su.card),
     f ? f.files + (f.files === 1 ? ' file' : ' files') : '',
     fmtBytes(f ? f.bytes : (su.card.usedSize || su.card.totalSize)),
-    f && Number.isFinite(f.clips) ? f.clips + (f.clips === 1 ? ' clip' : ' clips') : '',
+    clipsWord(f, su.media),
     cameraLabel(su.card.camera)];
   for (const t of items.filter(Boolean)) facts.appendChild(el('span', null, t));
 
@@ -158,9 +158,18 @@ function renderSetup() {
   show('su-only-new-row', someIngested);
   $('su-only-new').checked = !!su.onlyNew;
 
-  // Slate
+  // Slate. A sound card with several dates ticked: a row per roll instead
+  // of the one roll, its date and its Shooting Day in the row.
+  const split = isSplit(su);
+  show('su-slate-roll', !split);
+  show('su-rolls', split);
+  show('su-date-cell', !split);
+  show('su-day-cell', !split);
+  setText('su-rollno-label', split ? 'First roll number' : 'Roll number');
+  const rows = split ? rollsOf(su) : [];
+  if (split) renderRollRows(rows, S);
   setText('su-roll', rollName(su) || '-');
-  setText('su-roll-src', su.rollSource === 'A' ? 'From the card name ' + su.reel + ' (A)' : 'Next roll for this camera in the project (M)');
+  setText('su-roll-src', rollSourceText(su));
   setText('su-date-text', su.fileUnder ? S.displayDay(su.fileUnder) : '-');
   setText('su-day', 'Day' + String(su.dayNo).padStart(2, '0'));
   for (const b of document.querySelectorAll('.seg-btn')) b.setAttribute('aria-checked', String(b.dataset.media === su.media));
@@ -169,8 +178,13 @@ function renderSetup() {
   setText('su-rollno', String(su.rollNo).padStart(3, '0'));
   const warns = [];
   const today = S.dayOf(Date.now(), P.prefs.rolloverHour);
-  if (su.fileUnder && su.fileUnder !== today) warns.push('Shooting Date is not today.');
-  if (su.dayConflict) warns.push('Day' + String(su.dayNo).padStart(2, '0') + ' is already used for another date in this project.');
+  if (split) {
+    // Each row is its own date: only a Shooting Day two dates share is said.
+    if (dayConflictText(rows)) warns.push(dayConflictText(rows));
+  } else {
+    if (su.fileUnder && su.fileUnder !== today) warns.push('Shooting Date is not today.');
+    if (su.dayConflict) warns.push('Day' + String(su.dayNo).padStart(2, '0') + ' is already used for another date in this project.');
+  }
   setText('su-date-warn', warns.join(' '));
   show('su-date-warn', warns.length > 0);
 
@@ -178,18 +192,58 @@ function renderSetup() {
   const dests = $('su-dests'); dests.textContent = '';
   if (!P.prefs.projectsRoot) dests.appendChild(el('div', 'hint', 'No projects folder yet. Choose one in Settings.'));
   else {
+    // Several rolls: the first and the last folder.
+    const sp = splitPreview(su, P.prefs);
     for (const d of destPreview(su, P.prefs)) {
       const row = el('div', 'dest');
       row.appendChild(el('div', 'dest-role', d.role));
       const p = el('div', 'path');
       p.appendChild(document.createTextNode(d.root.replace(/\/+$/, '') + '/' + d.project + '/'));
-      p.appendChild(el('b', null, d.rel));
-      row.appendChild(p);
+      if (sp) {
+        row.appendChild(p);
+        const q = el('div', 'path');
+        q.appendChild(document.createTextNode(sp.count + ' rolls: '));
+        q.appendChild(el('b', null, sp.first));
+        q.appendChild(document.createTextNode(' to '));
+        q.appendChild(el('b', null, sp.last));
+        row.appendChild(q);
+      } else {
+        p.appendChild(el('b', null, d.rel));
+        row.appendChild(p);
+      }
       dests.appendChild(row);
     }
     if (!P.prefs.backupRoot) dests.appendChild(el('div', 'hint', 'No backup destination set. Two copies before formatting is the norm.'));
   }
   renderStartButton();
+}
+
+// The rows of a split: date, Shooting Day with its stepper, roll name. The
+// steppers are bound once on the list (bindings.js, #su-roll-list).
+function renderRollRows(rows, S) {
+  const ol = $('su-roll-list');
+  const had = ol.contains(document.activeElement) ? document.activeElement : null;
+  const keep = had ? { day: had.dataset.day, d: had.dataset.d } : null;
+  ol.textContent = '';
+  for (const r of rows) {
+    const li = el('li', 'roll-row' + (r.dayConflict ? ' conflict' : ''));
+    const when = S.displayDay(r.day);
+    li.appendChild(el('span', 'rr-date', when));
+    const st = el('div', 'stepper');
+    for (const [d, t, what] of [['-1', '\u2212', 'Lower'], ['1', '+', 'Higher']]) {
+      const b = el('button', 'step', t);
+      b.type = 'button'; b.dataset.day = r.day; b.dataset.d = d;
+      b.setAttribute('aria-label', what + ' Shooting Day for ' + when);
+      if (d === '1') st.appendChild(el('span', 'step-val', dayLabel(r.dayNo)));
+      st.appendChild(b);
+    }
+    li.appendChild(st);
+    li.appendChild(el('span', 'rr-roll', r.roll));
+    ol.appendChild(li);
+  }
+  // Drawn again under a click: the focus stays on the button pressed.
+  if (keep) { const b = ol.querySelector('button[data-day="' + keep.day + '"][data-d="' + keep.d + '"]'); if (b) b.focus(); }
+  setText('su-rolls-src', 'Numbered from the next sound roll in the project (M).');
 }
 
 function renderStartButton() {
@@ -200,6 +254,7 @@ function renderStartButton() {
   // The size of what is ticked, not of the card (bp 2026-12-07).
   const bytes = su.ticked.length ? selectionBytes(su) : 0;
   go.textContent = su.countdown > 0 ? 'Starting in ' + su.countdown + ' s' : 'Offload ' + (bytes ? fmtBytes(bytes) : '');
+  setText('su-go-sub', splitLine(su));
   setText('su-close', su.countdown > 0 ? 'Cancel' : 'Close');
   setText('su-reason', why[0] || '');
 }
@@ -207,8 +262,11 @@ function renderStartButton() {
 // ── Running ─────────────────────────────────────────────────────────────────
 function renderRunning(d) {
   const run = P.run; if (!run) return;
-  setText('rn-roll', rollName(run.su));
-  if (!d) { setText('rn-phase', 'Starting'); return; }
+  const cur = run.rolls[run.i] || run.rolls[0];
+  setText('rn-roll', cur.roll);
+  // Several rolls: which one, its date and its day.
+  setText('rn-step', run.rolls.length > 1 ? 'Roll ' + (run.i + 1) + ' of ' + run.rolls.length + ', ' + window.OffloadShared.displayDay(cur.day) + ', ' + dayLabel(cur.dayNo) : '');
+  if (!d) { setText('rn-phase', run.writing ? 'Writing the reports' : 'Starting'); return; }
   const reread = d.phase === 'verify' && d.pass === 'source';
   const verify = d.phase === 'verify' && !reread;
   const n = run.plan.destinations;
@@ -236,6 +294,15 @@ function renderDone() {
   const dn = P.done; if (!dn) return;
   const s = dn.summary;
   setText('dn-roll', s.roll);
+  $('dn-roll').classList.toggle('range', !!dn.multi);
+  const rb = resumeButton(dn, P.cards.some(c => c.path === dn.cardPath), P.busy);
+  const resumable = rb.shown;
+  show('dn-resume', resumable);
+  $('dn-resume').disabled = rb.disabled;
+  $('dn-resume').title = rb.title;
+  $('dn-done').className = 'btn ' + (resumable ? 'btn-quiet' : 'btn-primary');
+  if (dn.multi) { renderDoneRun(dn); return; }
+  show('dn-rolls', false);
   const v = $('dn-verdict'); v.textContent = s.title; v.className = 'verdict ' + s.kind;
   setText('dn-lead', s.lead);
   const ul = $('dn-lines'); ul.textContent = '';
@@ -244,11 +311,64 @@ function renderDone() {
   if (fin.errors && fin.errors.length) for (const t of fin.errors) ul.appendChild(el('li', 'partial', t));
   if (fin.notes && fin.notes.length) for (const t of fin.notes) ul.appendChild(el('li', null, t));
   if (fin.ejected) ul.appendChild(el('li', null, 'The card was ejected.'));
+  if (dn.resume && dn.resume.why) ul.appendChild(el('li', 'partial', dn.resume.why));
+  { const note = resumeNote(dn, P.cards.some(c => c.path === dn.cardPath)); if (note) ul.appendChild(el('li', null, note)); }
+  if (dn.halt) ul.appendChild(el('li', 'partial', dn.halt));
   setText('dn-copies', s.copies);
   const wrote = dn.results.some(r => r && !r.refused && r.destPath);
   show('dn-finder', wrote);
   show('dn-report', !!(fin.reports && (fin.reports.rollPdf || fin.reports.rollHtml)));
   show('dn-eject', !fin.ejected && P.cards.some(c => c.path === dn.cardPath));
+}
+
+// The done screen of an offload of several rolls: a row per roll (date, Day,
+// roll, files, size, copies, state), the copy count once.
+function renderDoneRun(dn) {
+  const s = dn.summary;
+  const S = window.OffloadShared;
+  const v = $('dn-verdict'); v.textContent = s.title; v.className = 'verdict ' + s.kind;
+  setText('dn-lead', s.lead);
+  const ol = $('dn-rolls'); ol.textContent = '';
+  s.rows.forEach((r, i) => {
+    const li = el('li', null);
+    const top = el('div', 'dr-top');
+    top.appendChild(el('span', 'dr-roll', r.roll));
+    top.appendChild(el('span', 'dr-when', S.displayDay(r.day) + ', ' + dayLabel(r.dayNo)));
+    top.appendChild(el('span', 'dr-state ' + r.kind, r.state));
+    li.appendChild(top);
+    const ran = r.kind !== 'none' && r.kind !== 'refused';
+    if (ran) {
+      const sub = el('div', 'dr-sub');
+      sub.appendChild(el('span', 'dr-facts', r.files + (r.files === 1 ? ' file, ' : ' files, ') + fmtBytes(r.bytes) + ', '
+        + copiesWord(r.copies)));
+      const f = (dn.finishes || {})[i];
+      if (f && f.reports && (f.reports.rollPdf || f.reports.rollHtml)) {
+        const b = el('button', 'link-btn', 'Report'); b.type = 'button'; b.dataset.i = String(i);
+        b.setAttribute('aria-label', 'Report of ' + r.roll);
+        sub.appendChild(b);
+      }
+      li.appendChild(sub);
+    }
+    ol.appendChild(li);
+  });
+  show('dn-rolls', true);
+  const ul = $('dn-lines'); ul.textContent = '';
+  for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial' : null, t));
+  if (dn.resume && dn.resume.why) ul.appendChild(el('li', 'partial', dn.resume.why));
+  { const note = resumeNote(dn, P.cards.some(c => c.path === dn.cardPath)); if (note) ul.appendChild(el('li', null, note)); }
+  const notes = new Set();
+  for (const f of Object.values(dn.finishes || {})) {
+    for (const t of (f && f.errors) || []) ul.appendChild(el('li', 'partial', t));
+    for (const t of (f && f.notes) || []) notes.add(t);
+  }
+  for (const t of notes) ul.appendChild(el('li', null, t));
+  const rf = dn.runFinish || {};
+  if (rf.ejected) ul.appendChild(el('li', null, 'The card was ejected.'));
+  setText('dn-copies', s.copies);
+  const wrote = Object.values(dn.run.outcome || {}).some(R => (R || []).some(r => r && !r.refused && r.destPath));
+  show('dn-finder', wrote);
+  show('dn-report', false);
+  show('dn-eject', !rf.ejected && P.cards.some(c => c.path === dn.cardPath));
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────

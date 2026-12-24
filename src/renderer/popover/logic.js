@@ -36,6 +36,39 @@ function protocolLabel(v) {
   return v && v.fsType === 'sdcard' ? 'SD card' : v && v.fsType === 'usb' ? 'USB' : v && v.fsType === 'ssd' ? 'SSD' : 'Disk';
 }
 const pad3 = n => String(Math.max(0, Number(n) || 0)).padStart(3, '0');
+// "no complete copy" for a roll with none, in the done list.
+function copiesWord(n) { return n === 1 ? '1 copy' : n > 0 ? n + ' copies' : 'no complete copy'; }
+// The clip count of a card's facts; a sound card with none leaves it out.
+function clipsWord(facts, media) {
+  if (!facts || !Number.isFinite(facts.clips)) return '';
+  if (media === 'sound' && !facts.clips) return '';
+  return facts.clips + (facts.clips === 1 ? ' clip' : ' clips');
+}
+// Where the roll number came from, under it.
+function rollSourceText(su) {
+  if (su.rollSource === 'A') return 'From the card name ' + su.reel + ' (A)';
+  return su.media === 'sound' ? 'Next sound roll in the project (M)' : 'Next roll for this camera in the project (M)';
+}
+// The Shooting Days two dates share, said once: "Day01, Day02 and Day03 are
+// already used for other dates." / "Day03 is already used for another date."
+function dayConflictText(rows) {
+  const nums = [...new Set((rows || []).filter(r => r.dayConflict).map(r => r.dayNo))];
+  if (!nums.length) return '';
+  const names = nums.map(dayLabel);
+  if (names.length === 1) return names[0] + ' is already used for another date.';
+  return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + ' are already used for other dates.';
+}
+// Under the list of a stopped offload that can be resumed.
+const RESUME_NOTE = 'Resume copies the rest. It is offered here until you press Done.';
+const BACK_NOTE = 'Put the card back to resume. It is offered here until you press Done.';
+const RETRY_NOTE = 'To try again, set up the card once more: dates already offloaded come up unticked.';
+// The line under a stopped result: what Resume does while its card is in the
+// slot, or what to do when the card was pulled (the button is hidden then).
+// '' when the result offers no Resume. Both done screens use it.
+function resumeNote(dn, cardMounted) {
+  if (!holdsResume(dn)) return '';
+  return cardMounted ? RESUME_NOTE : BACK_NOTE;
+}
 function rollName(su) {
   const L = su.media === 'sound' ? 'S' : su.letter;
   return L && su.rollNo > 0 ? L + pad3(su.rollNo) : '';
@@ -118,12 +151,21 @@ function joinPath(...parts) { return parts.filter(Boolean).map((p, i) => i ? Str
 // less what "Copy only what is new" skips. The engine applies the same day
 // filter (engine.js, dayFilter), so this is what lands on each destination.
 // The card not read yet: the whole card (facts), the safe side.
+// A sound card (PLAN section 11): each ticked date is a roll with its media,
+// the files of its own folders (side), and the files every roll gets
+// (shared), so the shared ones count once per roll.
 function selectionBytes(su) {
   const d = su && su.days;
   if (!d || !Array.isArray(d.days)) return su && su.facts ? Number(su.facts.bytes) || 0 : 0;
   const on = new Set(su.ticked || []);
-  let b = (d.nonMedia && Number(d.nonMedia.bytes)) || 0;
-  for (const x of d.days) if (on.has(x.day)) b += Number(x.bytes) || 0;
+  let b = 0;
+  if (su.media === 'sound' && d.shared) {
+    b = on.size * (Number(d.shared.bytes) || 0);
+    for (const x of d.days) if (on.has(x.day)) b += (Number(x.bytes) || 0) + ((x.side && Number(x.side.bytes)) || 0);
+  } else {
+    b = (d.nonMedia && Number(d.nonMedia.bytes)) || 0;
+    for (const x of d.days) if (on.has(x.day)) b += Number(x.bytes) || 0;
+  }
   if (su.onlyNew && su.check && su.check.skipKeysByDay) {
     // A key is 'rel|size|mtimeSec'; the name may hold '|', the last two fields do not.
     for (const day of on) for (const k of su.check.skipKeysByDay[day] || []) {
@@ -151,7 +193,7 @@ function startReasons(su, prefs, extra) {
   if (!tpl || !S.templateSegments || !(S.templateHasCardToken ? S.templateHasCardToken(tpl) : /\{roll\}|\{counter\}/.test(tpl))) why.push('The roll folder template in Settings needs {roll} in its last level.');
   if (prefs.backupRoot && prefs.projectsRoot && prefs.backupRoot.replace(/\/+$/, '') === prefs.projectsRoot.replace(/\/+$/, '')) why.push('The backup destination is the same folder as the main one.');
   if (x.cardGone) why.push('The card is no longer mounted.');
-  if (x.collision) why.push(rollName(su) + ' already exists in ' + x.collision.folder + '. Pick another roll number.');
+  if (x.collision) why.push((x.collision.letter && x.collision.n ? x.collision.letter + pad3(x.collision.n) : rollName(su)) + ' already exists in ' + x.collision.folder + '. Pick another roll number.');
   if (x.destMissing) why.push(x.destMissing + ' is not reachable. Is the drive connected?');
   return why;
 }
@@ -177,9 +219,281 @@ function startPayload(su, prefs, extra) {
       appName: 'Offload', appVersion: x.appVersion || '', autoStarted: !!x.autoStarted,
     },
   };
-  if (filtered) options.dayFilter = { days: su.ticked.slice(), rolloverHour: prefs.rolloverHour };
+  if (filtered) options.dayFilter = { days: su.ticked.slice(), rolloverHour: readHour(su, prefs) };
   if (su.onlyNew && Array.isArray(x.skipKeys) && x.skipKeys.length) options.skipKeys = x.skipKeys.slice();
   return { sources: [src], destinations, options };
+}
+
+// ── A sound card: one roll per recording date (PLAN section 11) ────────────
+// More than one date ticked on a sound card: the offload is one roll per
+// date, copied one after another. One date ticked: one roll, as before.
+function isSplit(su) { return !!su && su.media === 'sound' && Array.isArray(su.ticked) && su.ticked.length > 1; }
+const pad2 = n => String(n).padStart(2, '0');
+function dayLabel(n) { return 'Day' + pad2(n); }
+
+// The rolls of the offload, in date order: [{ day, shootDate, dayNo,
+// dayConflict, rollNo, roll }]. One roll: the setup's own fields. A split:
+// each ticked date with its Shooting Day, the project's number for that date
+// or else the next free one, given in date order so that a second new date
+// follows the first (nextDayNumber, as for one roll); a number the operator
+// set for a date (su.dayFor) stays. Roll numbers count up from the first
+// (su.rollNo). A Shooting Day another date already has is a conflict, as
+// for one roll.
+function rollsOf(su) {
+  const S = SH();
+  if (!isSplit(su)) return [{ day: su.fileUnder, shootDate: S.compactDay(su.fileUnder), dayNo: su.dayNo, dayConflict: !!su.dayConflict, rollNo: su.rollNo, roll: rollName(su) }];
+  const days = Object.assign({}, (su.state && su.state.days) || {});
+  const given = su.dayFor || {};
+  const rows = su.ticked.slice().sort().map((day, i) => {
+    const n = given[day] > 0 ? given[day] : S.nextDayNumber(days, day).n;
+    days[day] = n;
+    const rollNo = (Number(su.rollNo) || 0) + i;
+    return { day, shootDate: S.compactDay(day), dayNo: n, dayConflict: false, rollNo, roll: 'S' + pad3(rollNo) };
+  });
+  for (const r of rows) r.dayConflict = Object.entries(days).some(([k, m]) => m === r.dayNo && k !== r.day);
+  return rows;
+}
+// The dates of the card that are not ticked: they stay on it.
+function leftOnCard(su) {
+  const on = new Set(su.ticked || []);
+  return (su.allDays || []).map(d => (typeof d === 'string' ? d : d.day)).filter(d => d && !on.has(d)).sort();
+}
+// How many media files the card had on a date when the panel read it, or
+// undefined when that is not known. The engine refuses a sound roll that finds
+// fewer (offload-engine.js mediaCountRefusal).
+function mediaFilesOn(su, day) {
+  const list = (su.days && Array.isArray(su.days.days)) ? su.days.days : [];
+  const d = list.find(x => x && x.day === day);
+  return d && Number.isInteger(d.mediaFiles) && d.mediaFiles >= 0 ? d.mediaFiles : undefined;
+}
+// The engine's request for each roll: [{ roll, day, dayNo, payload }].
+// A split roll takes its date's media, the files of its own folders and the
+// files every roll gets (dayFilter.nonMediaByDay), and says in its manifest
+// where the other dates went (offload.split). A sound roll of one date out
+// of several does the same. A camera roll is unchanged.
+function rollPayloads(su, prefs, extra) {
+  const x = extra || {};
+  const rows = rollsOf(su);
+  const left = leftOnCard(su);
+  const sound = su.media === 'sound';
+  const split = sound && (rows.length > 1 || left.length > 0) ? { rolls: rows.map(r => ({ day: isSplit(su) ? r.day : su.ticked[0], roll: r.roll })), leftOnCard: left } : null;
+  const byDay = (x.skipKeysByDay && typeof x.skipKeysByDay === 'object') ? x.skipKeysByDay : null;
+  return rows.map((r) => {
+    if (!isSplit(su)) {
+      const one = startPayload(su, prefs, x);
+      if (split && one.options.dayFilter) {
+        one.options.dayFilter.nonMediaByDay = true; one.options.offload.split = split;
+        const n = mediaFilesOn(su, su.ticked[0]); if (n !== undefined) one.options.dayFilter.mediaFiles = n;
+      }
+      return { roll: r.roll, day: r.day, dayNo: r.dayNo, payload: one };
+    }
+    const keys = su.onlyNew && byDay ? (byDay[r.day] || []) : [];
+    const p = startPayload(Object.assign({}, su, { fileUnder: r.day, dayNo: r.dayNo, rollNo: r.rollNo, ticked: [r.day] }), prefs,
+      Object.assign({}, x, { skipKeys: keys }));
+    p.options.dayFilter = { days: [r.day], rolloverHour: readHour(su, prefs), nonMediaByDay: true };
+    const n = mediaFilesOn(su, r.day); if (n !== undefined) p.options.dayFilter.mediaFiles = n;
+    p.options.offload.split = split;
+    return { roll: r.roll, day: r.day, dayNo: r.dayNo, payload: p };
+  });
+}
+// The destination line of a split: "3 rolls: <first folder> to <last folder>".
+// { count, first, last, text }, or null for one roll.
+function splitPreview(su, prefs, now) {
+  if (!isSplit(su)) return null;
+  const S = SH();
+  const rows = rollsOf(su);
+  const rel = (r) => S.buildFolderSegments(templateFor(su, prefs), sourceFor(Object.assign({}, su, { fileUnder: r.day, dayNo: r.dayNo, rollNo: r.rollNo }), prefs), now || new Date()).join('/');
+  const first = rel(rows[0]), last = rel(rows[rows.length - 1]);
+  return { count: rows.length, first, last, text: rows.length + ' rolls: ' + first + ' to ' + last };
+}
+// Under the Offload button of a split: "3 rolls on 3 days".
+function splitLine(su) {
+  if (!isSplit(su)) return '';
+  const n = su.ticked.length;
+  return n + ' rolls on ' + n + ' days';
+}
+
+// ── Running the rolls, one after another (PLAN section 8: one job at a time) ─
+// rolls: rollPayloads(); from: the roll to start with; api: { start(i,
+// payload) -> results, finish(i, results), stopped() -> true once Stop was
+// confirmed, sameCard() -> true while the card in the slot is the one the
+// offload began with }. Each roll is one ordinary engine run. A stopped roll
+// ends the offload: the rolls after it are not started. A failed or refused
+// roll does not: each date is its own roll. Returns { done: [{ i, results }],
+// next, halt }: next is the roll a resume starts with (the stopped one, or the
+// first not started), -1 when every roll ran; halt says why the offload ended
+// when it was not a stop: { i, kind: 'card' | 'refused', text }.
+// opts.resume: this run is a Resume; opts.stoppedRoll: the roll whose folder
+// the Resume goes back into (the check then says "not resumed", not "not
+// started").
+// Before every roll but the first of a new offload, and always on a Resume,
+// the card is compared with the one the offload began with: a card swapped
+// after a stop, mounted under the same name, must never be copied into this
+// project as if it were the first one. api.sameCard() answers true, or why
+// not: 'unreadable' or 'other' (cardVerdict). A card that differs or cannot
+// be read ends the offload there. No sameCard in the api counts as a card
+// that cannot be read. Stop pressed while the card is compared is a stop.
+async function runRolls(rolls, from, api, opts) {
+  const resume = !!(opts && opts.resume);
+  const done = [];
+  for (let i = from; i < rolls.length; i++) {
+    if (api.stopped()) return { done, next: i, halt: null };
+    if (i > from || resume) {
+      let v = 'unreadable';
+      try { v = typeof api.sameCard === 'function' ? await api.sameCard() : 'unreadable'; } catch (_) { v = 'unreadable'; }
+      if (v !== true) {
+        const end = (opts && opts.stoppedRoll === i ? ' was not resumed.' : ' was not started.');
+        const text = v === 'unreadable' || v === undefined || v === null
+          ? 'The card cannot be read, so ' + rolls[i].roll + end
+          : 'This is not the card the offload started with, or its files have changed, so ' + rolls[i].roll + end;
+        return { done, next: i, halt: { i, kind: 'card', text } };
+      }
+      if (api.stopped()) return { done, next: i, halt: null };
+    }
+    let results;
+    try { results = await api.start(i, rolls[i].payload); }
+    catch (e) { results = [{ refused: true, refusalCode: '', errorList: [{ error: String((e && e.message) || e) }] }]; }
+    if (!Array.isArray(results)) results = [];
+    done.push({ i, results });
+    await api.finish(i, results);
+    if (results.some(r => r && r.canceled)) return { done, next: i, halt: null };
+    // The first roll of a Resume refused (its folder is not the one this card
+    // left): nothing was written, and the offload ends here.
+    if (resume && i === from && !results.some(r => r && !r.refused)) {
+      const r0 = results.find(r => r && r.refused);
+      return { done, next: i, halt: { i, kind: 'refused', text: rolls[i].roll + ': ' + (r0 && r0.refusalCode ? r0.refusalCode + ': ' : '') + (r0 ? refusalText(r0) : 'The engine refused this offload.') } };
+    }
+  }
+  return { done, next: -1, halt: null };
+}
+// Whether the card in the slot is the one the offload began with: a fresh
+// card-days answer against the one the setup read, by their `print` (main
+// hashes every file's path, size and date and a sample of the bytes of the
+// largest ones, so two cards of the same names, sizes and dates are told
+// apart). true, 'unreadable' (no answer, no print: gone, or nothing read
+// before) or 'other' (another card, or its files have changed).
+function cardVerdict(before, now) {
+  if (!before || !before.print || !now || !now.print) return 'unreadable';
+  return before.print === now.print ? true : 'other';
+}
+
+// What a roll's results become in the run's outcome. The first roll of a Resume
+// refused: the stopped roll's own results stay, so that Resume is still
+// offered once the right card is back.
+function rollOutcome(prior, results) {
+  const R = Array.isArray(results) ? results : [];
+  const refused = R.length > 0 && R.every(r => r && r.refused);
+  return refused && Array.isArray(prior) && prior.some(r => r && r.canceled) ? prior : R;
+}
+// One rule for "this roll can be resumed", for the words and for the button:
+// it was stopped and every destination it started on can be resumed.
+function resumableRoll(R) {
+  const L = Array.isArray(R) ? R : [];
+  const started = L.filter(r => r && !r.refused);
+  return L.some(r => r && r.canceled) && started.length > 0 && started.every(r => r.resumable);
+}
+// What a resume starts: { from, payload } with the stopped roll going back
+// into its folder (the engine checks that the folder is the one this card
+// left, resume.js), or the first roll not started. null when there is
+// nothing to resume, or when the stopped roll's folder cannot be resumed
+// (then why says so).
+function resumePlan(rolls, outcome, next) {
+  if (!(next >= 0) || next >= rolls.length) return null;
+  const R = outcome && outcome[next];
+  if (!R || !R.length) return { from: next, payload: rolls[next].payload };
+  // Every result refused: nothing was written (a drive not connected), so the
+  // roll starts again as one not started.
+  if (R.every(r => r && r.refused)) return { from: next, payload: rolls[next].payload };
+  if (!R.some(r => r && r.canceled)) return null;
+  const rel = (R.find(r => r && r.relFolder) || {}).relFolder;
+  if (!rel || !resumableRoll(R)) return { from: next, payload: null, why: rolls[next].roll + ' cannot be resumed: its folder is not one a stopped offload of this card left.' };
+  const p = JSON.parse(JSON.stringify(rolls[next].payload));
+  p.sources[0].resume = { relFolder: rel };
+  return { from: next, payload: p };
+}
+// Whether a result on the done screen still offers Resume.
+function holdsResume(dn) { return !!(dn && dn.resume && dn.resume.payload); }
+// The Resume button: shown while the result offers it and its card is
+// mounted; not usable while another offload copies (the full window): it
+// would do nothing at all.
+function resumeButton(dn, cardMounted, busy) {
+  const shown = holdsResume(dn) && !!cardMounted;
+  return { shown, disabled: shown && !!busy, title: shown && busy ? 'Another offload is running' : '' };
+}
+// The stop question while a roll copies. writing: the roll is complete and its
+// reports are being written, so it does not stay unfinished.
+function stopText(rolls, i, writing) {
+  const r = rolls[i];
+  const later = rolls.slice(i + 1).map(x => x.roll);
+  if (r && writing && rolls.length > 1) return 'Stop this offload? The card is untouched. ' + r.roll + ' has finished'
+    + (later.length ? '; ' + later.join(', ') + ' will not be started.' : '.');
+  if (!r || rolls.length < 2) return 'Stop this offload? The card is untouched. The roll folder stays unfinished and can be resumed here.';
+  return 'Stop this offload? The card is untouched. ' + r.roll + ' stays unfinished and can be resumed'
+    + (later.length ? '; ' + later.join(', ') + (later.length === 1 ? ' is' : ' are') + ' not started yet.' : '.');
+}
+
+// How a roll of a split ended, in the words of the done screen.
+function rollState(R) {
+  const L = Array.isArray(R) ? R : null;
+  if (!L || !L.length) return { kind: 'none', word: 'Not started' };
+  if (L.every(r => r && r.refused)) return { kind: 'refused', word: 'Not started' };
+  if (L.some(r => r && r.canceled)) return { kind: 'cancelled', word: 'Stopped' };
+  if (L.some(r => !r || !r.success || (r.errors || 0) > 0)) return { kind: 'failed', word: 'Failed' };
+  return { kind: 'ok', word: '' };
+}
+// The done screen of a split: one row per roll and one verdict. outcome:
+// { [i]: results } of the rolls that ran. halt: why the offload ended when it
+// was not a stop (runRolls), said once under the rows.
+function summarizeRun(rolls, outcome, su, prefs, halt) {
+  const lv = LEVEL_ENGINE[levelOf(prefs)];
+  const out = { multi: true, roll: rolls.length ? rolls[0].roll + ' to ' + rolls[rolls.length - 1].roll : '', kind: 'failed', title: '', lead: '', rows: [], lines: [], copies: '' };
+  let nDest = 0;
+  // A file that failed on Main and on Backup is one line, said once.
+  const say = (t) => { if (!out.lines.includes(t)) out.lines.push(t); };
+  for (let i = 0; i < rolls.length; i++) {
+    const R = outcome && outcome[i];
+    const st = rollState(R);
+    const okN = (R || []).filter(r => r && r.success && !r.canceled && !(r.errors > 0)).length;
+    if (R && R.length) nDest = Math.max(nDest, R.length);
+    const word = st.kind === 'ok' ? (lv.verifies ? 'Verified' : 'Copied, not verified') : st.word;
+    const kind = st.kind === 'ok' ? (lv.verifies ? 'verified' : 'copied') : st.kind;
+    const r0 = (R || []).find(r => r && !r.refused) || {};
+    out.rows.push({ roll: rolls[i].roll, day: rolls[i].day, dayNo: rolls[i].dayNo, files: r0.totalFiles || 0, bytes: r0.totalBytes || 0,
+      skipped: r0.skippedFiles || 0, copies: okN, state: word, kind });
+    for (const r of (R || [])) {
+      if (r && r.refused) { say(rolls[i].roll + ': ' + (r.refusalCode ? r.refusalCode + ': ' : '') + refusalText(r)); break; }
+    }
+    if (st.kind === 'failed') for (const r of (R || [])) for (const e of (r.errorList || []).slice(0, 3)) say(rolls[i].roll + ': ' + (e.file || e.path || '') + (e.error ? ': ' + e.error : ''));
+  }
+  const kinds = out.rows.map(r => r.kind);
+  const n = rolls.length, days = new Set(rolls.map(r => r.day)).size;
+  const head = n + ' rolls on ' + days + ' days';
+  if (kinds.every(k => k === 'verified')) {
+    out.kind = 'verified'; out.title = 'Verified';
+    out.lead = nDest === 1 ? head + ', verified on one copy. Make a second copy before formatting.' : head + ', ' + nDest + ' copies of each verified.';
+  } else if (kinds.every(k => k === 'verified' || k === 'copied')) {
+    out.kind = 'copied'; out.title = 'Copied, not verified';
+    out.lead = head + '. The copies were not read back. Verify them before formatting the card.';
+  } else if (kinds.some(k => k === 'cancelled' || k === 'none') || (halt && halt.kind === 'refused' && kinds.includes('refused'))) {
+    out.kind = 'cancelled'; out.title = 'Stopped';
+    // A roll refused is one that was not started, said with those that were not.
+    const stopped = out.rows.filter(r => r.kind === 'cancelled').map(r => r.roll), waiting = out.rows.filter(r => r.kind === 'none' || r.kind === 'refused').map(r => r.roll);
+    out.lead = 'Do not format this card.' + (stopped.length ? ' ' + stopped.join(', ') + ' is incomplete.' : '')
+      + (waiting.length ? ' ' + waiting.join(', ') + (waiting.length === 1 ? ' was' : ' were') + ' not started.' : '');
+  } else if (kinds.every(k => k === 'refused')) {
+    out.kind = 'refused'; out.title = 'Not started'; out.lead = 'Nothing was written. Your card is untouched.';
+  } else {
+    out.kind = 'failed'; out.title = 'Failed'; out.lead = 'Do not format this card.';
+  }
+  if (out.kind === 'verified' || out.kind === 'copied') out.copies = nDest === 1 ? '1 copy. Netflix asks for three before a card is wiped.' : nDest + ' copies. Netflix asks for three before a card is wiped.';
+  if (halt && halt.text) say(halt.text);
+  // Only under a Failed verdict (a roll refused in the middle included). A
+  // stopped result offers Resume, which says the opposite.
+  if (out.kind === 'failed') say(RETRY_NOTE);
+  if (leftOnCard(su).length) out.lines.push('PARTIAL: media from unticked dates stayed on the card. Do not format the card from this result.');
+  const skipped = out.rows.reduce((a, r) => a + r.skipped, 0);
+  if (skipped) out.lines.push(skipped + ' files were already offloaded and were not copied again.');
+  return out;
 }
 
 // ── A new project's folder name: Date_Client_Project ────────────────────────
@@ -211,7 +525,6 @@ function suggestionSub(s) {
   return s.today ? (n ? 'Today, ' + n : 'Today') : n;
 }
 
-const pad2 = n => String(n).padStart(2, '0');
 // Local noon, so a change to or from summer time never moves the day.
 function dayDate(day) { const [y, m, d] = String(day).split('-').map(Number); return new Date(y, m - 1, d, 12); }
 function isoOf(dt) { return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()); }
@@ -300,6 +613,40 @@ function afterCardGone(view, path) {
   if (v.screen === 'settings' && v.back === 'setup') out.back = 'idle';
   return out;
 }
+// The rollover hour the setup's dates were read with: the engine must cut the
+// days with that hour, not with the setting as it is now (a change in Settings
+// while the setup is open would otherwise leave a recording between the two
+// hours in none of the rolls). The setting when the dates were not read.
+function readHour(su, prefs) {
+  const h = su && su.rolloverRead;
+  return Number.isInteger(h) && h >= 0 && h <= 11 ? h : prefs.rolloverHour;
+}
+// Back from Settings: the setup's dates were read with another hour than the
+// setting now, so they are read again.
+function needsReread(su, prefs) { return !!su && !!prefs && su.rolloverRead !== prefs.rolloverHour; }
+// The dates are not known until the card is read again: nothing ticked, so
+// Offload stays off. Kept: project, the new project's name parts, media,
+// letter, roll number. Reset: the ticks, the dates' own Shooting Days, the
+// anchor of a range, the Shooting Date, and what was checked against the old
+// reading.
+function forgetDates(su) {
+  su.days = null; su.allDays = []; su.ticked = []; su.dayFor = {}; su.daysTouched = false;
+  su.dayAnchor = ''; su.fileUnder = ''; su.check = null;
+}
+// Whether a card announced as mounted opens its setup. view: { screen,
+// running, done, known }; known: the card was in the panel's list before this
+// announcement. The path is not the card: two transmitters both mount as the
+// same name, and the second must not meet the first one's "Verified". A card
+// not listed before is a new mount, whatever its name; one listed already was
+// announced twice and changes nothing. Not while a run is on, another setup or
+// Settings is on screen, or a result still offers Resume (the card is listed,
+// not opened).
+function opensSetup(view, path) {
+  const v = view || {};
+  if (!path || v.known || v.running) return false;
+  if (v.screen === 'idle') return true;
+  return v.screen === 'done' && !holdsResume(v.done);
+}
 // After main looked at the cards again (the panel opens): the paths the panel
 // still holds that are not mounted any more. known: the panel's card paths;
 // setupPath: the setup's card, or ''; now: the cards main has now.
@@ -338,7 +685,6 @@ function summarize(results, su, prefs) {
   if (R.some(r => r.canceled)) {
     out.kind = 'cancelled'; out.title = 'Stopped';
     out.lead = 'Do not format this card. The roll is incomplete.';
-    if (R.some(r => r.resumable)) out.lines.push('To finish it, open the full ingesto window: it offers to resume the stopped roll on the same destination.');
     return out;
   }
   const bad = R.filter(r => !r.success || (r.errors || 0) > 0);

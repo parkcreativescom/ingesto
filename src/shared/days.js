@@ -13,13 +13,27 @@
 //   VIDEO_EXT          the clip extensions clips.js counts (one list, here)
 //   MEDIA_EXT          what the day filter applies to; everything else on a
 //                      card (XML, index files, BDMV) is copied whatever the date
+//   AUDIO_EXT          the sound files among them (recorders, phones)
+//   folderDays(entries) -> Map(folder rel -> Set of days)   entries:
+//                      [{ rel, media, day }]; every folder ('' is the card's
+//                      root) gets the recording dates of the media under it,
+//                      its subfolders included
+//   nonMediaDay(rel, dirDays) -> 'YYYY-MM-DD' | ''   for a sound roll per
+//                      date (PLAN section 11): a file that is not media goes
+//                      with the one date of the media in its folder (a take
+//                      folder's sidecar); '' when that folder holds media of
+//                      no date or of several, and the file then goes into
+//                      every roll (root settings, a project file across days)
+//   folderGoesWith(rel, dirDays, days) -> bool   a folder goes into a roll
+//                      of `days` unless all the media under it is from other dates
 (function (root) {
 'use strict';
 
 const VIDEO_EXT = new Set(['mxf', 'mp4', 'mov', 'braw', 'crm', 'mts', 'm2ts', 'avi', 'mkv', 'm4v', 'mpg', 'insv', '360']);
 const RAW_VIDEO_EXT = ['r3d', 'ari', 'arx', 'dng'];
 const STILL_EXT = ['jpg', 'jpeg', 'heic', 'hif', 'arw', 'cr2', 'cr3', 'nef', 'raf', 'rw2', 'orf', 'dng'];
-const AUDIO_EXT = ['wav', 'bwf', 'mp3', 'aif', 'aiff'];
+// m4a and flac: phones and some recorders (bp 2026-12-24).
+const AUDIO_EXT = new Set(['wav', 'bwf', 'mp3', 'aif', 'aiff', 'm4a', 'flac']);
 const MEDIA_EXT = new Set([...VIDEO_EXT, ...RAW_VIDEO_EXT, ...STILL_EXT, ...AUDIO_EXT]);
 
 const pad2 = n => String(n).padStart(2, '0');
@@ -54,7 +68,40 @@ function extOf(name) {
 }
 function isMediaFile(name) { return MEDIA_EXT.has(extOf(name)); }
 
-const api = { dayOf, compactDay, displayDay, isMediaFile, extOf, VIDEO_EXT, MEDIA_EXT };
+// The folder of a relative path ('a/b/c.wav' -> 'a/b', 'c.wav' -> '').
+function parentOf(rel) {
+  const s = String(rel || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  const i = s.lastIndexOf('/');
+  return i > 0 ? s.slice(0, i) : '';
+}
+function folderDays(entries) {
+  const out = new Map();
+  for (const f of entries || []) {
+    if (!f || !f.media || !f.day) continue;
+    let dir = parentOf(f.rel);
+    for (;;) {
+      let set = out.get(dir);
+      if (!set) { set = new Set(); out.set(dir, set); }
+      set.add(f.day);
+      if (dir === '') break;
+      dir = parentOf(dir);
+    }
+  }
+  return out;
+}
+function nonMediaDay(rel, dirDays) {
+  const set = dirDays && dirDays.get(parentOf(rel));
+  return set && set.size === 1 ? [...set][0] : '';
+}
+function folderGoesWith(rel, dirDays, days) {
+  const set = dirDays && dirDays.get(String(rel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''));
+  if (!set || !set.size) return true;
+  for (const d of set) if (days.has(d)) return true;
+  return false;
+}
+
+const api = { dayOf, compactDay, displayDay, isMediaFile, extOf, VIDEO_EXT, MEDIA_EXT, AUDIO_EXT,
+  folderDays, nonMediaDay, folderGoesWith };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 else root.OffloadShared = Object.assign(root.OffloadShared || {}, api);
 })(typeof window !== 'undefined' ? window : this);

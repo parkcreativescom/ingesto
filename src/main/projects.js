@@ -26,7 +26,7 @@ const path = require('path');
 const { writeFileAtomic, MANIFEST_MAX_BYTES } = require('./manifests');
 const { safeWriteTarget } = require('./source-lock');
 const { scanRollsInDests } = require('./counter-scan');
-const { cardFileList } = require('./card-days');
+const { cardFileList, fileSample } = require('./card-days');
 const { cleanProjectName } = require('../shared/offload-projects');
 const { isSafeFolderName } = require('../shared/folder-names');
 
@@ -291,6 +291,11 @@ async function rollFolders(root) {
 // that does not exist yet holds nothing. A file on some of the drives only is
 // counted in onSomeDrives, and copied again with the new roll.
 //
+// A roll counts only when it is a copy of this card: up to three of its
+// matched files (the largest) are compared with the card's by a sample of
+// their bytes (card-days.js fileSample), since name, size and date alone do
+// not tell two Rode transmitters apart (review C1).
+//
 // skipKeys are the engine's own keys (engine.js scanCard), for "Copy only
 // what is new". Media files only: sidecars are small and copied again with
 // the new roll. Reads only; async, so the main process stays responsive
@@ -328,17 +333,44 @@ async function cardVsProject(projectPaths, cardPath, rolloverHour) {
     }
     return out;
   }
+  // Pass 1: by path, size and date. Every media file of the card with the
+  // rolls that seem to hold it, per drive.
+  const mediaFiles = cardFileList(cardPath, rolloverHour).filter(f => f.media && f.day);
+  const matched = [];
+  const byRoll = new Map();   // drive index + roll folder -> [card file]
+  for (const f of mediaFiles) {
+    const relNfc = f.rel.normalize('NFC');
+    const found = [];
+    for (let i = 0; i < known.length; i++) {
+      const h = roots.length ? await holders(known[i], f, relNfc) : [];
+      found.push(h);
+      for (const r of h) { const k = i + '|' + r.path; if (!byRoll.has(k)) byRoll.set(k, []); byRoll.get(k).push(f); }
+    }
+    matched.push({ f, found });
+  }
+  // Pass 2: a roll counts as holding this card's files only when it is a copy
+  // of this card. Two transmitters write files of one name, size and end
+  // second, so the bytes are looked at: up to three of the matched files of a
+  // roll (the largest) against their samples on the card. One that differs or
+  // cannot be read: none of the roll's matches count, on that drive.
+  const bad = new Set();
+  const cardSample = new Map();
+  for (const [k, files] of byRoll) {
+    const rollPath = k.slice(k.indexOf('|') + 1);
+    for (const f of files.slice().sort((a, b) => b.size - a.size).slice(0, 3)) {
+      if (!cardSample.has(f.rel)) cardSample.set(f.rel, await fileSample(path.join(cardPath, f.rel)));
+      const a = cardSample.get(f.rel), b = await fileSample(path.join(rollPath, f.rel));
+      if (a !== b || a.startsWith('err:') || b.startsWith('err:')) { bad.add(k); break; }
+    }
+  }
   const perDay = {}, skipKeysByDay = {}, rollsSeen = {};
   let totalMedia = 0, totalIngested = 0, totalOnSomeDrives = 0;
-  for (const f of cardFileList(cardPath, rolloverHour)) {
-    if (!f.media || !f.day) continue;
+  for (const { f, found: all } of matched) {
     const d = perDay[f.day] || (perDay[f.day] = { media: 0, ingested: 0, onSomeDrives: 0, rolls: [] });
     if (!skipKeysByDay[f.day]) { skipKeysByDay[f.day] = []; rollsSeen[f.day] = new Set(); }
     d.media++; totalMedia++;
     if (!roots.length) continue;
-    const relNfc = f.rel.normalize('NFC');
-    const found = [];
-    for (const map of known) found.push(await holders(map, f, relNfc));
+    const found = all.map((h, i) => h.filter(r => !bad.has(i + '|' + r.path)));
     const onDrives = found.filter(h => h.length).length;
     if (onDrives === 0) continue;
     if (onDrives < roots.length) { d.onSomeDrives++; totalOnSomeDrives++; continue; }

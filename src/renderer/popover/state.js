@@ -22,11 +22,12 @@ function newSetup(card) {
     card, facts: null, days: null, allDays: [],
     projectName: '', projectMode: 'new', projectExists: false, newName: '', newDate: '', newClient: '', newTitle: '', dateTouched: false, calMonth: '', calFocus: '',
     state: null, check: null,
-    ticked: [], daysTouched: false, fileUnder: '', dayNo: 1, dayConflict: false, dayTouched: false,
+    ticked: [], dayFor: {}, daysTouched: false, fileUnder: '', dayNo: 1, dayConflict: false, dayTouched: false,
     media: 'camera', letter: 'A', letterSource: 'free', rollNo: 1, rollSource: 'M', reel: '',
     rollTouched: false, onlyNew: false, dayAnchor: '',
     collision: null, cardGone: false, destMissing: '',
     countdown: 0, countdownTimer: null, autoStarted: false,
+    rolloverRead: 4,   // the rollover the card's dates were read with
     seq: 0,            // bumped by every reload, so a late answer of an older one is dropped
   };
 }
