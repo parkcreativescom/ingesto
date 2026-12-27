@@ -120,6 +120,7 @@ Object.assign(ingestoAPI, {
   popoverResize:        (h)             => ipcRenderer.send('popover-resize', h),
   popoverHold:          (on)            => ipcRenderer.send('popover-hold', !!on),
   popoverRun:           (on)            => ipcRenderer.send('popover-run', !!on),
+  popoverCard:          ()              => ipcRenderer.send('popover-card'),
   popoverHide:          ()              => ipcRenderer.send('popover-hide'),
   openFullWindow:       ()              => ipcRenderer.invoke('open-full-window'),
   ingestRunning:        ()              => ipcRenderer.invoke('ingest-running'),
@@ -145,13 +146,14 @@ Object.assign(ingestoAPI, {
   projectsList:         ()              => ipcRenderer.invoke('projects-list'),
   projectState:         (name)          => ipcRenderer.invoke('project-state', name),
   projectCardCheck:     (name, card, rollover) => ipcRenderer.invoke('project-card-check', name, card, rollover),
-  projectEnsure:        (name)          => ipcRenderer.invoke('project-ensure', name),
+  projectEnsure:        (name, card)    => ipcRenderer.invoke('project-ensure', name, card),
   projectRememberCamera: (name, label, letter) => ipcRenderer.invoke('project-remember-camera', name, label, letter),
 
 
   // -- reports (phase 7b) --
   offloadFinish:        (payload)       => ipcRenderer.invoke('offload-finish', payload),
   offloadFinishRun:     (payload)       => ipcRenderer.invoke('offload-finish-run', payload),
+  offloadEject:         (card)          => ipcRenderer.invoke('offload-eject', card),
   openReport:           (p)             => ipcRenderer.invoke('open-report', p),
 
 

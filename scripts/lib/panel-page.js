@@ -6,6 +6,8 @@
 // (every call answers null unless the test gives it an answer, and is
 // recorded). The real handlers run: a test fires a click or a change on a
 // selector and reads what the page did (P, the elements, the calls to main).
+// The settings are kept: what the page saves is merged into what it loaded, with
+// the rules of src/main/offload-prefs.js, and the whole is answered, as main does.
 //
 //   const page = await require('./lib/panel-page').load({ api: { cardDays: async () => ... } });
 //   page.fire('#su-only-new', 'change', { checked: true });
@@ -16,11 +18,15 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..', '..');
+const offloadPrefs = require('../../src/main/offload-prefs');
 
 function makeEl(id) {
   const listeners = {};
+  let text = '';
   const e = {
-    id, textContent: '', hidden: false, className: '', value: '', checked: false, disabled: false, title: '', type: '', name: '',
+    // Text set on an element takes its children away, as in a browser.
+    get textContent() { return text; }, set textContent(t) { text = String(t); this.children = []; },
+    id, hidden: false, className: '', value: '', checked: false, disabled: false, title: '', type: '', name: '',
     style: {}, dataset: {}, attrs: {}, children: [], listeners,
     classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } },
     setAttribute(k, v) { this.attrs[k] = String(v); },
@@ -59,10 +65,17 @@ async function load(opts) {
   const answers = Object.assign({
     offloadPrefsLoad: async () => ({ projectsRoot: '/Volumes/RAID/Projects', backupRoot: '/Volumes/BACKUP/Projects', verifyLevel: 'verify', rolloverHour: 4,
       role: 'DIT', operator: '', operatorDefault: 'bp', cameraTemplate: '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}', soundTemplate: '{shootdate}_Day{day}/Sound_Media/{roll}', autoOpen: true }),
-    offloadPrefsSave: async (p) => Object.assign({}, answers.__prefs, p),
     getVersion: async () => '0.0.0', getLoginItem: async () => false, ingestRunning: async () => false, cardsCurrent: async () => [],
     projectsList: async () => [], projectEnsure: async () => ({ ok: true, paths: [] }),
   }, o.api || {});
+  // The settings as main keeps them: loaded once, each saved part merged in.
+  let kept = null;
+  const loadPrefs = answers.offloadPrefsLoad;
+  answers.offloadPrefsLoad = async () => { kept = await loadPrefs(); return Object.assign({}, kept); };
+  if (!(o.api && o.api.offloadPrefsSave)) answers.offloadPrefsSave = async (p) => {
+    kept = Object.assign({}, kept, offloadPrefs.clean(Object.assign({}, kept, p), kept));
+    return Object.assign({}, kept);
+  };
   const ingesto = new Proxy({}, { get(_, name) {
     if (EVENT_CALLS.has(name)) return (cb) => { events[name] = cb; };
     return (...args) => { calls.push({ name, args }); return Promise.resolve(typeof answers[name] === 'function' ? answers[name](...args) : null); };

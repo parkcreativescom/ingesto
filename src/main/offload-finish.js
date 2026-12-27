@@ -15,7 +15,8 @@
 //                     full window's "keep a history on this computer" is
 //                     off, so the roll is not recorded there), appVersion, fontUrl,
 //                     printPdf(htmlPath) -> Buffer, notify({ title, body }),
-//                     eject(cardPath) -> { ok, error } }
+//                     eject(cardPath) -> { ok, error }, cardPrint and mounted
+//                     (ejectCard; the tests give their own) }
 //   finishRun(payload, deps) -> { notified, ejected, ejectError, verified }
 //                     after the last roll of an offload of several rolls (a
 //                     sound card split by recording date, PLAN section 11):
@@ -49,6 +50,8 @@ const upstream = require('./upstream-report');
 const localHistory = require('./local-history');
 const { writeFileAtomic } = require('./manifests');
 const { modeVerifiesContents } = require('../shared/modes');
+const { settleWithin } = require('./io-deadline');
+const { cardPrint } = require('./card-days');
 
 const FONT = path.join(__dirname, '..', 'renderer', 'fonts', 'Poppins-Bold.ttf');
 const ROLL_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -145,6 +148,41 @@ function fullWindowEntry(e, roots, dayFolder) {
   }
   return results.length ? Object.assign({}, e, { destResults: results }) : null;
 }
+
+// Every eject of the panel: main's own after a verified offload, and the button of the
+// result. card: { path, print }, print being the one the panel read the card with
+// (card-days.js cardPrint, what every later roll is compared with). Two transmitters
+// mount under one name, so right before the eject the card in the slot is read again:
+// another card, or one that gives no answer, stays in. A volume that is not mounted any
+// more was taken out by hand: no eject, and no reason why the card "stayed in".
+// Answers { ejected, ejectError }. D: { eject(path), cardPrint(path), mounted(path) }.
+const GONE_MS = 1000, PRINT_MS = 60000;
+// true, false (not there), or null: no answer in time.
+async function mountedNow(p) {
+  const st = await settleWithin('eject:' + p, () => fs.promises.stat(p), GONE_MS);
+  return st.timeout ? null : !(st.err && st.err.code === 'ENOENT');
+}
+async function ejectCard(card, D) {
+  const at = card.path, mounted = D.mounted || mountedNow, print = D.cardPrint || ((p) => cardPrint(p, 0));
+  if (!/^\/Volumes\/[^/]+\/?$/.test(at)) return { ejected: false, ejectError: 'Not a card: ' + at };
+  const there = await mounted(at);
+  if (there === false) return { ejected: false, ejectError: null };
+  // A card that gives no answer is not read: the walk is synchronous and would hold main.
+  let now = '';
+  if (there) try { now = await withTimeout(Promise.resolve(print(at)), PRINT_MS, 'Reading the card'); } catch (_) {}
+  if (!now || now !== card.print) {
+    if ((await mounted(at)) === false) return { ejected: false, ejectError: null };
+    return { ejected: false, ejectError: 'Another card is in now. It was not ejected.' };
+  }
+  let why = '';
+  try {
+    const r = await D.eject(at);
+    if (r && r.ok) return { ejected: true, ejectError: null };
+    why = (r && r.error) || '';
+  } catch (e) { why = msg(e); }
+  return { ejected: false, ejectError: (await mounted(at)) === false ? null : 'The card could not be ejected' + (why ? ': ' + why : '.') };
+}
+function cardIn(source) { return { path: str(source && source.path, 4096), print: str(source && source.print, 64) }; }
 
 function copyLine(n, verified) {
   const c = n === 1 ? '1 copy' : n + ' copies';
@@ -387,14 +425,7 @@ async function finishRoll(payload, deps) {
     // 7. The eject, asked for and only after every copy was read back.
     if (p.eject === true) {
       if (kind !== 'verified' || !allVerified) out.ejectError = 'Not every copy was verified; the card stays in.';
-      else if (!card || !/^\/Volumes\/[^/]+\/?$/.test(source.path)) out.ejectError = 'Not a card: ' + source.path;
-      else if (typeof D.eject === 'function') {
-        try {
-          const r = await D.eject(source.path);
-          out.ejected = !!(r && r.ok);
-          if (!out.ejected) out.ejectError = (r && r.error) || 'The card could not be ejected.';
-        } catch (e) { out.ejectError = msg(e); }
-      }
+      else if (typeof D.eject === 'function') Object.assign(out, await ejectCard(cardIn(p.source), D));
     }
   } catch (e) { err('Finishing the roll', e); }
   return out;
@@ -445,16 +476,8 @@ async function finishRun(payload, deps) {
     }
     // The eject, asked for and only after every copy of every roll was read back.
     if (p.eject === true) {
-      const source = p.source && typeof p.source === 'object' ? { path: str(p.source.path, 4096) } : { path: '' };
       if (!verified) out.ejectError = 'Not every roll was verified; the card stays in.';
-      else if (!/^\/Volumes\/[^/]+\/?$/.test(source.path)) out.ejectError = 'Not a card: ' + source.path;
-      else if (typeof D.eject === 'function') {
-        try {
-          const r = await D.eject(source.path);
-          out.ejected = !!(r && r.ok);
-          if (!out.ejected) out.ejectError = (r && r.error) || 'The card could not be ejected.';
-        } catch (e) { out.ejectError = msg(e); }
-      }
+      else if (typeof D.eject === 'function') Object.assign(out, await ejectCard(cardIn(p.source), D));
     }
   } catch (e) { out.errors.push('Finishing the offload: ' + msg(e)); }
   return out;
@@ -512,20 +535,34 @@ function historyLocalOn(userData) {
   } catch (_) { return true; }
 }
 
+// The finish steps run one after another, in the order they came: a slow one (a PDF
+// that is long to print) must not write its history line and the Day report after those
+// of the roll that came later. last: nothing of its offload copies after this step.
+let turn = Promise.resolve(), writing = 0;
+function inTurn(last, step) {
+  if (last) writing++;
+  const mine = turn.then(step);
+  turn = mine.catch(() => {}).then(() => { if (last) writing--; });
+  return mine;
+}
+const writingLast = () => writing > 0;
+
 // ctx: { userData() , lastRun() -> { dests, skipKeys, mode } | null, appVersion() }
 function register(ipcMain, ctx) {
-  ipcMain.handle('offload-finish', async (_, payload) => {
+  const electron = Object.assign({ printPdf: printPdfElectron, notify: notifyElectron, eject: ejectDiskutil }, ctx.deps || {});
+  ipcMain.handle('offload-finish', (_, payload) => {
+    // The run it belongs to is the last one now, not when its turn comes.
     const run = (ctx.lastRun && ctx.lastRun()) || {};
     const ud = ctx.userData();
-    return finishRoll(payload, {
+    return inTurn(!(payload && payload.runId), () => finishRoll(payload, Object.assign({}, electron, {
       userData: ud, runDests: run.dests || [], skipKeys: run.skipKeys || [], mode: run.mode,
       historyLocal: historyLocalOn(ud),
       appVersion: ctx.appVersion ? ctx.appVersion() : '',
-      printPdf: printPdfElectron, notify: notifyElectron, eject: ejectDiskutil,
-    });
+    })));
   });
-  ipcMain.handle('offload-finish-run', async (_, payload) => finishRun(payload, { notify: notifyElectron, eject: ejectDiskutil }));
+  ipcMain.handle('offload-finish-run', (_, payload) => inTurn(true, () => finishRun(payload, electron)));
+  ipcMain.handle('offload-eject', (_, card) => ejectCard(cardIn(card), electron));
   ipcMain.handle('open-report', async (_, p) => openReport(p, (f) => require('electron').shell.openPath(f)));
 }
 
-module.exports = { finishRoll, finishRun, openReport, register, printPdfElectron, rootOf, destStateOf, skippedOf, fullWindowEntry, historyLocalOn, wasWritten: (p) => written.has(path.resolve(String(p))) };
+module.exports = { finishRoll, finishRun, ejectCard, inTurn, writingLast, openReport, register, printPdfElectron, rootOf, destStateOf, skippedOf, fullWindowEntry, historyLocalOn, wasWritten: (p) => written.has(path.resolve(String(p))) };

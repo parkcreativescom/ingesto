@@ -364,7 +364,7 @@ if (!app.requestSingleInstanceLock()) {
 // activeCopyCount is set by the main process itself around the actual file
 // I/O, so this can't be fooled by a renderer that's out of sync.
 app.on('before-quit', (e) => {
-  if (ctl.forceQuit || ctl.activeCopyCount === 0) return;
+  if (ctl.forceQuit || (ctl.activeCopyCount === 0 && !offload.offloadOn())) return;   // Offload: held between two rolls too
   e.preventDefault();
   dialog.showMessageBox(mainWindow, {
     type: 'warning',
@@ -372,8 +372,8 @@ app.on('before-quit', (e) => {
     defaultId: 1,
     cancelId: 1,
     title: i18n.t('Ingest in progress'),
-    message: i18n.t('An ingest is currently running.'),
-    detail: i18n.t('Quitting now will stop the copy immediately. Files being written at that moment may be left incomplete on the destination.'),
+    message: offload.quitText('message') || i18n.t('An ingest is currently running.'),   // Offload: or the reports are still being written
+    detail: offload.quitText('detail') || i18n.t('Quitting now will stop the copy immediately. Files being written at that moment may be left incomplete on the destination.'),   // Offload: the same
   }).then(({ response }) => {
     if (response === 0) { ctl.forceQuit = true; app.quit(); }
   });

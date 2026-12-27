@@ -116,8 +116,23 @@ const vol = (o) => Object.assign({ name: 'X', path: dir('plain'), isSystem: fals
     const seen = detectCamera(drive);
     ok(seen && seen.audio === true, 'without the rule such a drive looks like a recorder card (the walk finds sound and nothing else)');
     const vol2 = { name: 'RAID', path: drive, isSystem: false, isNetwork: false, fsType: 'ssd', camera: seen };
-    const kept = W.dropDestinationSound([vol2], [path.join(drive, 'NIGHT_MARKET', '..')], fs.existsSync);
+    const kept = W.dropDestinationSound([vol2], [path.join(drive, 'NIGHT_MARKET')], fs.existsSync);
     ok(!W.isCard(kept[0]) && kept.length === 1, 'the configured folder is on it: no card, and no Sound_Media needed to tell');
+    // K1: the configured folder is the drive's top level, so its path is there for whatever is mounted under that name.
+    const chain = async (v, projects) => (await W.watchedVolumes({ getVolumes: async () => [v], roots: [v.path + '/'], projects, ask: async () => true }))[0];
+    for (const fsType of ['usb', 'sdcard']) {
+      const recorder = dir('named-like-the-drive-' + fsType, '20261221');
+      WAV.writeWav(path.join(recorder, '20261221', 'T001.WAV'), { originator: 'Sound Dev: 702T S#1' });
+      const got = await chain({ name: 'Untitled', path: recorder, isSystem: false, isNetwork: false, fsType, camera: detectCamera(recorder) }, ['NIGHT_MARKET']);
+      ok(got.camera && got.camera.audio === true && W.isCard(got), 'a recorder\'s card named like a drive that is away (' + fsType + '), the drive\'s top level configured: it keeps its answer, a card');
+    }
+    const got1 = await chain(vol2, ['NIGHT_MARKET']);
+    ok(got1.camera === null && !W.isCard(got1), 'the drive itself, the project folder on it: the answer goes, no card');
+    ok((await chain(vol2, ['OTHER'])).camera === seen && (await chain(vol2, [])).camera === seen && (await chain(vol2, ['..', '.', '', null, 'a/b'])).camera === seen,
+      'without the sign (another project, none, a name that is no folder name): the answer stays');
+    const below = [];
+    W.dropDestinationSound([vol2], [path.join(drive, 'NIGHT_MARKET')], (p) => { below.push(p); return true; }, ['X']);
+    ok(below.join() === path.join(drive, 'NIGHT_MARKET'), 'a folder below the top level: asked for itself, as before');
   }
 
   console.log('\narrivals and departures');

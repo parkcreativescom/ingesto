@@ -16,7 +16,12 @@ let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fail++; console.log('  FAIL ' + l); } };
 
 (async () => {
-  const { call, handlers, made, sent } = H.loadMain({ ready: true });
+  // What main hands to the card watch (onCard, getVolumes), kept to send it a card.
+  const cw = require(path.join(H.ROOT, 'src', 'main', 'card-watch'));
+  const realStart = cw.start; let watch = null;
+  cw.start = (o) => { watch = o; return realStart(o); };
+  const asked = [];   // the questions main asked
+  const { call, handlers, made, sent } = H.loadMain({ ready: true, dialog: { showMessageBox: async (_, o) => { asked.push(o); return { response: 1 }; } } });
   // whenReady resolves on the next turn of the event loop.
   await new Promise(r => setTimeout(r, 20));
   const { ctl } = require(path.join(H.ROOT, 'src', 'main', 'run-control'));
@@ -42,7 +47,6 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
   for (const ch of ['cards-current', 'cards-refresh'])
     ok(typeof handlers[ch] === 'function', ch + ' is registered');
   {
-    const cw = require(path.join(H.ROOT, 'src', 'main', 'card-watch'));
     const real = cw.refresh; let looks = 0;
     cw.refresh = (...a) => { looks++; return real.apply(cw, a); };
     const got = await call('cards-refresh');
@@ -107,6 +111,44 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     panel.emit('blur'); ok(!panel.visible, 'so it hides on blur');
   }
 
+  console.log('\nthe percentage beside the icon (K10), a card inserted between two rolls (K9)');
+  {
+    const trayMod = require(path.join(H.ROOT, 'src', 'main', 'tray'));
+    call('popover-run', true);
+    trayMod.setBusy(true); trayMod.setStatusText(' 42%');
+    trayMod.setBusy(false);
+    ok(tray.title === ' 42%', 'between two rolls the percentage stays (' + tray.title + ')');
+    trayMod.setBusy(true); call('popover-run', false);
+    ok(tray.title === ' 42%', 'the offload over while main still copies (a full window ingest): it stays');
+    trayMod.setBusy(false);
+    ok(tray.title === '', 'and goes with that copy');
+    call('popover-run', true); trayMod.setBusy(true); trayMod.setStatusText(' 100%'); trayMod.setBusy(false);
+    call('popover-run', false);
+    ok(tray.title === '', 'the end of the offload clears it');
+    call('popover-run', true); trayMod.setStatusText(' 7%'); call('popover-rendered');
+    ok(tray.title === '', 'and so does a page drawn again');
+
+    const card = { name: 'NEW', path: '/Volumes/NEW', fsType: 'sdcard', camera: null };
+    const listed = () => panel.webContents.sent.filter(m => m.ch === 'card-inserted').length;
+    panel.visible = false;
+    call('popover-run', true);
+    let n = listed();
+    watch.onCard(card);
+    ok(!panel.visible && listed() === n + 1, 'a card inserted between two rolls: listed, the panel stays closed');
+    call('popover-run', false);
+    n = listed();
+    watch.onCard(card);
+    ok(!panel.visible && listed() === n + 1, 'with no offload on: listed, and main leaves the panel to the page (N6)');
+    call('popover-card');
+    ok(panel.visible, 'the page opens the card\'s setup: the panel opens');
+    panel.visible = false; call('popover-run', true); call('popover-card');
+    ok(panel.visible, 'also while the reports of one roll are written (the page opened a setup)');
+    call('popover-run', false); panel.visible = false;
+    await call('offload-prefs-save', { autoOpen: false }); call('popover-card');
+    ok(!panel.visible, 'not with "open when a card is inserted" off');
+    await call('offload-prefs-save', { autoOpen: true });
+  }
+
   console.log('\nthe tray menu');
   {
     tray.events['right-click'][0]();
@@ -154,6 +196,51 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     prevented = false;
     guard({ preventDefault: () => { prevented = true; } });
     ok(!prevented, 'and lets the app quit otherwise');
+    // K3: between two rolls no copy is active, but the offload is on.
+    call('popover-run', true); asked.length = 0;
+    guard({ preventDefault: () => { prevented = true; } });
+    ok(asked.length === 1 && asked[0].message === 'An ingest is currently running.', 'the question says an ingest runs');
+    ok(prevented, 'between two rolls of an offload (no copy active): refused as well');
+    // N9: one roll copied, its reports still written: the words are about the reports.
+    {
+      const F = require(path.join(H.ROOT, 'src', 'main', 'offload-finish'));
+      let release; const slow = new Promise(r => { release = r; });
+      const steps = [F.inTurn(false, () => slow)];
+      asked.length = 0; guard({ preventDefault() {} });
+      ok(/An ingest is currently running/.test(asked[0].message), 'the reports of one roll of several: the ordinary words, more rolls follow');
+      steps.push(F.inTurn(true, () => {}));
+      asked.length = 0; guard({ preventDefault() {} });
+      ok(/reports of the last offload are still being written/.test(asked[0].message) && !/stop the copy|incomplete/.test(asked[0].detail) && /Nothing is being copied any more/.test(asked[0].detail), 'nothing copies any more: "' + asked[0].message + ' ' + asked[0].detail + '"');
+      const om = require(path.join(H.ROOT, 'src', 'main', 'offload-main'));
+      om.runStarted({}, { mode: 'pro' }, []); asked.length = 0; guard({ preventDefault() {} }); om.runEnded();
+      ok(/An ingest is currently running/.test(asked[0].message), 'another card copies meanwhile: the ordinary words');
+      release(); await Promise.all(steps); await new Promise(r => setImmediate(r));
+      asked.length = 0; guard({ preventDefault() {} });
+      ok(/An ingest is currently running/.test(asked[0].message), 'the reports done: no longer');
+    }
+    prevented = false; ctl.forceQuit = true;
+    guard({ preventDefault: () => { prevented = true; } });
+    ok(!prevented, 'Quit Anyway still quits');
+    ctl.forceQuit = false; call('popover-run', false);
+    guard({ preventDefault: () => { prevented = true; } });
+    ok(!prevented, 'the offload over: the app quits');
+  }
+
+  console.log('\nthe project main looks for on a drive whose top level is a destination (K1)');
+  {
+    const real = cw.watchedVolumes, seen = [];
+    cw.watchedVolumes = async (o) => { seen.push(o); return []; };
+    await call('offload-prefs-save', { lastProject: 'LAST_ONE' });
+    await watch.getVolumes();
+    const om = require(path.join(H.ROOT, 'src', 'main', 'offload-main'));
+    om.runStarted({}, { mode: 'pro', offload: { project: 'RUNNING_ONE' } }, []);
+    await watch.getVolumes();
+    om.runEnded();
+    om.runStarted({}, { mode: 'pro' }, []);
+    await watch.getVolumes();
+    om.runEnded();
+    cw.watchedVolumes = real;
+    ok(seen.map(o => o.projects.join()).join('|') === 'LAST_ONE|RUNNING_ONE|LAST_ONE', 'the project of the offload that runs, else the last one used (' + seen.map(o => o.projects.join()).join('|') + ')');
   }
 
   console.log('\na run reports to the window that started it');

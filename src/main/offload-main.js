@@ -12,6 +12,8 @@
 //   openFull()      the full ingesto window, with its Dock icon
 //   fullWindowClosed()
 //   runStarted(event, options, destinations) / relay(event, channel, data) / runEnded()
+//   offloadOn()     an offload of the panel is on, from its first roll to its last
+//                   (the quit guard asks it: between two rolls nothing copies)
 //   sendPopover(channel, data)
 'use strict';
 
@@ -28,9 +30,10 @@ const { detectCamera } = require('./camera-detect');
 const { MODE, modeVerifiesContents } = require('../shared/modes');
 const { overallProgress } = require('../shared/offload-run');
 const { cardDays, cardPrint, cardFileList } = require('./card-days');
+const finish = require('./offload-finish');
 
 let ctx = { createWindow: () => {}, getMainWindow: () => null, sendUI: () => {} };
-let run = null;   // the ingest in progress: { plan, state, pct }
+let run = null;   // the ingest in progress: { plan, state, pct, source, project }
 // The last ingest started, kept after it ends: the reports are written for
 // its destinations only. { dests: [{ path, name }], skipKeys, mode }
 let lastRun = null;
@@ -44,6 +47,8 @@ function init(c) {
   ipcMain.on('popover-resize', (_, h) => tray.onResize(h));
   ipcMain.on('popover-hold', (_, on) => tray.setHold(on));
   ipcMain.on('popover-run', (_, on) => tray.setRun(on));
+  // The page opens the setup of a card that came in: the panel opens with it.
+  ipcMain.on('popover-card', () => { if (prefs().autoOpen) tray.showPopover('card'); });
   ipcMain.on('popover-hide', () => tray.hidePopover());
   ipcMain.handle('open-full-window', async () => { openFull(); return true; });
   ipcMain.handle('ingest-running', async () => !!run);
@@ -113,9 +118,15 @@ function init(c) {
     if (typeof cardPath !== 'string' || !cardPath) return { perDay: {}, totalMedia: 0, totalIngested: 0, totalOnSomeDrives: 0, skipKeysByDay: {} };
     return projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour);
   });
-  ipcMain.handle('project-ensure', async (_, name) => {
+  // Not on a card, whatever the settings say: with its drive away, a card of the
+  // drive's name is mounted where the folder is. Asked before anything is made.
+  ipcMain.handle('project-ensure', async (_, name, cardPath) => {
     const p = prefs();
     if (!p.projectsRoot) return { ok: false, paths: [], error: 'No projects folder is set.' };
+    for (const [root, what] of [[p.projectsRoot, 'projects'], [p.backupRoot, 'backup']]) {
+      if (root && cardWatch.folderOnCard(root, { card: typeof cardPath === 'string' ? cardPath : '', cards: cardWatch.current() }))
+        return { ok: false, paths: [], onCard: true, error: 'The ' + what + ' folder ' + root + ' is on a card. Connect the drive, or choose the folder again in Settings.' };
+    }
     try { return { ok: true, paths: projects.ensureProject(rootsOf(p), name) }; }
     catch (e) { return { ok: false, paths: [], error: (e && e.message) || String(e) }; }
   });
@@ -135,7 +146,7 @@ function init(c) {
   // After copy-complete: the roll's reports, the history, the notification
   // and the eject (offload-finish.js), for the destinations of the run main.js
   // started; and opening a report it wrote, nothing else.
-  require('./offload-finish').register(ipcMain, { userData, lastRun: () => lastRun, appVersion: () => app.getVersion() });
+  finish.register(ipcMain, { userData, lastRun: () => lastRun, appVersion: () => app.getVersion() });
 
 
   // -- end of the panel's IPC --
@@ -177,9 +188,8 @@ function enrichCard(v) {
 function onCard(v) {
   sendPopover('card-inserted', v);
   tray.setCardPresent(cardWatch.current().length > 0);
-  // During an ingest the panel only lists the new card; it opens on its own
-  // only when nothing runs.
-  if (!run && prefs().autoOpen) tray.showPopover('card');
+  // Whether the panel opens for it is the page's word ('popover-card'): exactly when
+  // the page opens the card's setup, never over an offload that only lists the card.
 }
 function onGone(p) {
   sendPopover('card-gone', p);
@@ -201,6 +211,7 @@ function ready() {
   const cardVolumes = () => {
     const p = prefs();
     return cardWatch.watchedVolumes({ getVolumes: getMountedVolumes, roots: [p.projectsRoot, p.backupRoot].filter(Boolean),
+      projects: [(run && run.project) || p.lastProject].filter(Boolean),
       ask: async (vp) => cardWatch.removableFrom(await tryExecFile('diskutil', ['info', vp], 3000)) });
   };
   cardWatch.start({ getVolumes: cardVolumes, onCard, onGone, enrich: enrichCard })
@@ -252,6 +263,7 @@ function runStarted(event, options, destinations) {
       reread: o.mode === MODE.PRO && o.proDoubleRead === true,
     },
     state: {}, pct: -1, source: '',
+    project: o.offload && typeof o.offload.project === 'string' ? o.offload.project : '',
   };
   tray.setBusy(true);
   sendPopover('ingest-busy', true);
@@ -273,5 +285,13 @@ function runEnded() {
   sendPopover('ingest-busy', false);
 }
 
+// The words of the quit question when nothing copies any more and the reports of one
+// roll are still written; '' otherwise, and main.js says that an ingest runs.
+function quitText(what) {
+  if (run || !finish.writingLast()) return '';
+  return what === 'message' ? 'The reports of the last offload are still being written.'
+    : 'Nothing is being copied any more. Quitting now can leave the reports, the history line or the notification out.';
+}
+
 module.exports = { init, ready, showPanel, sendPopover, openFull, fullWindowClosed, runStarted, relay, runEnded,
-  volumesChanged, isRunning: () => !!run };
+  volumesChanged, isRunning: () => !!run, offloadOn: () => tray.isRun(), quitText };

@@ -183,7 +183,7 @@ function renderSetup() {
     if (dayConflictText(rows)) warns.push(dayConflictText(rows));
   } else {
     if (su.fileUnder && su.fileUnder !== today) warns.push('Shooting Date is not today.');
-    if (su.dayConflict) warns.push('Day' + String(su.dayNo).padStart(2, '0') + ' is already used for another date in this project.');
+    if (dayTaken(su)) warns.push('Day' + String(su.dayNo).padStart(2, '0') + ' is already used for another date in this project.');
   }
   setText('su-date-warn', warns.join(' '));
   show('su-date-warn', warns.length > 0);
@@ -250,7 +250,7 @@ function renderStartButton() {
   const su = P.su; if (!su) return;
   const why = startReasons(su, P.prefs, { busy: P.busy, cardGone: su.cardGone, collision: su.collision, destMissing: su.destMissing });
   const go = $('su-go');
-  go.disabled = why.length > 0;
+  go.disabled = why.length > 0 || su.starting;
   // The size of what is ticked, not of the card (bp 2026-12-07).
   const bytes = su.ticked.length ? selectionBytes(su) : 0;
   go.textContent = su.countdown > 0 ? 'Starting in ' + su.countdown + ' s' : 'Offload ' + (bytes ? fmtBytes(bytes) : '');
@@ -309,6 +309,9 @@ function renderRunning(d) {
   show('rn-errors', errs > 0);
 }
 
+// A button as logic.js decided it: { shown, disabled, title }.
+function drawButton(id, b) { show(id, b.shown); $(id).disabled = b.disabled; $(id).title = b.title; }
+
 // ── Done ────────────────────────────────────────────────────────────────────
 function renderDone() {
   const dn = P.done; if (!dn) return;
@@ -317,9 +320,8 @@ function renderDone() {
   $('dn-roll').classList.toggle('range', !!dn.multi);
   const rb = resumeButton(dn, P.cards.some(c => c.path === dn.cardPath), P.busy);
   const resumable = rb.shown;
-  show('dn-resume', resumable);
-  $('dn-resume').disabled = rb.disabled;
-  $('dn-resume').title = rb.title;
+  drawButton('dn-resume', rb);
+  drawButton('dn-eject', ejectButton(dn, P.cards.some(c => c.path === dn.cardPath)));
   $('dn-done').className = 'btn ' + (resumable ? 'btn-quiet' : 'btn-primary');
   if (dn.multi) { renderDoneRun(dn); return; }
   show('dn-rolls', false);
@@ -339,8 +341,7 @@ function renderDone() {
   setText('dn-copies', s.copies);
   const wrote = dn.results.some(r => r && !r.refused && r.destPath);
   show('dn-finder', wrote);
-  show('dn-report', !!(fin.reports && (fin.reports.rollPdf || fin.reports.rollHtml)));
-  show('dn-eject', !fin.ejected && P.cards.some(c => c.path === dn.cardPath));
+  drawButton('dn-report', reportButton(dn));
 }
 
 // The done screen of an offload of several rolls: a row per roll (date, Day,
@@ -391,7 +392,6 @@ function renderDoneRun(dn) {
   const wrote = Object.values(dn.run.outcome || {}).some(R => (R || []).some(r => r && !r.refused && r.destPath));
   show('dn-finder', wrote);
   show('dn-report', false);
-  show('dn-eject', !rf.ejected && P.cards.some(c => c.path === dn.cardPath));
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────

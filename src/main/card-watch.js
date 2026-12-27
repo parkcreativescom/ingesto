@@ -16,6 +16,7 @@
 'use strict';
 
 const fs = require('fs');
+const path = require('path');
 const { statWithin, settleWithin, _ioInFlight, VOLUME_PROBE_MS } = require('./io-deadline');
 
 // The fallback poll. A card pulled while the /Volumes watcher missed it (or
@@ -103,16 +104,47 @@ async function markRemovable(vols, ask) {
   }));
 }
 
+const bare = (p) => String(p || '').replace(/\/+$/, '');
+// The sign that a volume whose top level is a configured folder is that drive, and not
+// a card mounted under its name: a project folder of this app on it. names: the
+// projects to look for.
+function hasProject(root, names, exists) {
+  return (names || []).some(n => typeof n === 'string' && n && n !== '.' && n !== '..' && !/[\\/]/.test(n) && exists(path.join(root, n)));
+}
+// Any folder at the top level that this app has offloaded into: it holds the project's
+// report or the camera memory. A folder's name alone is no proof here: sound mixers
+// name a card's folder after the production, as the project is named.
+const PROJECT_MARKS = ['.offload.json', 'INGESTO_report.html'];
+function holdsOurProject(root) {
+  let names = [];
+  try { names = fs.readdirSync(root); } catch (_) { return false; }
+  return names.some(n => !n.startsWith('.') && PROJECT_MARKS.some(m => fs.existsSync(path.join(root, n, m))));
+}
+// Whether a configured folder is on a card, where nothing may ever be written: it
+// lies on the card being copied, or it is the top level of a volume that is listed as
+// a card and has no project of this app on it. A folder below a drive's top level is
+// not asked about. o: { card (its path), cards (current()) }.
+function folderOnCard(root, o) {
+  const real = (p) => { try { return fs.realpathSync.native(p); } catch (_) { return bare(p); } };
+  const r = real(root);
+  if (o.card && holdsDestination(real(o.card), [r])) return true;
+  return (o.cards || []).some(c => c && c.path && real(c.path) === r) && !holdsOurProject(root);
+}
+
 // The volumes the card watch looks at, with the sound answer taken back from a
 // drive the offloads go to: while its first roll is copied there it holds sound
 // and nothing else, whatever the template calls the folders. A volume holds a
 // destination when a configured folder is there on it now (a name alone, as for
 // a drive not connected, proves nothing: a camera card may mount under it).
+// A configured folder that is the drive's top level is there for whatever is
+// mounted under that name, a recorder's card too: such a volume is the drive
+// only when a project folder of this app is on it. projects: the names to look for.
 // Only the audio answer goes; the volume stays in the list and isCard decides
 // as before. exists: fs.existsSync, for the tests.
-function dropDestinationSound(vols, roots, exists) {
+function dropDestinationSound(vols, roots, exists, projects) {
   const ex = exists || fs.existsSync;
   const list = (roots || []).filter(r => r);
+  const isThere = (r, vp) => (bare(r) === bare(vp) ? hasProject(r, projects, ex) : ex(r));
   if (!list.length) return vols;
   // Only a volume that has the sound answer is asked (it was just read, so it
   // answers), and only for the folders under its path: a drive that has gone to
@@ -121,7 +153,7 @@ function dropDestinationSound(vols, roots, exists) {
   const out = (vols || []).map(v => {
     if (!v || !v.camera || !v.camera.audio) return v;
     const under = list.filter(r => holdsDestination(v.path, [r]));
-    if (!under.some(r => ex(r))) return v;
+    if (!under.some(r => isThere(r, v.path))) return v;
     changed = true;
     return Object.assign({}, v, { camera: null });
   });
@@ -131,7 +163,7 @@ function dropDestinationSound(vols, roots, exists) {
 // What the card watch is given: the volumes, the sound answer taken back from the
 // drives the offloads go to, and `removable` on the volumes that need it.
 async function watchedVolumes(o) {
-  const vols = dropDestinationSound(await o.getVolumes(), o.roots, o.exists);
+  const vols = dropDestinationSound(await o.getVolumes(), o.roots, o.exists, o.projects);
   return markRemovable(vols, o.ask);
 }
 
@@ -234,4 +266,4 @@ async function refresh() {
 
 function current() { return [...known.values()]; }
 
-module.exports = { start, stop, refresh, current, isCard, isSlotCard, holdsDestination, dropDestinationSound, markRemovable, watchedVolumes, removableFrom, canBeCard, CARD_DIRS, POLL_MS, PROBE_MS };
+module.exports = { start, stop, refresh, current, isCard, isSlotCard, holdsDestination, hasProject, folderOnCard, dropDestinationSound, markRemovable, watchedVolumes, removableFrom, canBeCard, CARD_DIRS, POLL_MS, PROBE_MS };

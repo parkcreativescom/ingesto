@@ -22,9 +22,15 @@ function newSetup(card) {
     card, facts: null, days: null, allDays: [],
     projectName: '', projectMode: 'new', projectExists: false, newName: '', newDate: '', newClient: '', newTitle: '', dateTouched: false, calMonth: '', calFocus: '',
     state: null, check: null,
-    ticked: [], dayFor: {}, daysTouched: false, fileUnder: '', dayNo: 1, dayConflict: false, dayTouched: false, datePicked: false,
+    ticked: [], daysTouched: false, fileUnder: '', dayNo: 1, dayTouched: false, datePicked: false,
+    hand: emptyHand(), // what the operator set by hand (logic.js workOut); the fields beside it are worked out
+    today: '',
+    reading: false,    // the project was picked, named or is read again, and its answer is not on screen yet
+    fresh: false,      // that project was picked: its proposal's numbers are taken with its answer
+    starting: false,   // Offload was pressed and its questions are not answered yet
+    rev: 0,            // bumped by every change, so a press on Offload under way notices one
     media: 'camera', letter: 'A', letterSource: 'free', rollNo: 1, rollSource: 'M', reel: '',
-    rollTouched: false, onlyNew: false, dayAnchor: '',
+    onlyNew: false, dayAnchor: '',
     collision: null, cardGone: false, destMissing: '',
     countdown: 0, countdownTimer: null, autoStarted: false,
     rolloverRead: 4,   // the rollover the card's dates were read with

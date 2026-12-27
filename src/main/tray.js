@@ -135,7 +135,7 @@ function togglePopover() { if (isPopoverShown()) hidePopover(); else showPopover
 // ── Messages from the panel (main.js registers the IPC, see offload-ipc.js) ──
 function onRendered() {
   rendered = true;
-  run = false;   // a page drawn again has no offload of its own running
+  setRun(false);   // a page drawn again has no offload of its own running
   if (pending) { const r = pending; pending = null; showPopover(r); }
 }
 function onResize(h) {
@@ -155,10 +155,11 @@ function setHold(on) {
 
 // An offload is on in the panel, from its first roll to its last: the panel stays
 // open, and on top, between two rolls too (main is not busy for a moment then).
-// It changes nothing else: a menu's or a dialog's hold works as before.
-function setRun(on) { run = !!on; }
+// The percentage beside the icon stays as long, and goes with the offload. It
+// changes nothing else: a menu's or a dialog's hold works as before.
+function setRun(on) { run = !!on; if (!run && !busy) setStatusText(null); }
 
-function setBusy(on) { busy = !!on; if (!busy) setStatusText(null); }
+function setBusy(on) { busy = !!on; if (!busy && !run) setStatusText(null); }
 function setStatusText(text) {
   if (!tray) return;
   try { tray.setTitle(text ? String(text) : ''); } catch (_) {}

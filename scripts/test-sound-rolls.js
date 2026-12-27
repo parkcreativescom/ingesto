@@ -102,6 +102,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
   const { call, userData } = H.loadMain();
   const F  = require('../src/main/offload-finish');
   const LH = require('../src/main/local-history');
+  const CD = require('../src/main/card-days');
 
   const rootMain = H.fresh('snd-projects'), rootBackup = H.fresh('snd-backup');
   let prefs = await call('offload-prefs-save', { projectsRoot: rootMain, backupRoot: rootBackup, rolloverHour: 4, verifyLevel: 'verify', operator: 'Jo Bloggs', role: 'Sound' });
@@ -112,6 +113,8 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     printPdf: async (f) => { printed.push(f); return Buffer.from('%PDF-1.4 stand-in for ' + path.basename(f)); },
     notify: (o) => { notes.push(o); return true; },
     eject: async (p) => { ejects.push(p); return { ok: true }; },
+    // The volumes named here are not there: they stand for a card still in, the one the offload began with.
+    mounted: async () => true, cardPrint: async () => 'same',
   }, extra || {});
 
   // The setup the panel makes for this card in this project: the answers of
@@ -254,7 +257,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
      'a history line per roll (' + hist.map(e => e.rec.offload.roll).join(', ') + ')');
   ok(notes.length === notesBefore, 'no notification per roll');
   ok([0, 1, 2].every(i => run1.finishes[i].errors.length === 0 && run1.finishes[i].verified === true), 'each roll judged verified by main, without errors');
-  const end1 = await run1.end({ eject: true, source: { path: '/Volumes/SNDTEST' } });
+  const end1 = await run1.end({ eject: true, source: { path: '/Volumes/SNDTEST', print: 'same' } });
   ok(end1.notified && notes.length === notesBefore + 1 && notes[notes.length - 1].title === '3 rolls on 3 recording dates, verified',
      'one notification at the end: "' + (notes[notes.length - 1] || {}).title + '"');
   ok(/^SOUND_TEST\. S002 to S004, Day02 to Day04\. 2 copies verified\.$/.test(notes[notes.length - 1].body), 'its body: ' + notes[notes.length - 1].body);
@@ -299,7 +302,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
   ok(sum2.kind === 'cancelled' && sum2.rows.map(r => r.state).join() === 'Verified,Stopped,Not started' && /S002 is incomplete\. S003 was not started\./.test(sum2.lead),
      'the done screen: Verified, Stopped, Not started (' + sum2.lead + ')');
   ok(sum2.copies === '', 'no copy count on a stopped offload');
-  const end2 = await run2.end({ eject: true, source: { path: '/Volumes/SNDTEST' } });
+  const end2 = await run2.end({ eject: true, source: { path: '/Volumes/SNDTEST', print: 'same' } });
   ok(end2.notified && /^1 of 3 rolls verified$/.test(notes[notes.length - 1].title) && /S002 stopped, S003 not started\. Do not format this card\./.test(notes[notes.length - 1].body),
      'one notification for the stop: ' + notes[notes.length - 1].title + '; ' + notes[notes.length - 1].body);
   ok(end2.ejected === false && /Not every roll/.test(end2.ejectError || ''), 'no eject');
@@ -523,11 +526,45 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     run2.project = 'SOUND_PRO';
     const proId = 'proid' + Date.now().toString(36);
     for (let i = 0; i < 3; i++) await F.finishRoll(lie(run2, i, { runId: proId }), deps(run2.runDests, { mode: 'pro' }));
-    const endPro = await F.finishRun(copy({ runId: proId, project: 'SOUND_PRO', source: { path: '/Volumes/SNDPRO' },
+    const endPro = await F.finishRun(copy({ runId: proId, project: 'SOUND_PRO', source: { path: '/Volumes/SNDPRO', print: 'same' },
       rolls: run2.rolls.map(x => ({ roll: x.roll, dayNo: x.dayNo, shootDate: x.day })), eject: true }), deps(run2.runDests));
     const proOne = await F.finishRoll(lie(run2, 0, { runId: '' }), deps(run2.runDests, { mode: 'pro' }));
     ok(proOne.verified === true, 'one roll the engine read back, no run id: main says verified');
     ok(endPro.verified === true && endPro.ejected === true, 'the same panel on rolls the engine verified: verified, ejected');
+    // Every eject compares the card first (brief 6b, N2). One roll, several, and the button of the result.
+    const refuses = { eject: async (p) => { ejects.push(p); return { ok: false, error: 'in use' }; } }, AT = '/Volumes/WirelessPRO';
+    const three = (d, print) => [
+      ['one roll', () => F.finishRoll(lie(run2, 0, { eject: true, source: { path: AT, name: 'x', print } }), deps(run2.runDests, Object.assign({ mode: 'pro' }, d)))],
+      ['several rolls', () => F.finishRun(copy({ runId: proId, project: 'SOUND_PRO', source: { path: AT, print }, rolls: run2.rolls.map(x => ({ roll: x.roll, dayNo: x.dayNo, shootDate: x.day })), eject: true }), deps(run2.runDests, d))],
+      ['the button', () => F.ejectCard({ path: AT, print }, deps(run2.runDests, d))],
+    ];
+    const gives = async (what, d, print, asked, want) => {
+      for (const [who, go] of three(d, print)) {
+        const n = ejects.length, a = await go();
+        ok(ejects.length === n + asked && a.ejected === want.ejected && a.ejectError === want.ejectError, who + ', ' + what + ': ' + (a.ejected ? 'ejected' : a.ejectError || 'not ejected, nothing said'));
+      }
+    };
+    // Two transmitters with files of the same names, sizes and dates: their real prints.
+    const tx = (name, byte) => { const d = H.fresh(name); H.card(d, { '00001_Wireless PRO.WAV': 'RIFF' + byte.repeat(60000), '00002_Wireless PRO.WAV': 'RIFF' + byte.repeat(50000) }); return d; };
+    const tx1 = tx('snd-tx1', 'a'), tx2 = tx('snd-tx2', 'b'), print1 = (await call('card-days', tx1, 4)).print;
+    const reads = (dir) => ({ cardPrint: (p) => (p === AT ? CD.cardPrint(dir, 4) : '') });
+    const OTHER = 'Another card is in now. It was not ejected.';
+    await gives('the card it was', reads(tx1), print1, 1, { ejected: true, ejectError: null });
+    await gives('swapped for the second transmitter while the copies were read back', reads(tx2), print1, 0, { ejected: false, ejectError: OTHER });
+    await gives('the card gives no answer', { cardPrint: async () => '' }, print1, 0, { ejected: false, ejectError: OTHER });
+    let read = 0;
+    await gives('the volume does not answer', { mounted: async () => null, cardPrint: async () => { read++; return print1; } }, print1, 0, { ejected: false, ejectError: OTHER });
+    ok(read === 0, 'and such a volume is not read (that would hold the main process)');
+    await gives('reading it fails', { cardPrint: async () => { throw new Error('EIO'); } }, print1, 0, { ejected: false, ejectError: OTHER });
+    await gives('a panel that sends no print', reads(tx1), '', 0, { ejected: false, ejectError: OTHER });
+    await gives('macOS refuses', Object.assign({}, refuses, reads(tx1)), print1, 1, { ejected: false, ejectError: 'The card could not be ejected: in use' });
+    await gives('the eject throws', Object.assign({ eject: async (p) => { ejects.push(p); throw new Error('no diskutil'); } }, reads(tx1)), print1, 1, { ejected: false, ejectError: 'The card could not be ejected: no diskutil' });
+    // A card taken out by hand is no card that stayed in (round 6, K2): gone before, and gone while it was tried.
+    await gives('the card is not mounted any more', Object.assign({}, reads(tx1), { mounted: undefined }), print1, 0, { ejected: false, ejectError: null });
+    let left = 0;
+    await gives('taken out during the eject', Object.assign({}, refuses, reads(tx1), { mounted: async () => ++left % 2 === 1 }), print1, 1, { ejected: false, ejectError: null });
+    const notCard = await F.ejectCard({ path: tx1, print: print1 }, deps(run2.runDests));
+    ok(!notCard.ejected && /^Not a card: /.test(notCard.ejectError), 'a path that is no volume is never ejected');
   }
 
   // J5: main's verdict is set where it is made; a step of the reports that throws later does not change it.
