@@ -216,6 +216,58 @@ function dayTaken(su) {
   return days[su.fileUnder] !== su.dayNo && Object.entries(days).some(([k, m]) => m === su.dayNo && k !== su.fileUnder);
 }
 
+// ── The main drive: a first and a second choice (PLAN section 12) ──────────
+// Main decides which folder is used (src/main/main-drive.js); here its answer is put
+// into the settings and into words. No drive is compared or asked in the panel.
+// The answer, when it was made for the folders the settings hold now, else null.
+function driveOf(prefs, drive) {
+  return drive && prefs && prefs.projectsRoot2 === drive.second.folder && prefs.projectsRoot === drive.first.folder ? drive : null;
+}
+// The settings with the decided folder as the projects folder: what the Destination block
+// draws and the request is built from. When nothing may start, the first choice is shown.
+function withDrive(prefs, drive) {
+  const d = driveOf(prefs, drive);
+  return d ? Object.assign({}, prefs, { projectsRoot: d.folder || d.first.folder, drive: d }) : prefs;
+}
+function sameDrive(a, b) { return (a ? a.key : '') === (b ? b.key : ''); }
+// Why a press on Offload started nothing when the drives had changed meanwhile. '' when
+// nothing may start at all: that reason is the answer's own.
+function driveChangeText(before, now) {
+  if (!now || now.refused) return '';
+  if (before && before.folder === now.folder) return 'The drives have changed. Check the numbers and press Offload.';
+  return now.choice === 2 ? now.first.name + ' is not connected any more, so the offload goes to the second choice. Check the folder and press Offload.'
+    : now.first.name + ' is connected now, so the offload goes there. Check the folder and press Offload.';
+}
+// On the result of an offload to the second choice. drive: the answer it started with.
+function secondUsedText(drive) {
+  return drive && drive.choice === 2 ? drive.first.name + ' was not connected: the main copy is on ' + drive.second.name + '.' : '';
+}
+// By the names of the folders only: the same /Volumes/<name>, or both anywhere else.
+function volumeName(p) { const m = /^\/+Volumes\/+([^/]+)/.exec(String(p || '')); return m ? m[1] : ''; }
+function onOneDrive(a, b) { return !!a && !!b && volumeName(a) === volumeName(b); }
+function sameFolder(a, b) {
+  const n = (p) => String(p || '').replace(/\/+/g, '/').replace(/\/$/, '').normalize('NFC').toLowerCase();
+  return !!a && !!b && n(a) === n(b);
+}
+// Why a folder picked in Settings is not taken; '' when it is. The second choice cannot
+// be the projects folder or the backup folder, whichever of them is picked last.
+function pickRefusal(key, folder, prefs) {
+  const NEXT = ' Choose another folder.';
+  if (key !== 'projectsRoot2') return sameFolder(folder, prefs.projectsRoot2) ? 'That is the second choice already.' + NEXT : '';
+  if (sameFolder(folder, prefs.projectsRoot)) return 'That is the projects folder already.' + NEXT;
+  return sameFolder(folder, prefs.backupRoot) ? 'That is the backup folder.' + NEXT : '';
+}
+// The one hint line under the second choice in Settings: the first that applies.
+function secondHint(prefs, drive, refusedPick) {
+  if (refusedPick) return refusedPick;
+  const one = prefs.projectsRoot, two = prefs.projectsRoot2, d = driveOf(prefs, drive);
+  if (!one || !two) return '';
+  if (!volumeName(one) || (d && d.first.mac)) return 'Not used now: the projects folder is on this Mac, which is always connected.';
+  if (onOneDrive(one, two)) return 'On the same drive as the projects folder, so it is away when that one is.';
+  if (onOneDrive(two, prefs.backupRoot)) return 'On the same drive as the backup folder: when this one is used, both copies are on one drive.';
+  return d && d.choice === 2 ? d.first.name + ' is not connected: offloads go here now.' : '';
+}
+
 // ── The template and the engine's source ───────────────────────────────────
 function templateFor(su, prefs) { return su.media === 'sound' ? prefs.soundTemplate : prefs.cameraTemplate; }
 function sourceFor(su, prefs) {
@@ -228,7 +280,8 @@ function sourceFor(su, prefs) {
     camLetter: su.media === 'sound' ? 'S' : su.letter, rollNo: su.rollNo,
   };
 }
-// Where the roll will land, for the main and the backup destinations.
+// Where the roll will land, for the main and the backup destinations. hint: said under
+// the path, only while the second choice for the main drive is used.
 function destPreview(su, prefs, now) {
   const S = SH();
   const name = su.projectName || '';
@@ -237,6 +290,10 @@ function destPreview(su, prefs, now) {
   const rel = segs.join('/');
   if (prefs.projectsRoot) out.push({ role: 'Main', root: prefs.projectsRoot, project: name, rel, full: joinPath(prefs.projectsRoot, name, rel) });
   if (prefs.backupRoot) out.push({ role: 'Backup', root: prefs.backupRoot, project: name, rel, full: joinPath(prefs.backupRoot, name, rel) });
+  if (prefs.drive && prefs.drive.choice === 2) {
+    Object.assign(out[0], { role: 'Main, second choice', hint: prefs.drive.first.name + ' is not connected. Plug it in and the offload goes there.' });
+    if (out[1] && onOneDrive(prefs.projectsRoot, prefs.backupRoot)) out[1].hint = 'Main and backup are on one drive now. Two drives before formatting is the norm.';
+  }
   return out;
 }
 function joinPath(...parts) { return parts.filter(Boolean).map((p, i) => i ? String(p).replace(/^\/+|\/+$/g, '') : String(p).replace(/\/+$/, '')).join('/'); }
@@ -313,6 +370,7 @@ function startReasons(su, prefs, extra) {
   // The numbers on screen are still those of the project before.
   if (raw.reading) why.push('Reading the project.');
   if (!prefs.projectsRoot) why.push('Choose a projects folder in Settings.');
+  if (prefs.drive && prefs.drive.refused) why.push(prefs.drive.refused);
   if (!su.projectName) why.push('Name the project.');
   if (!su.ticked || !su.ticked.length) why.push(nothing ? nothing + '. Untick Copy only what is new to copy ' + (nothingNewDays(raw).length > 1 ? 'them' : 'it') + ' again.' : 'Tick at least one recording date.');
   if (su.media === 'camera' && !/^[A-Z]$/.test(su.letter || '')) why.push('Pick a camera letter.');
@@ -858,6 +916,7 @@ function goneCards(known, setupPath, now) {
 // ── Auto-start (opt-in): every condition, or no countdown ───────────────────
 function autoStartOk(su, prefs, ctx) {
   const c = ctx || {};
+  if (prefs.drive && prefs.drive.choice !== 1) return false;            // onto the first choice only
   if (!prefs.autoStart || !prefs.lastProject || su.projectName !== prefs.lastProject || !su.projectExists) return false;
   if (su.letterSource !== 'memory') return false;                       // a known camera of this project
   const days = (c.days && c.days.days) || [];

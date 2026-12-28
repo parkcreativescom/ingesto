@@ -16,6 +16,10 @@ function el(tag, cls, text) {
 function setText(id, t) { const e = $(id); if (e) e.textContent = t == null ? '' : String(t); }
 function show(id, on) { const e = $(id); if (e) e.hidden = !on; }
 
+// The settings with the folder main decided on (logic.js withDrive). P.prefs stays what
+// Settings holds.
+function usedPrefs() { return withDrive(P.prefs, P.drive); }
+
 const TITLES = { idle: 'Offload', setup: 'Offload', running: 'Offloading', done: 'Offload', settings: 'Settings' };
 function showScreen(name) {
   // A list or the calendar left open belongs to the screen going away.
@@ -34,6 +38,7 @@ function showScreen(name) {
 function renderIdle() {
   const list = $('idle-cards');
   show('idle-root', !!P.prefs && !P.prefs.projectsRoot);
+  setText('idle-root-hint', P.pickRefused);
   show('idle-empty', !P.cards.length);
   show('idle-busy', P.busy && !P.run);
   list.textContent = '';
@@ -189,12 +194,12 @@ function renderSetup() {
   show('su-date-warn', warns.length > 0);
 
   // Destination
-  const dests = $('su-dests'); dests.textContent = '';
+  const dests = $('su-dests'), used = usedPrefs(); dests.textContent = '';
   if (!P.prefs.projectsRoot) dests.appendChild(el('div', 'hint', 'No projects folder yet. Choose one in Settings.'));
   else {
     // Several rolls: the first and the last folder.
-    const sp = splitPreview(su, P.prefs);
-    for (const d of destPreview(su, P.prefs)) {
+    const sp = splitPreview(su, used);
+    for (const d of destPreview(su, used)) {
       const row = el('div', 'dest');
       row.appendChild(el('div', 'dest-role', d.role));
       const p = el('div', 'path');
@@ -211,6 +216,7 @@ function renderSetup() {
         p.appendChild(el('b', null, d.rel));
         row.appendChild(p);
       }
+      if (d.hint) row.appendChild(el('div', 'hint', d.hint));
       dests.appendChild(row);
     }
     if (!P.prefs.backupRoot) dests.appendChild(el('div', 'hint', 'No backup destination set. Two copies before formatting is the norm.'));
@@ -248,7 +254,7 @@ function renderRollRows(rows, S) {
 
 function renderStartButton() {
   const su = P.su; if (!su) return;
-  const why = startReasons(su, P.prefs, { busy: P.busy, cardGone: su.cardGone, collision: su.collision, destMissing: su.destMissing });
+  const why = startReasons(su, usedPrefs(), { busy: P.busy, cardGone: su.cardGone, collision: su.collision, destMissing: su.destMissing });
   const go = $('su-go');
   go.disabled = why.length > 0 || su.starting;
   // The size of what is ticked, not of the card (bp 2026-12-07).
@@ -256,7 +262,8 @@ function renderStartButton() {
   go.textContent = su.countdown > 0 ? 'Starting in ' + su.countdown + ' s' : 'Offload ' + (bytes ? fmtBytes(bytes) : '');
   setText('su-go-sub', splitLine(su));
   setText('su-close', su.countdown > 0 ? 'Cancel' : 'Close');
-  setText('su-reason', why[0] || '');
+  // What a press was refused for stays until the next change or press (su.refused).
+  setText('su-reason', why[0] || su.refused);
 }
 
 // ── Running ─────────────────────────────────────────────────────────────────
@@ -340,8 +347,16 @@ function renderDone() {
   if (dn.halt) ul.appendChild(el('li', 'partial', dn.halt));
   setText('dn-copies', s.copies);
   const wrote = dn.results.some(r => r && !r.refused && r.destPath);
+  drawSecondUsed(ul, dn, wrote);
   show('dn-finder', wrote);
   drawButton('dn-report', reportButton(dn));
+}
+
+// The second choice was used: said first, where the main copy is. By the answer the
+// offload started with, whatever is connected now.
+function drawSecondUsed(ul, dn, wrote) {
+  const t = wrote ? secondUsedText(dn.run && dn.run.drive) : '';
+  if (t) ul.appendChild(el('li', null, t));
 }
 
 // The done screen of an offload of several rolls: a row per roll (date, Day,
@@ -390,6 +405,7 @@ function renderDoneRun(dn) {
   else if (rf.ejectError) ul.appendChild(el('li', 'partial', rf.ejectError));
   setText('dn-copies', s.copies);
   const wrote = Object.values(dn.run.outcome || {}).some(R => (R || []).some(r => r && !r.refused && r.destPath));
+  drawSecondUsed(ul, dn, wrote);
   show('dn-finder', wrote);
   show('dn-report', false);
 }
@@ -398,6 +414,9 @@ function renderDoneRun(dn) {
 function renderSettings() {
   const p = P.prefs; if (!p) return;
   setText('st-root', p.projectsRoot || 'Not set');
+  setText('st-root2', p.projectsRoot2 || 'None');
+  show('st-root2-rm', !!p.projectsRoot2);
+  setText('st-root2-hint', secondHint(p, P.drive, P.pickRefused));
   setText('st-backup', p.backupRoot || 'None');
   show('st-backup-rm', !!p.backupRoot);
   const box = $('st-verify'); box.textContent = '';

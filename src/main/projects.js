@@ -6,12 +6,16 @@
 // its .offload.json (rememberCamera). Never touches a card: the card is only
 // listed (card-days.js), read-only.
 //
-//   listProjects(root, historyEntries) -> [{ name, path, mtime }]   newest first, at most 15
+//   listProjects(root, historyEntries, away) -> [{ name, path, mtime }]   newest first,
+//       at most 15. root: one folder or a list (the two choices for the main drive),
+//       each name once; away: those of them that are not read, known by history only
 //   projectNameOk(name, roots) -> bool   the one rule for a name the IPC looks up
-//   projectState(projectPath, backupProjectPath, templates)
+//   projectState(projectPath, backupProjectPath, templates, more)
 //       -> { days: { 'YYYY-MM-DD': n }, byLetter: { A: 2, S: 3 }, cameras: { 'Sony FX3': 'A' } }
+//       more: { name, disk: [project folders], away: [project folders], history }, the
+//       same project on the choice that is not used: read there, or from the history
 //   rememberCamera(projectPath, label, letter) -> true
-//   ensureProject(roots, name) -> [paths]   throws with a message on refusal
+//   ensureProject(roots, name, known) -> [paths]   known: more roots whose folders name a project; throws with a message on refusal
 //   cardVsProject(projectPaths, cardPath, rolloverHour)   async
 //       -> { perDay: { day: { media, ingested, onSomeDrives, rolls: [{ roll, dayFolder }] } },
 //            totalMedia, totalIngested, totalOnSomeDrives,
@@ -29,6 +33,7 @@ const { scanRollsInDests } = require('./counter-scan');
 const { cardFileList, fileSample } = require('./card-days');
 const { cleanProjectName } = require('../shared/offload-projects');
 const { isSafeFolderName } = require('../shared/folder-names');
+const { samePath, sameName } = require('./main-drive');
 
 const MAX_PROJECTS = 15;
 const MEMORY_FILE = '.offload.json';
@@ -42,10 +47,6 @@ const ROLL_DEPTH = 6;
 
 const hidden = (name) => name.startsWith('.') || name.startsWith('_');
 function isDir(p) { try { return fs.statSync(p).isDirectory(); } catch (_) { return false; } }
-function samePath(a, b) {
-  const n = (p) => path.resolve(String(p)).replace(/[\\/]+$/, '').normalize('NFC');
-  return n(a).toLowerCase() === n(b).toLowerCase();   // macOS and Windows ignore case
-}
 
 // ── Names ───────────────────────────────────────────────────────────────────
 // A folder already on a drive keeps the name it has, even one with a space or
@@ -71,7 +72,7 @@ function projectNameOk(name, roots) {
 // into this root: a project whose drive is not attached right now still
 // appears, under the name it had. The newer of the folder's date and the last
 // offload decides the order.
-function listProjects(root, historyEntries) {
+function listProjects(root, historyEntries, away) {
   const byName = new Map();
   const add = (name, p, mtime) => {
     const key = name.normalize('NFC').toLowerCase();
@@ -79,23 +80,28 @@ function listProjects(root, historyEntries) {
     if (!cur) byName.set(key, { name, path: p, mtime });
     else if (mtime > cur.mtime) cur.mtime = mtime;
   };
-  const r = typeof root === 'string' && root && path.isAbsolute(root) ? root : '';
-  if (!r) return [];
-  let entries = [];
-  try { entries = fs.readdirSync(r, { withFileTypes: true }); } catch (_) {}
-  for (const e of entries) {
-    if (!plainFolderName(e.name)) continue;
-    const p = path.join(r, e.name);
-    if (!e.isDirectory() && !(e.isSymbolicLink() && isDir(p))) continue;
-    let mtime = 0;
-    try { mtime = fs.statSync(p).mtimeMs; } catch (_) { continue; }
-    add(e.name, p, mtime);
+  const roots = (Array.isArray(root) ? root : [root]).filter(r => typeof r === 'string' && r && path.isAbsolute(r));
+  if (!roots.length) return [];
+  for (const r of roots) {
+    // Its drive is away (a folder left behind there is not the drive) or gives no answer.
+    if ((away || []).includes(r)) continue;
+    let entries = [];
+    try { entries = fs.readdirSync(r, { withFileTypes: true }); } catch (_) {}
+    for (const e of entries) {
+      if (!plainFolderName(e.name)) continue;
+      const p = path.join(r, e.name);
+      if (!e.isDirectory() && !(e.isSymbolicLink() && isDir(p))) continue;
+      let mtime = 0;
+      try { mtime = fs.statSync(p).mtimeMs; } catch (_) { continue; }
+      add(e.name, p, mtime);
+    }
   }
   for (const h of (Array.isArray(historyEntries) ? historyEntries : [])) {
     for (const d of ((h && Array.isArray(h.dests)) ? h.dests : [])) {
       if (!d || typeof d.path !== 'string' || !d.path) continue;
       const name = path.basename(d.path.replace(/[\\/]+$/, ''));
-      if (!name || hidden(name) || !samePath(path.dirname(d.path.replace(/[\\/]+$/, '')), r)) continue;
+      const r = name && !hidden(name) && roots.find(x => samePath(path.dirname(d.path.replace(/[\\/]+$/, '')), x));
+      if (!r) continue;
       // A name from the history whose folder is not here must be a clean one,
       // or the lookups would refuse it (see projectNameOk).
       if (cleanProjectName(name) !== name && !byName.has(name.normalize('NFC').toLowerCase())) continue;
@@ -147,14 +153,37 @@ function camerasOf(memory) {
   return out;
 }
 
-function projectState(projectPath, backupProjectPath, templates) {
-  const roots = [projectPath, backupProjectPath].filter(p => typeof p === 'string' && p && isDir(p));
+// What this Mac's history has of a project on drives that are not read: every roll
+// offloaded there counts, a stopped or failed one too, because its folder is on the drive.
+function historyState(name, folders, entries) {
+  const out = { days: {}, byLetter: {}, cameras: {} };
+  if (!name || !folders.length) return out;
+  for (const e of (Array.isArray(entries) ? entries : [])) {
+    const o = e && e.rec && e.rec.offload;
+    if (!o || !sameName(o.project, name) || !(e.dests || []).some(d => d && typeof d.path === 'string' && folders.some(f => samePath(d.path, f)))) continue;
+    const day = dashedDay(String(o.shootDate || '').replace(/-/g, '')), n = parseInt(o.dayNo, 10);
+    // The lowest number of a date, as the folders on a drive give it.
+    if (day && n > 0 && !(out.days[day] <= n)) out.days[day] = n;
+    const r = /^([A-Z])(\d+)$/.exec(String(o.roll || ''));
+    if (r && !(out.byLetter[r[1]] >= Number(r[2]))) out.byLetter[r[1]] = Number(r[2]);
+    const label = String(e.rec.cam || '').trim().slice(0, 200);
+    if (label && /^[A-Z]$/.test(o.cameraLetter || '')) out.cameras[label] = o.cameraLetter;
+  }
+  return out;
+}
+
+function projectState(projectPath, backupProjectPath, templates, more) {
+  const x = more || {}, away = historyState(x.name, x.away || [], x.history);
+  const roots = [projectPath, backupProjectPath].concat(x.disk || []).filter(p => typeof p === 'string' && p && isDir(p));
   const days = {};
+  // Main and backup first: they keep their number for a date.
   for (const r of roots) dayFoldersIn(r, days);
+  for (const [d, n] of Object.entries(away.days)) if (!(d in days)) days[d] = n;
   const tpls = (Array.isArray(templates) ? templates : [templates]).filter(t => typeof t === 'string' && t);
   const byLetter = roots.length && tpls.length ? scanRollsInDests(roots, tpls).byLetter : {};
+  for (const [L, n] of Object.entries(away.byLetter)) if (!(byLetter[L] >= n)) byLetter[L] = n;
   // The main drive's memory first; the backup's fills in what it lacks.
-  const cameras = {};
+  const cameras = Object.assign({}, away.cameras);
   for (const r of roots.slice().reverse()) Object.assign(cameras, camerasOf(readMemory(r)));
   return { days, byLetter, cameras };
 }
@@ -181,11 +210,11 @@ function rememberCamera(projectPath, label, letter) {
 // on the main drive either: the operator plugs it in, or removes the backup
 // folder in Settings to offload to the main drive alone (fail closed, on
 // purpose: a run that silently drops the backup is one copy, not two).
-function ensureProject(roots, name) {
+function ensureProject(roots, name, known) {
   const n = typeof name === 'string' ? name : '';
   const list = (Array.isArray(roots) ? roots : [roots]).filter(r => typeof r === 'string' && r);
   if (!list.length) throw new Error('No projects folder is set.');
-  if (!projectNameOk(n, list)) throw new Error('Not a usable project name: "' + n + '". Use letters, digits, _ and -.');
+  if (!projectNameOk(n, list.concat(known || []))) throw new Error('Not a usable project name: "' + n + '". Use letters, digits, _ and -.');
   const uniq = [];
   for (const r of list) if (!uniq.some(u => samePath(u, r))) uniq.push(r);
   for (const r of uniq) {

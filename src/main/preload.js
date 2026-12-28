@@ -146,8 +146,13 @@ Object.assign(ingestoAPI, {
   projectsList:         ()              => ipcRenderer.invoke('projects-list'),
   projectState:         (name)          => ipcRenderer.invoke('project-state', name),
   projectCardCheck:     (name, card, rollover) => ipcRenderer.invoke('project-card-check', name, card, rollover),
-  projectEnsure:        (name, card)    => ipcRenderer.invoke('project-ensure', name, card),
+  projectEnsure:        (name, card, folder) => ipcRenderer.invoke('project-ensure', name, card, folder),
   projectRememberCamera: (name, label, letter) => ipcRenderer.invoke('project-remember-camera', name, label, letter),
+
+
+  // -- the main drive: a first and a second choice --
+  mainDrive:            ()              => ipcRenderer.invoke('main-drive-now'),
+  onMainDrive:          (cb)            => subscribe('main-drive', (_, d) => cb(d)),
 
 
   // -- reports (phase 7b) --

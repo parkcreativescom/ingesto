@@ -88,6 +88,17 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     ok((await call('project-ensure', 'NEXT_ONE', lumix)).ok === true, 'known by the project report as well');
   }
 
+  console.log('\nthe second choice for the main drive is no card either');
+  {
+    // Sound and nothing else on it, as while its first sound roll is being copied there.
+    const lumix = camera('cd-LUMIX-3'), second = recorder('cd-second'); fs.mkdirSync(path.join(second, 'FOOTAGE'));
+    await call('offload-prefs-save', { projectsRoot: main, projectsRoot2: '', backupRoot: '' });
+    ok((await see(vol(lumix, 'sdcard'), vol(second))).includes(second), 'a drive of sound files that is no destination is listed');
+    await call('offload-prefs-save', { projectsRoot2: path.join(second, 'FOOTAGE') });
+    ok(!(await see(vol(lumix, 'sdcard'), vol(second))).includes(second), 'with the second choice on it, it is not');
+    await call('offload-prefs-save', { projectsRoot2: '' });
+  }
+
   console.log('\nthe finish steps run in the order they came');
   {
     const F = require('../src/main/offload-finish');

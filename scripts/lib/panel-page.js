@@ -9,6 +9,10 @@
 // The settings are kept: what the page saves is merged into what it loaded, with
 // the rules of src/main/offload-prefs.js, and the whole is answered, as main does.
 //
+// The page's own delays (setTimeout, setInterval) and the one of settle are divided
+// by SPEED, so that a test does not wait out the pauses meant for a person. Their
+// order stays. A test waits with page.settle, never with Node's own setTimeout.
+//
 //   const page = await require('./lib/panel-page').load({ api: { cardDays: async () => ... } });
 //   page.fire('#su-only-new', 'change', { checked: true });
 //   page.el('rn-phase').textContent; page.calls.filter(c => c.name === 'popoverRun');
@@ -19,6 +23,10 @@ const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..', '..');
 const offloadPrefs = require('../../src/main/offload-prefs');
+
+// PANEL_PAGE_SPEED=1 runs the page at its real pace.
+const SPEED = Number(process.env.PANEL_PAGE_SPEED) > 0 ? Number(process.env.PANEL_PAGE_SPEED) : 5;
+const sooner = (timer) => (f, ms, ...a) => timer(f, (Number(ms) || 0) / SPEED, ...a);
 
 function makeEl(id) {
   const listeners = {};
@@ -61,7 +69,7 @@ async function load(opts) {
     activeElement: null,
   };
   // window.ingesto: the events are kept for the test to send; every other call is recorded.
-  const EVENT_CALLS = new Set(['onCardInserted', 'onCardGone', 'onPopoverShown', 'onIngestBusy', 'onCopyProgress']);
+  const EVENT_CALLS = new Set(['onCardInserted', 'onCardGone', 'onPopoverShown', 'onIngestBusy', 'onCopyProgress', 'onMainDrive']);
   const answers = Object.assign({
     offloadPrefsLoad: async () => ({ projectsRoot: '/Volumes/RAID/Projects', backupRoot: '/Volumes/BACKUP/Projects', verifyLevel: 'verify', rolloverHour: 4,
       role: 'DIT', operator: '', operatorDefault: 'bp', cameraTemplate: '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}', soundTemplate: '{shootdate}_Day{day}/Sound_Media/{roll}', autoOpen: true }),
@@ -81,7 +89,7 @@ async function load(opts) {
     return (...args) => { calls.push({ name, args }); return Promise.resolve(typeof answers[name] === 'function' ? answers[name](...args) : null); };
   } });
   const ctx = { console, Date, Math, JSON, Promise, Number, String, Array, Object, Set, Map, Error,
-    setTimeout, clearTimeout, setInterval, clearInterval, document, ResizeObserver: class { observe() {} } };
+    setTimeout: sooner(setTimeout), clearTimeout, setInterval: sooner(setInterval), clearInterval, document, ResizeObserver: class { observe() {} } };
   ctx.window = ctx; ctx.self = ctx; ctx.ingesto = ingesto;
   vm.createContext(ctx);
   const html = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover.html'), 'utf8');
@@ -103,7 +111,7 @@ async function load(opts) {
       for (const f of target.listeners[type] || []) f.call(target, ev);
     },
     // Lets pending promises and the short timers of the page run.
-    async settle(ms) { await new Promise(r => setTimeout(r, ms || 0)); await new Promise(r => setImmediate(r)); },
+    async settle(ms) { await new Promise(r => setTimeout(r, (ms || 0) / SPEED)); await new Promise(r => setImmediate(r)); },
     calledWith: (name) => calls.filter(c => c.name === name),
   };
   return page;

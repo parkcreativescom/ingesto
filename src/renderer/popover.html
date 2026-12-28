@@ -42,6 +42,7 @@
     <div id="idle-root" class="notice" hidden>
       <p>Choose where offloads go before the first card.</p>
       <button id="idle-set-root" class="btn btn-primary" type="button">Choose a projects folder</button>
+      <div id="idle-root-hint" class="hint" role="status"></div>
     </div>
     <div id="idle-cards"></div>
     <div id="idle-empty" class="empty">
@@ -224,6 +225,11 @@
     <div class="field">
       <div class="label">Projects folder (Main destination)</div>
       <div class="path-row"><div id="st-root" class="path"></div><button id="st-root-btn" class="btn btn-quiet" type="button">Choose</button></div>
+    </div>
+    <div class="field">
+      <div class="label">If that drive is not connected (optional)</div>
+      <div class="path-row"><div id="st-root2" class="path"></div><button id="st-root2-btn" class="btn btn-quiet" type="button" aria-describedby="st-root2-hint">Choose</button><button id="st-root2-rm" class="btn btn-quiet" type="button">Remove</button></div>
+      <div id="st-root2-hint" class="hint" role="status"></div>
     </div>
     <div class="field">
       <div class="label">Backup destination (optional)</div>

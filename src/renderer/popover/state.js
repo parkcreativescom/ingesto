@@ -10,6 +10,8 @@ const P = {
   busy: false,         // an ingest runs (started here or in the full window)
   cards: [],           // mounted cards, from cards-current and the card events
   prefs: null,         // offload-prefs (with operatorDefault)
+  drive: null,         // main's last answer which folder the main copy goes to; null without a second choice
+  pickRefused: '',     // Settings: why the folder just picked was not taken
   appVersion: '',
   projects: [],        // projects-list
   su: null,            // the setup of one card, see newSetup()
@@ -32,6 +34,8 @@ function newSetup(card) {
     media: 'camera', letter: 'A', letterSource: 'free', rollNo: 1, rollSource: 'M', reel: '',
     onlyNew: false, dayAnchor: '',
     collision: null, cardGone: false, destMissing: '',
+    refused: '',       // what the last press on Offload was refused for, until the next change or press
+    projectTouched: false, // a project was picked or named: the last project is not put in its place
     countdown: 0, countdownTimer: null, autoStarted: false,
     rolloverRead: 4,   // the rollover the card's dates were read with
     seq: 0,            // bumped by every reload, so a late answer of an older one is dropped

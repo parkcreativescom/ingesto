@@ -36,6 +36,18 @@ function treeState(dir) {
 const CAM   = '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}';
 const SOUND = '{shootdate}_Day{day}/Sound_Media/{roll}';
 
+// A folder of this test stands in for /Volumes: a drive in `mounted` is on a device of its
+// own, `silent` ones never answer. Set before main.js makes its decider.
+const drives = require('../src/main/main-drive').disk, VOL = H.fresh('Volumes'), mounted = new Set(), silent = new Set();
+const volOf = (p) => path.relative(VOL, p).split(path.sep)[0];
+drives.volumes = VOL; drives.ms = 150;
+const answers = (real) => async (p) => {
+  if (silent.has(volOf(p))) return new Promise(() => {});
+  const st = await real(p); if (path.dirname(p) === VOL && mounted.has(volOf(p))) st.dev = -1; return st;
+};
+drives.lstat = answers(fs.promises.lstat); drives.stat = answers(fs.promises.stat);
+setInterval(() => {}, 1000);   // the deadlines of the app do not keep the test alive
+
 const { call } = H.loadMain({ version: 'test-projects' });
 // After loadMain: projects.js pulls in manifests.js, which takes `app` from
 // electron, and only the harness's stand-in has one.
@@ -451,6 +463,70 @@ console.log('\nthe IPC handlers');
   ok(noMain.ok === false && /No projects folder/.test(noMain.error) && !fs.existsSync(path.join(broot, 'ONLY_B')),
      'project-ensure with no projects folder refuses, and makes nothing on the backup drive');
   await call('offload-prefs-save', { projectsRoot: root });
+}
+
+console.log('\nthe numbers carry on across the first and the second choice for the main drive');
+{
+  const F = (n) => { const d = path.join(VOL, n, 'FOOTAGE'); fs.mkdirSync(d, { recursive: true }); return d; };
+  const one = F('RAID'), two = F('SHUTTLE'), else_ = F('ELSE');
+  const roll = (root, day, r, project) => H.card(path.join(root, project || 'ACME'), { [day + '/' + (r[0] === 'S' ? 'Sound_Media' : 'Camera_Media/' + r[0] + '_CAM') + '/' + r + '/CLIP/C1.MP4']: 10 });
+  const entry = (root, day, dayNo, r, o) => ({ ts: Date.now(), dests: [{ name: 'ACME', path: path.join(root, 'ACME') }],
+    rec: Object.assign({ name: r, cam: 'Sony FX3', offload: { project: 'ACME', roll: r, shootDate: day, dayNo: String(dayNo), cameraLetter: r[0] === 'S' ? '' : r[0] } }, o || {}) });
+  await call('offload-prefs-save', { projectsRoot: one, projectsRoot2: two, backupRoot: '' });
+  roll(one, '20261220_Day01', 'A001'); roll(one, '20261220_Day01', 'A002'); roll(one, '20261221_Day02', 'A003'); roll(one, '20261221_Day02', 'A004');
+  fs.writeFileSync(path.join(one, 'ACME', '.offload.json'), JSON.stringify({ v: 1, cameras: { 'Sony FX3': 'A' } }));
+  await call('history-local-append', [entry(one, '2026-12-20', 1, 'A001'), entry(one, '2026-12-20', 1, 'A002'), entry(one, '2026-12-21', 2, 'A003', { rclass: 'r-err', result: 'canceled' }), entry(one, '2026-12-21', 2, 'A004', { rclass: 'r-err', result: 'ERROR' }),
+    // The same name on a folder that is neither choice, and another project on the first.
+    entry(else_, '2026-12-22', 9, 'A050', { cam: 'ARRI' }), Object.assign(entry(one, '2026-12-22', 8, 'A060'), { dests: [{ name: 'X', path: path.join(one, 'OTHER') }] })]);
+  const state = () => call('project-state', 'ACME');
+  const next = (s) => 'A' + String((s.byLetter.A || 0) + 1).padStart(3, '0'), day = (s, d) => nextDayNumber(s.days, d).n;
+
+  // First away, its mount point left behind as a folder that still holds the rolls.
+  roll(one, '20261220_Day01', 'A077'); mounted.add('SHUTTLE');
+  let s = await state();
+  ok(s.drive.choice === 2 && s.path === path.join(two, 'ACME') && s.exists === false, 'the first away, the second connected and empty: the project does not exist there yet');
+  ok(next(s) === 'A005' && s.cameras['Sony FX3'] === 'A', 'the next card of that camera is A005, letter A: stopped and failed rolls count, the folder left behind does not (' + next(s) + ')');
+  ok(day(s, '2026-12-22') === 3 && day(s, '2026-12-20') === 1 && day(s, '2026-12-21') === 2, 'a new date is Day03, a known date has its own number (' + JSON.stringify(s.days) + ')');
+  ok(!s.cameras.ARRI && !('2026-12-22' in s.days), 'a project of that name on a folder that is neither choice does not count');
+  ok((await call('projects-list')).map(p => p.name).sort().join() === 'ACME,OTHER', 'the list has what the history knows of the drive that is away');
+  fs.rmSync(path.join(one, 'ACME/20261220_Day01/Camera_Media/A_CAM/A077'), { recursive: true });
+
+  // First back, the second holds A005 and Day03.
+  roll(two, '20261222_Day03', 'A005'); mounted.add('RAID');
+  fs.writeFileSync(path.join(two, 'ACME', '.offload.json'), JSON.stringify({ v: 1, cameras: { 'Sony FX3': 'C', 'DJI': 'D' } }));
+  s = await state();
+  ok(s.drive.choice === 1 && next(s) === 'A006' && day(s, '2026-12-23') === 4 && day(s, '2026-12-22') === 3, 'the first back: A006, and a new date is Day04, on the first (' + next(s) + ', ' + JSON.stringify(s.days) + ')');
+  ok(s.cameras['Sony FX3'] === 'A' && s.cameras.DJI === 'D', 'the letters of the main folder win, the other one fills in');
+  const card = H.card(H.fresh('drive-card'), { 'CLIP/C1.MP4': 10 });
+  ok((await call('project-card-check', 'ACME', card, 4)).totalMedia === 1 && s.exists === true && s.backupPath === '', 'exists and the card check are about the folders of the run');
+  roll(two, '20261221_Day07', 'B002');
+  s = await state(); ok(s.days['2026-12-21'] === 2 && s.byLetter.B === 2, 'a date both have: the number of the first; a letter only the second has counts');
+  fs.mkdirSync(path.join(two, 'ONLY_TWO'));
+  const names = (await call('projects-list')).map(p => p.name);
+  ok(names.includes('ONLY_TWO') && names.filter(x => x === 'ACME').length === 1, 'the list: both, each name once (' + names.join(', ') + ')');
+  s = await call('project-state', 'ONLY_TWO'); ok(s.name === 'ONLY_TWO' && s.exists === false, 'a project only the second has does not exist on the first yet');
+
+  // The second is mounted and does not answer: it is not read.
+  // The list comes first when a setup opens, so it must look at the drives itself.
+  silent.add('SHUTTLE'); roll(two, '20261224_Day09', 'A099');
+  await call('history-local-append', [entry(two, '2026-12-22', 3, 'A005')]);
+  const reads = [], real = fs.readdirSync; fs.readdirSync = function (p, ...a) { reads.push(String(p)); return real.call(this, p, ...a); };
+  const l2 = await call('projects-list'); s = await state(); fs.readdirSync = real;
+  ok(s.drive.choice === 1 && s.drive.second.state === 'here' && s.drive.second.answered === false && !reads.some(p => p.startsWith(path.join(VOL, 'SHUTTLE'))) && reads.length > 0, 'the second mounted and silent: none of its folders is read');
+  ok(next(s) === 'A006' && s.days['2026-12-22'] === 3 && !('2026-12-24' in s.days) && l2.some(p => p.name === 'ACME'), 'its numbers come from the history (' + next(s) + ')');
+  silent.clear();
+
+  // The same project in another spelling: one folder on a Mac's drive, so one project here.
+  mounted.delete('RAID');
+  await call('history-local-append', [Object.assign(entry(one, '2026-12-27', 4, 'A007'), { dests: [{ name: 'Caf\u00e9', path: path.join(one, 'Cafe\u0301') }], rec: { cam: 'Sony FX3', offload: { project: 'Cafe\u0301', roll: 'A007', shootDate: '2026-12-27', dayNo: '4', cameraLetter: 'A' } } })]);
+  fs.mkdirSync(path.join(two, 'CAF\u00c9'));
+  s = await call('project-state', 'CAF\u00c9');
+  ok(s.drive.choice === 2 && s.byLetter.A === 7 && s.days['2026-12-27'] === 4 && s.cameras['Sony FX3'] === 'A', 'the history has the project in small letters and the other accent form: its numbers count (' + JSON.stringify(s.byLetter) + ')');
+  s = await call('project-state', 'acme');
+  ok(s.byLetter.A >= 5 && s.days['2026-12-20'] === 1, 'and ACME typed as acme');
+  mounted.add('RAID');
+  await call('offload-prefs-save', { projectsRoot2: '' });
+  s = await state(); ok(!('drive' in s) && s.byLetter.A === 4, 'without a second choice: the first alone, as before');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -69,14 +69,69 @@ async function openSetup(card, auto) {
   const seq = ++su.seq;
   // The rollover the dates are read with: Resume compares the card again with it.
   su.rolloverRead = P.prefs.rolloverHour;
-  try { P.projects = await API.projectsList(); } catch (_) { P.projects = []; }
-  // The last project used, when it still exists; else a new one.
-  const last = P.projects.find(p => p.name === P.prefs.lastProject);
-  if (last) { su.projectMode = 'existing'; su.projectName = last.name; su.projectExists = true; }
-  // A new project starts empty: the field shows the pattern to type (bp 2026-12-07).
-  else { su.projectMode = 'new'; su.projectName = ''; }
+  await readProjects(su);
   if (!(await readCard(su, true))) return;
   if (auto) maybeAutoStart();
+}
+
+// Reads the project list, and proposes the last project used when it still exists. A new
+// project starts empty: the field shows the pattern to type (bp 2026-12-07). One picked or
+// named meanwhile stays: the list can answer late, and it is read again when a drive comes
+// or goes. Returns whether the setup got another project.
+let listReads = 0;
+async function readProjects(su) {
+  const mine = ++listReads;
+  let list = [];
+  try { list = (await API.projectsList()) || []; } catch (_) {}
+  // A read that began later answers for the drives as they are now.
+  if (mine !== listReads) return false;
+  P.projects = list;
+  if (P.su !== su || su.projectTouched || su.projectMode === 'existing' || (P.run && P.run.setup === su)) return false;
+  // Whatever its spelling: the two choices can hold it in capitals or not.
+  const last = list.find(p => p.name === P.prefs.lastProject) || list.find(p => sameFolder(p.name, P.prefs.lastProject));
+  if (last) { su.projectMode = 'existing'; su.projectName = last.name; su.projectExists = true; }
+  return !!last;
+}
+
+// ── The main drive (PLAN section 12) ────────────────────────────────────────
+// Whether a setup is open: on screen, or behind Settings. Not one whose offload runs or
+// whose result is on screen: those stay with the drive they started on.
+function setupOpen() { return !!P.su && !P.run && (P.screen === 'setup' || (P.screen === 'settings' && P.back === 'setup')); }
+// Main decided again: a drive came or went, a folder was changed, or a press on Offload
+// found another folder than the one on screen. The project is read again there, and
+// Offload stays off until its numbers are on screen; what the operator set stays.
+function driveChanged(d) {
+  const before = P.drive, su = P.su, open = setupOpen(), same = sameDrive(before, d);
+  P.drive = d;
+  if (P.screen === 'settings') renderSettings();
+  if (!open) return;
+  if (!same) {
+    // A countdown that ended in this answer is over: the next start is a press.
+    su.destMissing = ''; su.autoStarted = false;
+    // A press under way ends here (awaitProject counts as a change): it says why.
+    su.refused = su.starting ? driveChangeText(before, d) : '';
+    loadProject(false);
+  }
+  rereadList(su);
+}
+function rereadList(su) { readProjects(su).then((other) => { if (other && P.su === su && setupOpen()) loadProject(false); }); }
+// An answer that came with a project just read: its numbers are for that folder. The list
+// is read again when it is not the folder the page knew.
+function takeDrive(su, d) {
+  const before = P.drive;
+  if (sameDrive(before, d)) return;
+  P.drive = d;
+  su.destMissing = ''; su.refused = '';
+  // For the setup on screen: the answer can be one to the setup of the card before.
+  if (before && setupOpen()) rereadList(P.su);
+}
+API.onMainDrive(driveChanged);
+// Main's answer now, where no project is read with it (the start, a folder changed in
+// Settings). Not asked without a second choice.
+async function askDrive() {
+  if (!P.prefs || !P.prefs.projectsRoot2) return;
+  try { P.drive = await API.mainDrive(); } catch (_) {}
+  if (P.screen === 'settings') renderSettings();
 }
 
 // Reads the card's dates (and, the first time, its facts) with the rollover
@@ -133,9 +188,13 @@ async function loadProject(fresh) {
   // (the card read meanwhile, Settings and Back) is still about a project just picked.
   if (fresh) su.fresh = true;
   const seq = su.seq;
-  let state = null, check = null;
+  let state = null, check = null, drive;
+  // A project without a name yet still shows where it would go.
+  if (!su.projectName && P.prefs.projectsRoot2) { try { drive = await API.mainDrive(); } catch (_) {} }
+  if (drive) takeDrive(su, drive);
   if (su.projectName) {
     try { state = await API.projectState(su.projectName); } catch (_) { state = null; }
+    if (state && P.prefs.projectsRoot2) takeDrive(su, state.drive || null);
     if (state && state.exists) {
       try { check = await API.projectCardCheck(su.projectName, su.card.path, su.rolloverRead); } catch (_) { check = null; }
     }
@@ -173,7 +232,7 @@ function checkCollision() {
 }
 
 // The room question was about what was ticked before.
-function edited() { P.su.rev++; stopCountdown(); show('su-space', false); renderSetup(); checkCollision(); }
+function edited() { P.su.rev++; P.su.refused = ''; stopCountdown(); show('su-space', false); renderSetup(); checkCollision(); }
 
 bind('#su-project-btn', 'click', (e) => {
   e.stopPropagation();
@@ -183,6 +242,7 @@ bind('#su-project-btn', 'click', (e) => {
     .concat(P.projects.map(p => ({ label: p.name, value: p.name, selected: su.projectMode === 'existing' && su.projectName === p.name })));
   openDropdown($('su-project-list'), items, (v) => {
     stopCountdown();
+    su.projectTouched = true; su.refused = '';
     if (!v) { su.projectMode = 'new'; su.projectName = newProjectName(su.newDate, su.newClient, su.newTitle); }
     else { su.projectMode = 'existing'; su.projectName = v; }
     loadProject(true);
@@ -200,6 +260,7 @@ function onNewPart() {
 }
 function newNameChanged() {
   const su = P.su;
+  su.projectTouched = true; su.refused = '';
   su.projectName = newProjectName(su.newDate, su.newClient, su.newTitle);
   awaitProject(su);
   clearTimeout(nameTimer);
@@ -324,7 +385,7 @@ bind('#su-space-go', 'click', () => { show('su-space', false); startOffload(true
 function maybeAutoStart() {
   const su = P.su;
   // Not behind Settings: nobody would see the countdown.
-  if (!su || P.screen !== 'setup' || !autoStartOk(su, P.prefs, { days: su.days, check: su.check, collision: su.collision, today: today(), busy: P.busy })) return;
+  if (!su || P.screen !== 'setup' || !autoStartOk(su, usedPrefs(), { days: su.days, check: su.check, collision: su.collision, today: today(), busy: P.busy })) return;
   su.countdown = 10; su.autoStarted = true;
   renderStartButton();
   su.countdownTimer = setInterval(() => {
@@ -345,20 +406,29 @@ async function startOffload(spaceConfirmed) {
   const su = P.su; if (!su || su.starting) return;
   su.starting = true;
   try { await tryStart(su, spaceConfirmed); }
-  finally { su.starting = false; if (P.su === su && P.screen === 'setup' && !P.run) { const why = $('su-reason').textContent; renderStartButton(); if (!$('su-reason').textContent) setText('su-reason', why); } }
+  finally { su.starting = false; if (P.su === su && P.screen === 'setup' && !P.run) renderStartButton(); }
 }
 async function tryStart(su, spaceConfirmed) {
   stopCountdownKeepFlag();
-  const go = $('su-go'); go.disabled = true;
-  const fail = (t) => { renderStartButton(); setText('su-reason', t); };
-  if (startReasons(su, P.prefs, { busy: P.busy, collision: su.collision }).length) { renderStartButton(); return; }
+  const go = $('su-go');
+  // Kept on the setup, not only on screen: the project read again or a late answer draws
+  // the button once more, and the reason must still be there.
+  const fail = (t) => { su.refused = t; renderStartButton(); };
+  su.refused = ''; renderStartButton(); go.disabled = true;
+  // The settings with the folder on screen; every roll's request is built from them.
+  const prefs = usedPrefs();
+  if (startReasons(su, prefs, { busy: P.busy, collision: su.collision }).length) { renderStartButton(); return; }
   // After each wait: the card pulled meanwhile took its setup, or something was changed
   // on screen (another project, a tick, a number). What was asked is then not what the
   // screen shows, so nothing starts; the button is as the change left it.
   const rev = su.rev, changed = () => P.su !== su || su.rev !== rev;
   // The project folders, on both drives: the engine refuses a destination that
   // does not exist, and it must never create one by itself.
-  const ens = await API.projectEnsure(su.projectName, su.card.path).catch(e => ({ ok: false, error: String(e) }));
+  // With a second choice for the main drive it decides once more, and makes nothing when
+  // its answer is not the folder on screen.
+  const ens = await API.projectEnsure(su.projectName, su.card.path, ...(P.prefs.projectsRoot2 ? [prefs.projectsRoot] : [])).catch(e => ({ ok: false, error: String(e) }));
+  // Taken whatever was changed on screen meanwhile: main will not say it a second time.
+  if (ens && !ens.ok && ens.drive) { driveChanged(ens.drive); return; }
   if (changed()) return;
   // A folder that is on a card: said as main says it, with the setting to change.
   if (ens && ens.onCard) return fail(ens.error);
@@ -394,11 +464,12 @@ async function tryStart(su, spaceConfirmed) {
   if (cam && su.media === 'camera') API.projectRememberCamera(su.projectName, cam, su.letter).catch(() => {});
   savePrefs({ lastProject: su.projectName });
   // One roll, or one per recording date of a sound card (PLAN section 11).
-  const rolls = rollPayloads(su, P.prefs, { appVersion: P.appVersion, autoStarted: su.autoStarted, skipKeys,
+  const rolls = rollPayloads(su, prefs, { appVersion: P.appVersion, autoStarted: su.autoStarted, skipKeys,
     skipKeysByDay: su.check && su.check.skipKeysByDay });
   const lv = LEVEL_ENGINE[levelOf(P.prefs)];
   // su: a copy, made now; setup: the one on screen, which can change after the run.
-  P.run = { su: Object.assign({}, su), setup: su, rolls, i: 0, outcome: {}, finishes: {}, runId: rolls.length > 1 ? 'r' + Date.now().toString(36) : '',
+  // drive: main's answer the offload starts with, for its result.
+  P.run = { su: Object.assign({}, su), setup: su, drive: prefs.drive || null, rolls, i: 0, outcome: {}, finishes: {}, runId: rolls.length > 1 ? 'r' + Date.now().toString(36) : '',
     started: Date.now(), rollStarted: Date.now(), stopRequested: false, ended: '', state: {},
     plan: { destinations: rolls[0].payload.destinations.length, verifies: lv.verifies, reread: lv.proDoubleRead } };
   showScreen('running');
@@ -635,11 +706,15 @@ bind('#dn-eject', 'click', async () => {
 bind('#dn-done', 'click', () => { P.done = null; P.su = null; showScreen('idle'); });
 
 // ── Settings ────────────────────────────────────────────────────────────────
+const FOLDERS = ['projectsRoot', 'projectsRoot2', 'backupRoot'];
 async function savePrefs(part) {
   try { P.prefs = await API.offloadPrefsSave(part); } catch (_) {}
-  if (P.screen === 'settings') renderSettings();
+  const folder = FOLDERS.some(k => k in part);
+  // What was said about the folder before is over.
+  if (folder && P.su) { P.su.refused = ''; P.su.destMissing = ''; }
+  if (P.screen === 'settings') { renderSettings(); if (folder) askDrive(); }
   // The folder dialog answered after Back: the setup on screen shows the old folder.
-  else if (P.screen === 'setup' && P.su && ('projectsRoot' in part || 'backupRoot' in part)) loadProject(false);
+  else if (P.screen === 'setup' && P.su && folder) loadProject(false);
 }
 // An auto-start countdown stops: it would start the offload behind Settings.
 // A start whose questions are not answered yet stops too: what is changed there is not
@@ -648,18 +723,24 @@ bind('#btn-settings', 'click', () => { stopCountdown(); if (P.su) P.su.rev++; P.
 // Back to where Settings was opened from; a setup is re-read, since a
 // changed root, template or rollover changes what it proposes.
 bind('#btn-back', 'click', () => {
+  P.pickRefused = '';
   if (P.back === 'setup' && P.su) { showScreen('setup'); if (needsReread(P.su, P.prefs)) rereadCard(P.su); else loadProject(false); return; }
   if (P.back === 'done' && P.done) { showScreen('done'); renderDone(); return; }
   showScreen('idle');
 });
 async function chooseFolder(key) {
   const p = await API.browseFolderHeld().catch(() => null);
-  if (p) await savePrefs({ [key]: p });
+  if (!p) return;
+  P.pickRefused = pickRefusal(key, p, P.prefs);
+  if (P.pickRefused) { if (P.screen === 'settings') renderSettings(); return; }
+  await savePrefs({ [key]: p });
 }
 bind('#idle-set-root', 'click', async () => { await chooseFolder('projectsRoot'); renderIdle(); });
 bind('#st-root-btn', 'click', () => chooseFolder('projectsRoot'));
+bind('#st-root2-btn', 'click', () => chooseFolder('projectsRoot2'));
+bind('#st-root2-rm', 'click', () => { P.pickRefused = ''; savePrefs({ projectsRoot2: '' }); });
 bind('#st-backup-btn', 'click', () => chooseFolder('backupRoot'));
-bind('#st-backup-rm', 'click', () => savePrefs({ backupRoot: '' }));
+bind('#st-backup-rm', 'click', () => { P.pickRefused = ''; savePrefs({ backupRoot: '' }); });
 bind('#st-verify', 'change', (e) => { if (e.target && e.target.name === 'verify') savePrefs({ verifyLevel: e.target.value }); });
 bind('#st-auto-open', 'change', function () { savePrefs({ autoOpen: this.checked }); });
 bind('#st-auto-start', 'change', function () { savePrefs({ autoStart: this.checked }); });
@@ -753,6 +834,9 @@ document.addEventListener('keydown', (e) => {
 // ── Start-up ────────────────────────────────────────────────────────────────
 (async () => {
   try { P.prefs = await API.offloadPrefsLoad(); } catch (_) { P.prefs = { projectsRoot: '', backupRoot: '', autoOpen: true, verifyLevel: 'reread', rolloverHour: 4, role: 'DIT', cameraTemplate: '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}', soundTemplate: '{shootdate}_Day{day}/Sound_Media/{roll}' }; }
+  // Not waited for: a drive that sleeps would hold the first screen, and a card that comes
+  // in meanwhile would lose its setup to it.
+  askDrive();
   try { P.appVersion = await API.getVersion(); } catch (_) {}
   try { P.loginItem = await API.getLoginItem(); } catch (_) { P.loginItem = false; }
   try { P.busy = await API.ingestRunning(); } catch (_) {}

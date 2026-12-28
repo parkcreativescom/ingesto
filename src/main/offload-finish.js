@@ -13,7 +13,8 @@
 //                     the renderer's verifyLevel is a label, never trusted
 //                     for this), skipKeys, historyLocal (false: the
 //                     full window's "keep a history on this computer" is
-//                     off, so the roll is not recorded there), appVersion, fontUrl,
+//                     off, so the roll is not recorded there), mainRoots (both
+//                     choices for the main drive, for the Day report), appVersion, fontUrl,
 //                     printPdf(htmlPath) -> Buffer, notify({ title, body }),
 //                     eject(cardPath) -> { ok, error }, cardPrint and mounted
 //                     (ejectCard; the tests give their own) }
@@ -129,12 +130,12 @@ function skippedOf(skipKeys, results) {
 // seen from the project folder, starts with the day folder. Its record says
 // how the card went, not each drive, so every destination gets that result:
 // 'Verified' only when the card is OK and its mode read the copies back.
-// Returns the entry with destResults, or null.
+// Returns the entry with destResults and mainPath (the project folder on Main), or null.
 const VERIFYING_CLASS = new Set(['m-secure', 'm-pro']);
 function fullWindowEntry(e, roots, dayFolder) {
   if (!e || !e.rec || !Array.isArray(e.dests)) return null;
   const rec = e.rec;
-  const results = [];
+  const results = []; let mainPath = '';
   for (const x of e.dests) {
     if (!x || typeof x.path !== 'string') continue;
     const dp = real(x.path);
@@ -145,8 +146,9 @@ function fullWindowEntry(e, roots, dayFolder) {
     const state = rec.rclass === 'r-ok' ? (VERIFYING_CLASS.has(rec.modeClass) ? 'Verified' : 'Copied, not verified')
       : rec.result === 'canceled' ? 'Stopped' : 'Failed';
     results.push({ name: hit.role, state });
+    if (hit.role === 'Main') mainPath = hit.path;
   }
-  return results.length ? Object.assign({}, e, { destResults: results }) : null;
+  return results.length ? Object.assign({}, e, { destResults: results, mainPath }) : null;
 }
 
 // Every eject of the panel: main's own after a verified offload, and the button of the
@@ -237,6 +239,9 @@ async function finishRoll(payload, deps) {
     const rollDirs = R.filter(r => r.destPath).map(r => real(path.resolve(String(r.destPath))));
     const allowed = runDests.map(d => real(path.resolve(d.path)));
     const dests = [];
+    // Every destination the engine started on, for the history: one whose drive went away
+    // during the copy has the roll too, and its number and Shooting Day are used.
+    const started = [];
     R.forEach((r, i) => {
       if (r.refused || !r.destPath) return;
       const root0 = rootOf(r);
@@ -246,6 +251,7 @@ async function finishRoll(payload, deps) {
       const di = allowed.indexOf(real(root0));
       if (di < 0) { err('Reports', root0 + ' is not a destination of this offload'); return; }
       const root = path.resolve(runDests[di].path), rollDir = path.resolve(r.destPath);
+      started.push({ root, dayFolder: report.dayFolderOf(r.relFolder), name: str(runDests[di].name) || path.basename(root) });
       if (!isDir(rollDir) || !isDir(root)) { err('Reports', r.destPath + ' is not there'); return; }
       const dayFolder = report.dayFolderOf(r.relFolder);
       const reportsDir = dayFolder ? path.join(root, dayFolder, 'Reports') : path.join(root, 'Reports');
@@ -273,10 +279,42 @@ async function finishRoll(payload, deps) {
       runRecord(runId).set(roll, { roll, dayNo, shootDate, verified: out.verified,
         copied: verdict.kind === 'copied' || out.verified, title: verdict.title || '', okN });
     }
-    if (!dests.length && R.some(r => !r.refused && r.destPath)) {
+    if (!started.length && R.some(r => !r.refused && r.destPath)) {
       err('Reports', 'no report and no history entry were written for ' + roll + ': none of its folders belongs to the offload this app started'
         + ' (was the app restarted?). The copies themselves are not affected.');
     }
+
+    // The record of the roll, for the drives' own report and for this computer's history.
+    const recordOf = () => {
+      try {
+        return upstream.buildRecords(R, {
+          roll, source, operator: str(p.operator), camera: str(p.camera), note: str(p.note, 2000),
+          dests: R.map((r, i) => runDests[i] || { path: rootOf(r) || '', name: '' }),
+        }).newRecs;
+      } catch (e) { err('Project report record', e); return null; }
+    };
+    // This computer's history, with what the Day report and the next roll's numbers need.
+    let current = null;
+    const remember = (newRecs) => {
+      if (!newRecs || !newRecs.length) return;
+      try {
+        const rec = Object.assign({}, newRecs[0]);
+        rec.offload = {
+          project, roll, dayFolder: started[0].dayFolder, shootDate, dayNo, cameraLetter, media, partial, split,
+          destResults: R.map((r, i) => ({ name: i === 0 ? 'Main' : 'Backup', state: states[i] })),
+        };
+        current = { ts: endedAt, rec, dests: started.map(d => ({ name: d.name, path: d.root })) };
+        if (D.historyLocal === false) {
+          out.notes.push('The history on this computer is off (full window, Settings), so this roll was not added to it.'
+            + (dests.length ? ' The Day report lists it this time only.' : ''));
+        } else {
+          out.historyAdded = localHistory.append(D.userData, [current]) !== false;
+          if (!out.historyAdded) err('History', 'could not be written');
+        }
+      } catch (e) { err('History', e); }
+    };
+    // Every drive it was started on has gone: no report, but its line in the history.
+    if (!dests.length && started.length) remember(recordOf());
 
     if (dests.length) {
       const main = dests[0];
@@ -336,34 +374,15 @@ async function finishRoll(payload, deps) {
 
       // 3. upstream's report of the drive, at the project root, and the
       // record the history keeps.
-      let newRecs = null, current = null;
-      try {
-        newRecs = upstream.buildRecords(R, {
-          roll, source, operator: str(p.operator), camera: str(p.camera), note: str(p.note, 2000),
-          dests: R.map((r, i) => runDests[i] || { path: rootOf(r) || '', name: '' }),
-        }).newRecs;
-      } catch (e) { err('Project report record', e); }
+      const newRecs = recordOf();
       if (newRecs && newRecs.length) {
         for (const d of dests) {
           const w = await upstream.writeProjectReport(d.root, newRecs);
           if (w.ok) { written.add(path.resolve(w.path)); if (d === main) out.reports.projectReport = w.path; }
           else err('Project report on ' + d.root, w.error);
         }
-        // 4. This computer's history, with what the Day report needs.
-        try {
-          const rec = Object.assign({}, newRecs[0]);
-          rec.offload = {
-            project, roll, dayFolder: main.dayFolder, shootDate, dayNo, cameraLetter, media, partial, split,
-            destResults: R.map((r, i) => ({ name: i === 0 ? 'Main' : 'Backup', state: states[i] })),
-          };
-          current = { ts: endedAt, rec, dests: dests.map(d => ({ name: d.name, path: d.root })) };
-          if (D.historyLocal === false) {
-            out.notes.push('The history on this computer is off (full window, Settings), so this roll was not added to it. The Day report lists it this time only.');
-          } else {
-            out.historyAdded = localHistory.append(D.userData, [current]) !== false;
-            if (!out.historyAdded) err('History', 'could not be written');
-          }
-        } catch (e) { err('History', e); }
+        // 4. This computer's history.
+        remember(newRecs);
       }
 
       // 5. The Day report, from every roll of that day of that project in the
@@ -373,7 +392,13 @@ async function finishRoll(payload, deps) {
         let dayHtml = null;
         const dn = report.dayNames(main.dayFolder);
         try {
-          const roots = dests.map((d, k) => ({ root: real(d.root), role: k === 0 ? 'Main' : 'Backup' }));
+          const roots = dests.map((d, k) => ({ root: real(d.root), path: d.root, role: k === 0 ? 'Main' : 'Backup' }));
+          // The project on the choice for the main drive that this roll did not go to: a
+          // full window ingest there is one of the day too. By its path, no disk is asked.
+          for (const r of (D.mainRoots || [])) {
+            const at = path.join(path.resolve(r), project);
+            if (!roots.some(x => x.root === at || x.path === at)) roots.push({ root: at, path: at, role: 'Main' });
+          }
           const entries = [];
           const all = localHistory.readEntries(D.userData);
           if (current && !out.historyAdded) all.push(current);
@@ -556,7 +581,7 @@ function register(ipcMain, ctx) {
     const ud = ctx.userData();
     return inTurn(!(payload && payload.runId), () => finishRoll(payload, Object.assign({}, electron, {
       userData: ud, runDests: run.dests || [], skipKeys: run.skipKeys || [], mode: run.mode,
-      historyLocal: historyLocalOn(ud),
+      historyLocal: historyLocalOn(ud), mainRoots: ctx.mainRoots ? ctx.mainRoots() : [],
       appVersion: ctx.appVersion ? ctx.appVersion() : '',
     })));
   });

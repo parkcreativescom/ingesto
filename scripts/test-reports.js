@@ -286,6 +286,56 @@ console.log('\nthe Day report: a full window ingest, and the history switched of
   ok(F.historyLocalOn(pd) === false, 'historyLocal false in ingesto-prefs.json: off');
 }
 
+console.log('\nthe Day report: main copies on two drives');
+{
+  const E = (roll, root, o) => Object.assign({ ts: Date.now() + Number(roll.slice(1)), dests: [{ name: PROJECT, path: root + '/' + PROJECT }, { name: PROJECT + ' (Backup)', path: '/Volumes/BACKUP/' + PROJECT }],
+    rec: { n: roll, files: 1, bytes: 1000, cam: 'Sony FX3', rclass: 'r-ok', offload: { roll, cameraLetter: 'A', destResults: [{ name: 'Main', state: 'Verified' }, { name: 'Backup', state: 'Verified' }] } } }, o || {});
+  const page = (entries) => RP.dayReportHtml({ project: PROJECT, dayFolder: DAYF, shootDate: '2026-12-05', dayNo: 1, entries, now: 1 });
+  const per = (x) => x.split('<h2>Per destination</h2>')[1], rows = (x) => x.split('<h2>Per camera</h2>')[0];
+  const RAID = '/Volumes/RAID/FOOTAGE', SH = '/Volumes/SHUTTLE/FOOTAGE';
+  const same = page([E('A001', RAID), E('A002', RAID + '/')]);
+  ok(!/Main \(/.test(same) && (rows(same).match(/Main: <span/g) || []).length === 2 && /<td>Main<\/td><td class="n">2/.test(per(same)), 'all in one folder: "Main", as before');
+  const two = page([E('A001', RAID), E('A002', SH), E('A003', '/Users/x/FOOTAGE')]);
+  ok(['RAID', 'SHUTTLE', 'this Mac'].every(n => rows(two).includes('Main (' + n + '): <span') && per(two).includes('<td>Main (' + n + ')</td><td class="n">1')), 'on several: Main (RAID), Main (SHUTTLE), Main (this Mac), in the rows and per destination');
+  ok(!/<td>Main<\/td>/.test(per(two)) && /<td>Backup<\/td><td class="n">3/.test(per(two)) && !/Backup \(/.test(two), 'the backup keeps its name');
+  // Nothing was written on Main: the only folder in the entry is the backup's.
+  const none = E('A004', RAID); none.dests.shift(); none.rec.offload.destResults[0].state = 'Not started';
+  const lone = page([E('A001', RAID), none]);
+  ok(!/Main \(/.test(lone), 'a roll without a main copy: the backup folder is not taken for the main one');
+}
+
+console.log('\na drive that goes away during the copy, and the other choice for the main drive');
+{
+  // Two projects folders of the same project: RAID goes, SHUTTLE is used next.
+  const base = fs.realpathSync(H.fresh('choices')), raid = path.join(base, 'RAID', PROJECT), shuttle = path.join(base, 'SHUTTLE', PROJECT);
+  const ud = H.fresh('choices-ud'), REL = DAYF + '/Camera_Media/A_CAM/';
+  const R = (roots, roll, o) => roots.map(x => Object.assign({ success: true, errors: 0, errorList: [], destPath: path.join(x, REL + roll), relFolder: REL + roll, totalFiles: 1, totalBytes: 10, fileList: [] }, o || {}));
+  const made = (rs) => { rs.forEach(x => fs.mkdirSync(x.destPath, { recursive: true })); return rs; };
+  const D = (roots, o) => deps(Object.assign({ userData: ud, runDests: roots.map((x, i) => ({ path: x, name: PROJECT + (i ? ' (Backup)' : '') })), mainRoots: [path.dirname(raid), path.dirname(shuttle)] }, o || {}));
+  const last = () => LH.readEntries(ud).slice(-1)[0];
+  const FAILED = { summary: { kind: 'failed', title: 'Failed', lead: '' } };
+  const gone = R([raid], 'A001', { success: false, errors: 1, errorList: [{ file: 'x', error: 'ENOENT' }] });
+  let o = await F.finishRoll(payloadOf(gone, 'A001', FAILED), D([raid]));
+  ok(o.historyAdded && !o.reports.rollHtml && o.errors.some(e => /is not there/.test(e)) && !fs.existsSync(raid), 'the drive is gone: no report and nothing made there, but the line in the history');
+  ok(last().rec.offload.roll === 'A001' && last().rec.offload.dayFolder === DAYF && last().dests[0].path === raid && last().rec.offload.destResults[0].state === 'Failed' && last().rec.offload.shootDate === '2026-12-05' && last().rec.rclass !== 'r-ok', 'it says Failed, with the roll, date, Shooting Day and folder it was started with');
+  o = await F.finishRoll(payloadOf(made(R([raid], 'A002', { success: false, canceled: true })).concat(), 'A002', { summary: { kind: 'cancelled', title: 'Stopped' } }), D([raid]));
+  ok(last().rec.offload.destResults[0].state === 'Stopped', 'a stopped one says Stopped');
+  // The backup is still there: the line names both folders, the main one first.
+  const bk = path.join(base, 'BACKUP', PROJECT), both = R([path.join(base, 'AWAY', PROJECT)], 'A003', { success: false, errors: 1 }).concat(made(R([bk], 'A003')));
+  o = await F.finishRoll(payloadOf(both, 'A003', FAILED), D([path.join(base, 'AWAY', PROJECT), bk]));
+  ok(o.historyAdded && last().dests.map(x => x.path).join() === [path.join(base, 'AWAY', PROJECT), bk].join() && fs.existsSync(path.join(bk, DAYF, 'Reports')), 'the main drive gone, the backup there: reports on the backup, both folders in the history');
+  const n = LH.readEntries(ud).length;
+  o = await F.finishRoll(payloadOf(R([raid], 'A004', { refused: true, success: false }), 'A004', FAILED), D([raid]));
+  ok(!o.historyAdded && LH.readEntries(ud).length === n, 'a roll the engine refused gets none');
+  o = await F.finishRoll(payloadOf(gone, 'A001', FAILED), D([raid], { historyLocal: false }));
+  ok(!o.historyAdded && LH.readEntries(ud).length === n && o.notes.length === 1 && !/Day report/.test(o.notes[0]), 'nor does one with the history switched off, and that is said');
+  // The Day report on SHUTTLE: a full window ingest on RAID, the choice not used, is of the day too.
+  LH.append(ud, [{ ts: Date.now() - 5000, rec: { n: 'B001', card: 'B001', folder: DAYF + '/Camera_Media/B_CAM/B001', rclass: 'r-ok', modeClass: 'm-pro', result: 'OK', files: 7, bytes: 7000, cam: 'Sony VENICE', fileList: [] }, dests: [{ name: 'RAID', path: raid }] }]);
+  const day = async (roots) => fs.readFileSync((await F.finishRoll(payloadOf(made(R([shuttle], 'A005')), 'A005'), D([shuttle], roots))).reports.dayHtml, 'utf8');
+  ok(!(await day({ mainRoots: [] })).includes('<b>B001</b>'), 'one choice: the full window ingest elsewhere is not listed, as before');
+  ok((await day()).includes('<b>B001</b>'), 'two choices: it is');
+}
+
 console.log('\nthe CSV of a card with many files');
 {
   const N = 50000;

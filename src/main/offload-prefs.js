@@ -28,6 +28,7 @@ const VERIFY_LEVELS = {
 
 const DEFAULTS = Object.freeze({
   projectsRoot: '',
+  projectsRoot2: '',      // used when the drive of the first is not connected (main-drive.js)
   backupRoot: '',
   autoOpen: true,
   verifyLevel: 'reread',
@@ -48,7 +49,7 @@ const str = (v, max) => (typeof v === 'string' ? v.slice(0, max || 1000) : null)
 function clean(raw, base) {
   const r = (raw && typeof raw === 'object') ? raw : {};
   const out = Object.assign({}, DEFAULTS, base || {});
-  for (const k of ['projectsRoot', 'backupRoot']) {
+  for (const k of ['projectsRoot', 'projectsRoot2', 'backupRoot']) {
     const v = str(r[k], 4096);
     if (v !== null && (v === '' || path.isAbsolute(v))) out[k] = v;
   }

@@ -2,10 +2,11 @@
 //
 // Which mounted volumes are camera cards, and when one arrives or goes.
 //
-//   start({ getVolumes, onCard, onGone, enrich, pollMs, probeMs, listMounts })
+//   start({ getVolumes, onCard, onGone, onScan, enrich, pollMs, probeMs, listMounts })
 //                    the first refresh fills the baseline: cards already
 //                    there at launch are listed, not announced. Then a poll
-//                    every pollMs (3 s) catches a mount event that was missed
+//                    every pollMs (3 s) catches a mount event that was missed.
+//                    onScan: after every scan, once the list is up to date
 //   refresh()        after every mount event (main.js startVolumeWatch) and
 //                    when the panel opens
 //   stop()           ends the poll
@@ -175,7 +176,7 @@ function isCard(v) {
   return v.fsType === 'sdcard' || seen || hasAnyDir(v.path, CARD_DIRS);
 }
 
-const DEFAULTS = { getVolumes: async () => [], onCard: () => {}, onGone: () => {}, enrich: null,
+const DEFAULTS = { getVolumes: async () => [], onCard: () => {}, onGone: () => {}, onScan: () => {}, enrich: null,
   pollMs: POLL_MS, probeMs: PROBE_MS, listMounts: process.platform === 'darwin' ? volumesNames : null };
 let opts = Object.assign({}, DEFAULTS);
 let known = new Map();      // path -> volume, cards only
@@ -259,7 +260,7 @@ async function scan() {
 async function refresh() {
   if (running) { again = true; return running; }
   running = (async () => {
-    do { again = false; await scan(); } while (again);
+    do { again = false; await scan(); try { opts.onScan(); } catch (_) {} } while (again);
   })();
   try { await running; } finally { running = null; }
 }

@@ -21,6 +21,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { driveName, samePath } = require('./main-drive');
 
 const ALGO = { xxh64: 'xxHash64BE', xxh128: 'xxHash128', md5: 'MD5' };
 const HIDDEN_LINE = 'Hidden files (.DS_Store, ._*) were skipped. Do not open the roll folders in the Finder before upload: it recreates them.';
@@ -227,15 +228,29 @@ function rollCsv(d) {
   return rows.join('\n') + '\n';
 }
 
+// The project folder a roll's main copy went to, '' when it has none there. The entry
+// lists the folders that were written to, Main first, so with no main copy the first is
+// the backup: its name says so (popover/logic.js startPayload).
+function mainFolder(e, results) {
+  if (typeof e.mainPath === 'string') return e.mainPath;
+  const x = (e.dests || [])[0], r = results[0];
+  if (!x || typeof x.path !== 'string' || !r || r.name !== 'Main' || r.state === 'Not started' || / \(Backup\)$/.test(x.name || '')) return '';
+  return x.path;
+}
 // d: { project, dayFolder, shootDate, dayNo, entries (history entries whose
 // rec.offload is this day of this project), appName, appVersion, now, fontUrl }
 function dayReportHtml(d) {
   const ents = (d.entries || []).slice().sort((a, b) => a.ts - b.ts);
-  const rolls = ents.map(e => {
+  // Main copies in more than one folder (the second choice for the main drive was used
+  // for a part of the day): "Main" alone would hide where a roll is.
+  const resultsOf = (e) => (e.rec.offload && e.rec.offload.destResults) || e.destResults || [];
+  const mains = ents.map(e => mainFolder(e, resultsOf(e)));
+  const several = mains.some(p => p && !samePath(p, mains.find(Boolean)));
+  const rolls = ents.map((e, i) => {
     const o = e.rec.offload || {};
     // A full window ingest has no rec.offload: offload-finish gives it
     // e.destResults, worked out from its record and its destinations.
-    const results = o.destResults || e.destResults || [];
+    const results = resultsOf(e).map(x => (several && x.name === 'Main' && mains[i] ? Object.assign({}, x, { name: 'Main (' + driveName(mains[i]) + ')' }) : x));
     const copies = results.filter(x => x.state === 'Verified').length;
     return { roll: o.roll || e.rec.n, camera: [o.cameraLetter, e.rec.cam].filter(Boolean).join(', '), files: e.rec.files || 0, bytes: e.rec.bytes || 0,
       clips: e.rec.clips, results, copies, ok: e.rec.rclass === 'r-ok', result: e.rec.result, time: e.ts, partial: !!o.partial, media: o.media,
