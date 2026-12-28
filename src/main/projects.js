@@ -227,6 +227,10 @@ function ensureProject(roots, name, known) {
     const p = path.join(r, n);
     safeWriteTarget(p);
     fs.mkdirSync(p, { recursive: true });
+    // The mark of this app, on the drive before the first roll: one cut short leaves no
+    // report, and the drive would be taken for a recorder's card (card-watch.js folderOnCard).
+    const mark = path.join(p, MEMORY_FILE);
+    try { if (!fs.existsSync(mark)) writeFileAtomic(mark, JSON.stringify({ cameras: {} }, null, 2) + '\n'); } catch (_) {}
     return p;
   });
 }

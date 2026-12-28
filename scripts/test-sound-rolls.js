@@ -335,7 +335,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
   const card4 = makeCard('snd-card4');
   // First offload: 29 Nov alone (one date of three ticked: one roll).
   const first = await setupFor(card4, P4, { su: { } });
-  const one = Object.assign({}, first, { ticked: [D1], fileUnder: D1, daysTouched: true });
+  const one = Object.assign({}, first, { ticked: [D1], fileUnder: D1 });
   ok(!L('isSplit')(one) && L('rollPayloads')(one, prefs, {}).length === 1, 'one date ticked: one roll');
   const p1 = L('rollPayloads')(one, prefs, {})[0].payload;
   ok(p1.options.dayFilter.nonMediaByDay === true && p1.options.offload.split.leftOnCard.join() === [D2, D3].join(), 'a sound roll of one date out of three takes its own sidecars and says what stayed');
@@ -548,14 +548,14 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     const tx = (name, byte) => { const d = H.fresh(name); H.card(d, { '00001_Wireless PRO.WAV': 'RIFF' + byte.repeat(60000), '00002_Wireless PRO.WAV': 'RIFF' + byte.repeat(50000) }); return d; };
     const tx1 = tx('snd-tx1', 'a'), tx2 = tx('snd-tx2', 'b'), print1 = (await call('card-days', tx1, 4)).print;
     const reads = (dir) => ({ cardPrint: (p) => (p === AT ? CD.cardPrint(dir, 4) : '') });
-    const OTHER = 'Another card is in now. It was not ejected.';
+    const OTHER = 'Another card is in now. It was not ejected.', SILENT = 'The card gave no answer. It was not ejected.';
     await gives('the card it was', reads(tx1), print1, 1, { ejected: true, ejectError: null });
     await gives('swapped for the second transmitter while the copies were read back', reads(tx2), print1, 0, { ejected: false, ejectError: OTHER });
-    await gives('the card gives no answer', { cardPrint: async () => '' }, print1, 0, { ejected: false, ejectError: OTHER });
+    await gives('the card gives no answer', { cardPrint: async () => '' }, print1, 0, { ejected: false, ejectError: SILENT });
     let read = 0;
-    await gives('the volume does not answer', { mounted: async () => null, cardPrint: async () => { read++; return print1; } }, print1, 0, { ejected: false, ejectError: OTHER });
+    await gives('the volume does not answer', { mounted: async () => null, cardPrint: async () => { read++; return print1; } }, print1, 0, { ejected: false, ejectError: SILENT });
     ok(read === 0, 'and such a volume is not read (that would hold the main process)');
-    await gives('reading it fails', { cardPrint: async () => { throw new Error('EIO'); } }, print1, 0, { ejected: false, ejectError: OTHER });
+    await gives('reading it fails', { cardPrint: async () => { throw new Error('EIO'); } }, print1, 0, { ejected: false, ejectError: SILENT });
     await gives('a panel that sends no print', reads(tx1), '', 0, { ejected: false, ejectError: OTHER });
     await gives('macOS refuses', Object.assign({}, refuses, reads(tx1)), print1, 1, { ejected: false, ejectError: 'The card could not be ejected: in use' });
     await gives('the eject throws', Object.assign({ eject: async (p) => { ejects.push(p); throw new Error('no diskutil'); } }, reads(tx1)), print1, 1, { ejected: false, ejectError: 'The card could not be ejected: no diskutil' });

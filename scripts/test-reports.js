@@ -334,6 +334,13 @@ console.log('\na drive that goes away during the copy, and the other choice for 
   const day = async (roots) => fs.readFileSync((await F.finishRoll(payloadOf(made(R([shuttle], 'A005')), 'A005'), D([shuttle], roots))).reports.dayHtml, 'utf8');
   ok(!(await day({ mainRoots: [] })).includes('<b>B001</b>'), 'one choice: the full window ingest elsewhere is not listed, as before');
   ok((await day()).includes('<b>B001</b>'), 'two choices: it is');
+  // The project in another spelling on the other drive: its rolls count for the numbers, and for the Day report (6c, M10).
+  const low = path.join(fs.realpathSync(H.fresh('raid-low')), PROJECT.toLowerCase()); fs.mkdirSync(low, { recursive: true });
+  const D2 = (root, project) => deps({ userData: ud, runDests: [{ path: root, name: project }], mainRoots: [path.dirname(low), path.dirname(shuttle)], fontUrl: '' });
+  LH.append(ud, [{ ts: Date.now() - 4000, rec: { n: 'C001', card: 'C001', folder: DAYF + '/Camera_Media/C_CAM/C001', rclass: 'r-ok', modeClass: 'm-pro', result: 'OK', files: 7, bytes: 7000, cam: 'Sony VENICE', fileList: [] }, dests: [{ name: 'LOW', path: low }] }]);
+  await F.finishRoll(payloadOf(made(R([low], 'A006')), 'A006', { project: PROJECT.toLowerCase() }), D2(low, PROJECT.toLowerCase()));
+  const spelt = fs.readFileSync((await F.finishRoll(payloadOf(made(R([shuttle], 'A007')), 'A007'), D2(shuttle, PROJECT))).reports.dayHtml, 'utf8');
+  ok(PROJECT !== PROJECT.toLowerCase() && ['A005', 'A006', 'A007', 'C001'].every(x => spelt.includes('<b>' + x + '</b>')), 'the project in capitals on one drive and not on the other: one day, the rolls of both, the full window\'s too');
 }
 
 console.log('\nthe CSV of a card with many files');

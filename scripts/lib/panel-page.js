@@ -69,7 +69,7 @@ async function load(opts) {
     activeElement: null,
   };
   // window.ingesto: the events are kept for the test to send; every other call is recorded.
-  const EVENT_CALLS = new Set(['onCardInserted', 'onCardGone', 'onPopoverShown', 'onIngestBusy', 'onCopyProgress', 'onMainDrive']);
+  const EVENT_CALLS = new Set(['onCardInserted', 'onCardGone', 'onPopoverShown', 'onIngestBusy', 'onCopyProgress', 'onMainDrive', 'onVolumesChanged']);
   const answers = Object.assign({
     offloadPrefsLoad: async () => ({ projectsRoot: '/Volumes/RAID/Projects', backupRoot: '/Volumes/BACKUP/Projects', verifyLevel: 'verify', rolloverHour: 4,
       role: 'DIT', operator: '', operatorDefault: 'bp', cameraTemplate: '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}', soundTemplate: '{shootdate}_Day{day}/Sound_Media/{roll}', autoOpen: true }),
@@ -108,6 +108,8 @@ async function load(opts) {
       const target = sel(selector);
       const ev = Object.assign({ type, target, preventDefault() {}, stopPropagation() {}, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false }, props || {});
       if (props && 'checked' in props) target.checked = props.checked;
+      // The setup hears every press on anything in it before that thing does.
+      if (/^(#su-|\.step|\.seg-btn)/.test(selector)) for (const f of el('scr-setup').listeners[type] || []) f.call(el('scr-setup'), ev);
       for (const f of target.listeners[type] || []) f.call(target, ev);
     },
     // Lets pending promises and the short timers of the page run.

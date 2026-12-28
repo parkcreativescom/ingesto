@@ -13,8 +13,9 @@ let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fail++; console.log('  FAIL ' + l); } };
 
 const ipcRenderer = new EventEmitter();
-ipcRenderer.invoke = async () => null;
-ipcRenderer.send = () => {};
+const passed = [];
+ipcRenderer.invoke = async (...a) => { passed.push(a); return null; };
+ipcRenderer.send = (...a) => { passed.push(a); };
 let api = null;
 const electron = { ipcRenderer, webUtils: null, contextBridge: { exposeInMainWorld: (name, value) => { api = value; } } };
 const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'preload.js'), 'utf8');
@@ -50,6 +51,39 @@ console.log('\nan unsubscribe removes its own listener, not the others');
   });
   const bad = counts.filter(c => !c[1]).map(c => c[0]);
   ok(subs.length >= 8 && bad.length === 0, `every subscription (${subs.length}) removes exactly what it added` + (bad.length ? ' : ' + bad.join(', ') : ''));
+}
+
+// Every call of the panel: what the page gives is what main's handler gets (M11, G7). The
+// list is read from the page's own code, so a new call without a line here fails.
+console.log('\nthe panel\'s calls hand over what they are given');
+{
+  const DOES = {
+    popoverRendered: 'popover-rendered', popoverResize: 'popover-resize', popoverHold: 'popover-hold', popoverRun: 'popover-run', popoverCard: 'popover-card', popoverHide: 'popover-hide',
+    openFullWindow: 'open-full-window', ingestRunning: 'ingest-running', cardsCurrent: 'cards-current', cardsRefresh: 'cards-refresh', offloadPrefsLoad: 'offload-prefs-load', offloadPrefsSave: 'offload-prefs-save',
+    cardDays: 'card-days', checkRollCollision: 'check-roll-collision', projectsList: 'projects-list', projectState: 'project-state', projectCardCheck: 'project-card-check', projectEnsure: 'project-ensure',
+    resumeRefusal: 'resume-refusal', projectRememberCamera: 'project-remember-camera', mainDrive: 'main-drive-now', offloadFinish: 'offload-finish', offloadFinishRun: 'offload-finish-run', offloadEject: 'offload-eject',
+    openReport: 'open-report', browseFolderHeld: 'offload-browse-folder', getLoginItem: 'offload-login-item', setLoginItem: 'offload-login-item',
+  };
+  // As many arguments as the page gives at most; the switches take true or false.
+  const GIVES = { popoverResize: [300], popoverHold: [true], popoverRun: [['/Volumes/A', '/Volumes/B']], offloadPrefsSave: [{ a: 1 }], cardDays: ['/c', 4], checkRollCollision: [['/a'], 'A', [1], 't'], projectState: ['N'],
+    projectCardCheck: ['N', '/c', 4], projectEnsure: ['N', '/c', '/folder'], resumeRefusal: [['/a', '/b'], '/c'], projectRememberCamera: ['N', 'Sony FX3', 'A'], offloadFinish: [{ p: 1 }], offloadFinishRun: [{ p: 2 }], offloadEject: [{ path: '/c', print: 'x' }], openReport: ['/r'], setLoginItem: [true] };
+  const dir = path.join(__dirname, '..', 'src', 'renderer', 'popover');
+  const page = ['bindings.js', 'screens.js'].map(n => fs.readFileSync(path.join(dir, n), 'utf8')).join('\n');
+  const used = [...new Set([...page.matchAll(/(?:API|window\.ingesto)\.([a-zA-Z]+)\(/g)].map(m => m[1]))].filter(n => !/^on[A-Z]/.test(n));
+  // Upstream's own calls, which the full window uses as well.
+  const UPSTREAM = ['getVersion', 'cardFacts', 'checkPaths', 'diskFree', 'startCopy', 'cancelCopy', 'revealPath', 'ejectVolume'];
+  ok(used.length > 25 && used.every(n => DOES[n] || UPSTREAM.includes(n)), 'the calls the page makes are known here' + used.filter(n => !DOES[n] && !UPSTREAM.includes(n)).map(n => ' : ' + n).join(''));
+  const bad = [];
+  for (const n of used.filter(n => DOES[n])) {
+    passed.length = 0; const give = GIVES[n] || []; api[n](...give);
+    const got = passed[0] || [];
+    if (passed.length !== 1 || got[0] !== DOES[n] || JSON.stringify(got.slice(1)) !== JSON.stringify(give)) bad.push(n + ' ' + JSON.stringify(got));
+  }
+  ok(bad.length === 0, 'each to its channel, with every argument in its place' + bad.map(b => ' : ' + b).join(''));
+  // And back: what main sends with an event reaches the page whole.
+  const got = []; api.onCardInserted((...a) => got.push(a)); ipcRenderer.emit('card-inserted', {}, { path: '/c' }, true);
+  let changed = 0; api.onVolumesChanged(() => changed++); ipcRenderer.emit('volumes-changed', {});
+  ok(JSON.stringify(got) === '[[{"path":"/c"},true]]' && changed === 1, 'a card comes with whether the panel was on screen; other volumes are announced');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

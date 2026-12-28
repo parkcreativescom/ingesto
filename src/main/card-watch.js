@@ -124,7 +124,7 @@ function holdsOurProject(root) {
 // Whether a configured folder is on a card, where nothing may ever be written: it
 // lies on the card being copied, or it is the top level of a volume that is listed as
 // a card and has no project of this app on it. A folder below a drive's top level is
-// not asked about. o: { card (its path), cards (current()) }.
+// not asked about. o: { card (its path), cards (the volumes that are cards) }.
 function folderOnCard(root, o) {
   const real = (p) => { try { return fs.realpathSync.native(p); } catch (_) { return bare(p); } };
   const r = real(root);
@@ -139,7 +139,8 @@ function folderOnCard(root, o) {
 // a drive not connected, proves nothing: a camera card may mount under it).
 // A configured folder that is the drive's top level is there for whatever is
 // mounted under that name, a recorder's card too: such a volume is the drive
-// only when a project folder of this app is on it. projects: the names to look for.
+// only when the project of an open offload is on it: once its reports are written, the
+// recorder detection says no by itself. projects: the names of those projects.
 // Only the audio answer goes; the volume stays in the list and isCard decides
 // as before. exists: fs.existsSync, for the tests.
 function dropDestinationSound(vols, roots, exists, projects) {
@@ -260,9 +261,11 @@ async function scan() {
 async function refresh() {
   if (running) { again = true; return running; }
   running = (async () => {
-    do { again = false; await scan(); try { opts.onScan(); } catch (_) {} } while (again);
+    // Over in the same breath as the last look: who asks after that gets a scan of their own.
+    try { do { again = false; await scan(); try { opts.onScan(); } catch (_) {} } while (again); }
+    finally { running = null; }
   })();
-  try { await running; } finally { running = null; }
+  return running;
 }
 
 function current() { return [...known.values()]; }

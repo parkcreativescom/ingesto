@@ -20,6 +20,8 @@
 //   readable(answer) -> the choices whose folder may be read for lists and numbers: the
 //       one in use, and the other when it is connected and has answered
 //   secondOf(prefs) -> the second choice, '' when it counts as not set
+//   topLevel(folder) -> the folder when it is the top level of a volume there, a link to
+//       one followed; else ''
 //   driveName(folder), samePath(a, b), sameName(a, b)
 //
 // D, the disk calls (the tests give their own): lstat(p), stat(p) -> Promise;
@@ -43,6 +45,11 @@ const disk = { lstat: (p) => fs.promises.lstat(p), stat: (p) => fs.promises.stat
 function volumeOf(folder) {
   const f = path.resolve(String(folder || '/')), at = disk.volumes + '/';
   return f.startsWith(at) ? f.slice(at.length).split('/')[0] : '';
+}
+const isTop = (folder) => { const vol = volumeOf(folder); return !!vol && path.resolve(folder) === disk.volumes + '/' + vol; };
+function topLevel(folder) {
+  let r = folder; try { r = fs.realpathSync.native(folder); } catch (_) {}
+  return [folder, r].find(isTop) || '';
 }
 const THIS_MAC = 'this Mac';
 function driveName(folder) { return volumeOf(folder) || THIS_MAC; }
@@ -81,7 +88,7 @@ async function folderState(folder, ask, D) {
     const root = await ask('stat', '/');
     if (root.v && root.v.dev === v.v.dev) { out.state = 'away'; return out; }
   }
-  if (path.resolve(folder) === at) {
+  if (isTop(folder)) {
     // The drive's top level: there for whatever is mounted under that name, a card too.
     if (v.v && D.isCard && D.isCard(folder)) out.state = 'away';
     out.answered = !!v.v;
@@ -157,4 +164,4 @@ function decider(over) {
   return { decide, last };
 }
 
-module.exports = { decider, choose, readable, secondOf, driveName, samePath, sameName, disk };
+module.exports = { decider, choose, readable, secondOf, driveName, topLevel, samePath, sameName, disk };

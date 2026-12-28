@@ -103,6 +103,7 @@ const HINT = 'RAID is not connected. Plug it in and the offload goes there.';
     if (behind) page.fire('#btn-settings', 'click');
     const reads = page.calledWith('projectsList').length; wait = true;
     await page.plug({ one: 'here' });
+    if (!behind) await page.settle(450);
     if (!behind) ok(page.el('su-go').disabled && reason(page) === 'Reading the project.', 'Offload is off until the project is read there');
     slow.release(); await page.settle(20);
     ok(page.calledWith('projectsList').length === reads + 1 && su.destMissing === '', (behind ? 'behind Settings: ' : '') + 'the list is read again, "not reachable" is over');
@@ -230,7 +231,7 @@ const HINT = 'RAID is not connected. Plug it in and the offload goes there.';
 
   {
     const page = await open({ one: 'here', two: 'here' }, { card: CAM });
-    P(page).su.autoStarted = true; page.w.one = 'away'; await go(page); await go(page);
+    page.w.one = 'away'; await page.get('startOffload')(false, true); await page.settle(300); await go(page);
     ok(starts(page).length === 1 && page.calledWith('startCopy')[0].args[0].options.offload.autoStarted === false, 'a countdown that ran out on another drive, then a press: not "started automatically"');
   }
 

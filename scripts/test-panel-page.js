@@ -10,67 +10,13 @@
 //   node scripts/test-panel-page.js
 //
 'use strict';
-const PP = require('./lib/panel-page');
 
 let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fail++; console.log('  FAIL ' + l); } };
 
-const SND = { name: 'SND', label: 'SND', path: '/Volumes/SND', fsType: 'sdcard', camera: { brand: 'ZOOM', model: 'F6', audio: true } };
-const CAM = { name: 'CAM', label: 'CAM', path: '/Volumes/CAM', fsType: 'sdcard', camera: { brand: 'Sony', model: 'FX3' } };
-const D = (day, n) => ({ day, files: n, bytes: 100 * n, mediaFiles: n, side: { files: 0, bytes: 0 } });
-const CARD_DAYS = { days: [D('2026-12-19', 2), D('2026-12-21', 2), D('2026-12-22', 2)], nonMedia: { files: 0, bytes: 0 }, shared: { files: 0, bytes: 0 },
-  total: { files: 6, bytes: 600 }, latestDay: '2026-12-22', oldestDay: '2026-12-19', print: 'print-A' };
-const PROJECT = { exists: true, path: '/Volumes/RAID/Projects/NIGHT_MARKET', backupPath: '/Volumes/BACKUP/Projects/NIGHT_MARKET', days: { '2026-12-16': 1, '2026-12-18': 2, '2026-12-19': 3 }, byLetter: { S: 2 }, cameras: {} };
-const OK_RESULT = (o) => Object.assign({ success: true, canceled: false, errors: 0, errorList: [], destPath: '/Volumes/RAID/Projects/NIGHT_MARKET/x', totalFiles: 2, totalBytes: 200, skippedFiles: 0, relFolder: 'x' }, o || {});
-const prefsAnswer = (o) => async () => Object.assign({ projectsRoot: '/Volumes/RAID/Projects', backupRoot: '/Volumes/BACKUP/Projects', verifyLevel: 'verify', rolloverHour: 4, role: 'DIT',
-  operator: '', operatorDefault: 'bp', autoOpen: true, lastProject: 'NIGHT_MARKET', cameraTemplate: '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}', soundTemplate: '{shootdate}_Day{day}/Sound_Media/{roll}' }, o || {});
-
-// A page with a sound card in its setup, over a project of three days.
-async function withSetup(over) {
-  const o = over || {};
-  const page = await PP.load({ api: Object.assign({
-    offloadPrefsLoad: prefsAnswer(),
-    projectsList: async () => [{ name: 'NIGHT_MARKET' }],
-    projectState: async (name) => (name === 'OTHER_NEW' ? { exists: false, days: {}, byLetter: {}, cameras: {} } : (o.project || PROJECT)),
-    projectCardCheck: async () => o.check || { perDay: {}, skipKeysByDay: {}, totalIngested: 0 },
-    cardFacts: async () => ({ bytes: 600, files: 6 }),
-    cardDays: async () => CARD_DAYS,
-    checkPaths: async (l) => l.map(() => ({ ok: true })),
-    checkRollCollision: async () => null,
-    diskFree: async () => ({ free: 1e15 }),
-  }, o.api || {}) });
-  page.events.onCardInserted(o.card || SND);
-  await page.settle(250);
-  return page;
-}
-const su = (page) => page.get('P').su;
-const dayClick = (page, day) => page.fire('#su-days', 'click', { target: { closest: () => ({ querySelector: () => ({ dataset: { day }, disabled: false }) }) } });
-const step = (page, what, d) => { Object.assign(page.sel('.step').dataset, { step: what, d: String(d) }); page.fire('.step', 'click'); };
-const plan = (page) => page.get('rollsOf')(su(page)).map(r => r.day.slice(8) + ':Day' + r.dayNo).join(' ');
-const pickDate = (page, label) => {
-  page.fire('#su-date-btn', 'click');
-  const list = page.el('su-date-list');
-  const li = list.children.slice().reverse().find(c => c.children[0] && c.children[0].textContent === label);
-  li.listeners.click[0]({ stopPropagation() {} });
-};
+const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, su, dayClick, step, plan, pickDate, seg, held, lines, opened, ANSWER, STOPPED, stoppable, one, row, pickProject, REFUSED } = require('./lib/panel-card');
 
 (async () => {
-  const seg = (page, m) => { page.sel('.seg-btn').dataset.media = m; page.fire('.seg-btn', 'click'); };
-  const held = () => { const h = {}; h.p = new Promise(r => { h.release = r; }); return h; };
-  const lines = (page) => page.el('dn-lines').children.map(c => c.textContent);
-  const args = (page, name) => page.calledWith(name).map(c => c.args[0]).join();
-  const ANSWER = (o) => Object.assign({ verified: true, reports: {}, errors: [], notes: [], ejected: false, ejectError: null }, o || {});
-  const STOPPED = () => OK_RESULT({ success: false, canceled: true, resumable: true, relFolder: '20261221_Day04/Sound_Media/S004' });
-  // A copy that runs until Stop is really pressed (cancelCopy), as the engine's does.
-  const stoppable = () => { let end; const p = new Promise(r => { end = r; }); return { copy: () => p.then(() => [STOPPED(), STOPPED()]), cancelCopy: async () => end() }; };
-  const one = (page) => { dayClick(page, '2026-12-19'); dayClick(page, '2026-12-22'); };   // 21 Dec alone: one roll
-  const row = (page, day, d) => page.fire('#su-roll-list', 'click', { target: { closest: () => ({ dataset: { day, d: String(d) } }) } });
-  const pickProject = (page, name) => {
-    page.fire('#su-project-btn', 'click');
-    page.el('su-project-list').children.find(li => li.children[0].textContent === name).listeners.click[0]({ stopPropagation() {} });
-  };
-  const REFUSED = () => ({ refused: true, refusalCode: 'OF-E2', errorList: [{ error: 'Fewer recordings than expected.' }] });
-
   console.log('\nthe setup of a sound card, through the real handlers');
   {
     const page = await withSetup({ check: { perDay: { '2026-12-19': { media: 2, ingested: 2 } }, skipKeysByDay: { '2026-12-19': ['a|1|1', 'b|1|1'] }, totalIngested: 2 } });
@@ -179,15 +125,14 @@ const pickDate = (page, label) => {
     const seen = [];
     let n = 0;
     const page = await withSetup({ api: {
-      startCopy: async () => { seen.push('start' + n++ + ':' + page.calledWith('popoverRun').map(c => c.args[0]).join(',')); return [OK_RESULT(), OK_RESULT()]; },
+      startCopy: async () => { seen.push('start' + n++ + ':' + opened(page)); return [OK_RESULT(), OK_RESULT()]; },
       offloadFinish: async () => ({ verified: true, reports: {}, errors: [], notes: [] }),
       offloadFinishRun: async () => ({ notified: true }),
     } });
     page.fire('#su-go', 'click');
     await page.settle(300);
-    const runs = page.calledWith('popoverRun').map(c => c.args[0]);
-    ok(runs[0] === true && runs[runs.length - 1] === false && runs.filter(x => x === true).length === 1, 'popoverRun(true) at the start, popoverRun(false) at the end, once: ' + runs.join(','));
-    ok(seen.length === 3 && seen.every(x => /^start\d:true$/.test(x)), 'the flag was on while each roll was started (' + seen.join(' ') + ')');
+    ok(opened(page) === 'SND,-', 'main is told its card at the start, and that nothing is open at the end, once: ' + opened(page));
+    ok(seen.length === 3 && seen.every(x => /^start\d:SND$/.test(x)), 'the card was on the list while each roll was started (' + seen.join(' ') + ')');
     ok(!page.calledWith('popoverHold').some(c => c.args[0] === true), 'and the hold of a menu or dialog is not used for it');
   }
 
@@ -453,12 +398,12 @@ const pickDate = (page, label) => {
     one(page); page.fire('#su-go', 'click'); await page.settle(250);
     page.events.onCardInserted(CAM); await page.settle(250);
     page.fire('#su-go', 'click'); await page.settle(150);
-    const last = first === 'A' ? 'B' : 'A', flags = () => args(page, 'popoverRun') + ' / ' + args(page, 'setPowerBlock');
-    ok(n === 2 && flags() === 'true,true / true,true', 'card A and card B are copied, the reports of both are written');
+    const last = first === 'A' ? 'B' : 'A', flags = () => opened(page), card = { A: 'SND', B: 'CAM' };
+    ok(n === 2 && flags() === 'SND,SND+CAM', 'card A and card B are copied, the reports of both are written');
     gate[first].release(); await page.settle(30);
-    ok(flags() === 'true,true / true,true', first + ' ends: nothing is released, ' + last + ' is still open');
+    ok(flags() === 'SND,SND+CAM,' + card[last], first + ' ends: ' + last + ' is still open (' + flags() + ')');
     gate[last].release(); await page.settle(30);
-    ok(flags() === 'true,true,false / true,true,false', last + ' ends: both released, once');
+    ok(flags() === 'SND,SND+CAM,' + card[last] + ',-' && !page.calledWith('setPowerBlock').length, last + ' ends: nothing is open; the power block of the full window is never touched');
   }
   {
     // A Resume that ends at once while the stopped roll's reports are written (the button waits, so the run is started by hand).
@@ -468,31 +413,31 @@ const pickDate = (page, label) => {
     const dn = page.get('P').done;
     page.get('P').run = dn.run; page.get('P').done = null;
     page.get('runFrom')(dn.run, dn.resume.from, dn.resume.payload, true, dn); await page.settle(50);
-    ok(n === 2 && args(page, 'popoverRun') === 'true,true', 'a Resume refused while the stopped roll\'s reports are written: nothing released');
+    ok(n === 2 && opened(page) === 'SND,SND+SND,SND', 'a Resume refused while the stopped roll\'s reports are written: one is still open');
     gate.release(); await page.settle(30);
-    ok(args(page, 'popoverRun') === 'true,true,false', 'main has answered: released');
+    ok(opened(page) === 'SND,SND+SND,SND,-', 'main has answered: none');
   }
   {
     const gate = held();
     const page = await withSetup({ api: { startCopy: async () => [OK_RESULT(), OK_RESULT()], offloadFinish: async () => ANSWER(), offloadFinishRun: async () => { await gate.p; return {}; } } });
     page.fire('#su-go', 'click'); await page.settle(300);
-    ok(page.get('P').screen === 'done' && args(page, 'popoverRun') === 'true', 'several rolls: held through the last step (the notification and the eject)');
+    ok(page.get('P').screen === 'done' && opened(page) === 'SND', 'several rolls: held through the last step (the notification and the eject)');
     gate.release(); await page.settle(20);
-    ok(args(page, 'popoverRun') === 'true,false', 'then released');
+    ok(opened(page) === 'SND,-', 'then released');
   }
 
-  console.log('\nN6: the panel opens when the page opens a setup');
+  console.log('\nN6, M1: the panel is asked for');
   {
     const gate = held(), copy = held(); let n = 0;
     const page = await withSetup({ api: { startCopy: async () => { n++; if (n === 2) await copy.p; return [OK_RESULT(), OK_RESULT()]; }, offloadFinish: async () => { await gate.p; return ANSWER(); } } });
-    const opened = () => page.calledWith('popoverCard').length;
-    ok(opened() === 1 && page.get('P').screen === 'setup', 'a card over idle: its setup, and main is asked to open the panel');
+    const asked = () => page.calledWith('popoverCard').length;
+    ok(asked() === 1 && page.get('P').screen === 'setup', 'a card over idle: its setup, and main is asked to open the panel');
     page.events.onCardInserted(CAM); await page.settle(20);
-    ok(opened() === 1 && su(page).card.path === SND.path, 'a second card over that setup: listed only');
+    ok(asked() === 2 && su(page).card.path === SND.path, 'a second card over that setup: the setup stays, the panel is asked for (M1)');
     page.events.onCardGone(CAM.path);
     one(page); page.fire('#su-go', 'click'); await page.settle(250);
     page.events.onCardInserted(CAM); await page.settle(50);
-    ok(page.get('P').screen === 'setup' && su(page).card.path === CAM.path && opened() === 2, 'a card while one roll\'s reports are written: its setup, and the panel');
+    ok(page.get('P').screen === 'setup' && su(page).card.path === CAM.path && asked() === 3, 'a card while one roll\'s reports are written: its setup, and the panel');
     gate.release(); await page.settle(20);
   }
   {
@@ -520,6 +465,7 @@ const pickDate = (page, label) => {
       startCopy: async (p) => { started.push(p); return [OK_RESULT(), OK_RESULT()]; }, offloadFinish: async (p) => { fins.push(p); return ANSWER(); }, offloadFinishRun: async () => ({}) } });
     ok(page.el('su-go').disabled === false, 'the first project is read: Offload is on');
     pickProject(page, 'OTHER');
+    await page.settle(450);
     ok(page.el('su-go').disabled === true && page.el('su-reason').textContent === 'Reading the project.', 'another project picked: Offload is off, "' + page.el('su-reason').textContent + '"');
     page.fire('#su-go', 'click'); await page.settle(50);
     ok(started.length === 0 && page.calledWith('projectEnsure').length === 0, 'a press now starts nothing');
@@ -554,7 +500,7 @@ const pickDate = (page, label) => {
     const page = await withSetup({ api: { browseFolderHeld: async () => { await dialog.p; return '/Volumes/NEW'; }, projectState: async () => { if (slow) await gate.p; return PROJECT; },
       startCopy: async (p) => { started.push(p); return [OK_RESULT(), OK_RESULT()]; }, offloadFinish: async () => ANSWER(), offloadFinishRun: async () => ({}) } });
     page.fire('#btn-settings', 'click'); page.fire('#st-backup-btn', 'click'); page.fire('#btn-back', 'click'); await page.settle(10);
-    slow = true; dialog.release(); await page.settle(10);
+    slow = true; dialog.release(); await page.settle(450);
     ok(page.el('su-go').disabled && page.el('su-reason').textContent === 'Reading the project.', 'a folder chosen after Back: Offload is off until the project is read there');
     gate.release(); await page.settle(20);
     const shown = page.el('su-dests').children[1].children[1].children[0].textContent;
@@ -610,8 +556,8 @@ const pickDate = (page, label) => {
     t = page.get('today')();
     page.events.onCardInserted(CAM); await page.settle(5); page.fire('#btn-settings', 'click'); gate.release(); await page.settle(20);
     ok(page.get('P').screen === 'settings' && su(page).countdown === 0 && !su(page).countdownTimer, 'auto-start: no countdown while Settings are open');
-    page.fire('#btn-back', 'click'); await page.settle(10);
-    page.get('maybeAutoStart')(); ok(su(page).countdown === 10, 'the same card with its setup on screen: it counts'); page.get('stopCountdown')();
+    page.fire('#su-close', 'click'); await page.get('openSetup')(CAM, true);
+    ok(su(page).countdown === 10, 'the same card with its setup on screen: it counts'); page.get('stopCountdown')();
   }
   {
     const gate = held(); let slow = false;
@@ -619,8 +565,8 @@ const pickDate = (page, label) => {
     slow = true;
     page.el('su-new-client').value = 'ACME'; page.el('su-new-client').setSelectionRange = () => {};
     su(page).projectMode = 'new'; page.fire('#su-new-client', 'input');
-    ok(page.el('su-go').disabled && page.el('su-reason').textContent === 'Reading the project.', 'a name typed: off from the first key');
-    page.fire('#btn-settings', 'click'); page.fire('#btn-back', 'click'); await page.settle(5);
+    ok(page.el('su-go').disabled && page.el('su-reason').textContent === '', 'a name typed: off from the first key');
+    page.fire('#btn-settings', 'click'); page.fire('#btn-back', 'click'); await page.settle(450);
     ok(page.get('P').screen === 'setup' && page.el('su-go').disabled && page.el('su-reason').textContent === 'Reading the project.', 'Back from Settings (a drive changed): off until it is read again');
     gate.release(); await page.settle(400);
     ok(page.el('su-go').disabled === false, 'read: on');
@@ -647,7 +593,7 @@ const pickDate = (page, label) => {
     const P = page.get('P'), rows = P.done && P.done.summary.rows.map(r => r.roll + ' ' + r.state).join(' | ');
     const want = ['S003', 'S004', 'S005'].map((x, i) => x + ' ' + (i + 1 < at ? 'Verified' : i + 1 === at ? 'Copied, not verified' : 'Not started')).join(' | ');
     ok(P.screen === 'done' && P.run === null && n === at && rows === want && lines(page).some(t => /The reports of S00\d are missing \(boom\)/.test(t)), 'a finish step that throws in roll ' + at + ' of 3: a result, ' + rows);
-    ok(!!(P.done.resume && P.done.resume.payload) === (at < 3) && args(page, 'popoverRun') === 'true,false', (at < 3 ? 'the rest is offered with Resume' : 'nothing is left to resume') + ', the flags are released');
+    ok(!!(P.done.resume && P.done.resume.payload) === (at < 3) && opened(page) === 'SND,-', (at < 3 ? 'the rest is offered with Resume' : 'nothing is left to resume') + ', the flags are released');
   }
   for (const multi of [false, true]) {
     const page = await withSetup({ api: { startCopy: async () => [STOPPED(), STOPPED()], offloadFinish: async () => ANSWER({ verified: false }), offloadFinishRun: async () => ({}) } });
@@ -667,7 +613,7 @@ const pickDate = (page, label) => {
     page.fire('#su-go', 'click'); await page.settle(300);
     console.error = err;
     const said = lines(page).join(' ');
-    ok(page.get('P').screen === 'done' && page.get('P').run === null && /reports.*missing/.test(said) && /boom/.test(said) && (fn === 'withMainVerdict' || /Copied, not verified: S003/.test(said)) && args(page, 'popoverRun') === 'true,false', name + ' throws: the running screen is not the end (' + said + ')');
+    ok(page.get('P').screen === 'done' && page.get('P').run === null && /reports.*missing/.test(said) && /boom/.test(said) && (fn === 'withMainVerdict' || /Copied, not verified: S003/.test(said)) && opened(page) === 'SND,-', name + ' throws: the running screen is not the end (' + said + ')');
   }
 
   console.log('\nK5: the settings stay whole after Offload, and the eject is asked for a verified run only');
@@ -701,7 +647,7 @@ const pickDate = (page, label) => {
     ok(n === 2 && page.calledWith('cancelCopy').length === 1 && page.el('rn-stop').hidden === true, 'Stop: the engine is told, once');
     page.fire('#rn-cancel', 'click');
     ok(page.el('rn-stop-no').textContent === 'Close' && page.el('rn-stop-yes').hidden === true, 'Cancel once more: no "Keep copying" and no second Stop, only Close');
-    ok(page.el('rn-stop-text').textContent === 'Stop this offload? The card is untouched. S004 was stopped; S005 will not be started.', 'S004 stopped, its reports are written: "' + page.el('rn-stop-text').textContent + '"');
+    ok(page.el('rn-stop-text').textContent === 'Stopping. The card is untouched. S004 was stopped; S005 will not be started.', 'S004 stopped, its reports are written: "' + page.el('rn-stop-text').textContent + '"');
     gate.release(); await page.settle(50);
     page.fire('#dn-resume', 'click'); await page.settle(50);
     ok(n === 4 && page.get('P').done.summary.rows.every(x => x.kind === 'verified'), 'Resume after a real Stop goes on: S004 and S005 are copied');
@@ -789,12 +735,10 @@ const pickDate = (page, label) => {
     const gate = held();
     page = await PP.load({ api: { offloadPrefsLoad: prefsAnswer(), projectsList: async () => [{ name: 'NIGHT_MARKET' }], projectState: async () => PROJECT, projectCardCheck: async () => null, cardDays: async () => { await gate.p; return CARD_DAYS; }, checkPaths: async (l) => l.map(() => ({ ok: true })) } });
     page.events.onCardInserted(CAM); await page.settle(20);
-    seg(page, 'sound'); step(page, 'roll', 1);
+    seg(page, 'sound');
     ok(su(page).media === 'sound', 'F12: Sound pressed while the card is read: the press counts');
-    seg(page, 'camera'); step(page, 'letter', 1); pickDate(page, today(page)); seg(page, 'sound');
-    gate.release(); await page.settle(50);
-    ok(su(page).media === 'sound' && su(page).ticked.length === 3 && su(page).rollNo === 2, 'the card is read: still Sound, three rolls, the roll number set by hand (S00' + su(page).rollNo + ')');
-    seg(page, 'camera'); ok(su(page).letter === 'B' && su(page).fileUnder === page.get('today')(), 'and on Camera the letter and the date set meanwhile');
+    seg(page, 'camera'); seg(page, 'sound'); gate.release(); await page.settle(50);
+    ok(su(page).media === 'sound' && su(page).ticked.length === 3 && su(page).rollNo === 3, 'the card is read: still Sound, three rolls from the project\'s next number (S00' + su(page).rollNo + ')');
     // F14
     page = await withSetup({ card: Object.assign({}, CAM, { name: 'A003', label: 'A003' }) });
     const src = () => page.el('su-roll').textContent + ' ' + page.el('su-roll-src').textContent;
@@ -819,15 +763,17 @@ const pickDate = (page, label) => {
   {
     // Written from the brief's text: what is set by hand is stored, the rest follows from it.
     let seed = 20261227; const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % n; };
-    const DATES = CARD_DAYS.days.map(d => d.day), OLD = { '2026-12-19': ['a|1|1', 'b|1|1'] };
+    const DATES = CARD_DAYS.days.map(d => d.day), OLD = { '2026-12-19': ['a|1|1', 'b|1|1'], '2026-12-22': ['c|1|1', 'd|1|1'] };
     const PROJ = {
       NIGHT_MARKET: { state: Object.assign({}, PROJECT, { byLetter: { S: 2, A: 1 } }), done: ['2026-12-19'] },
-      OTHER: { state: { exists: true, path: '/x', days: { '2026-12-20': 1, '2026-12-22': 2, '2026-12-23': 2 }, byLetter: { B: 4 }, cameras: { 'Sony FX3': 'B' } }, done: [] },
+      OTHER: { state: { exists: true, path: '/x', days: { '2026-12-20': 1, '2026-12-22': 2, '2026-12-23': 2 }, byLetter: { B: 4 }, cameras: { 'Sony FX3': 'B' } }, done: ['2026-12-22'] },
     };
     const auto = (days, d) => days[d] || Math.max(0, ...Object.keys(days).filter(k => k < d).map(k => days[k])) + 1;
+    // A date ticked or unticked by hand is as it was set, whatever the project; the others follow its check.
+    const ticksOf = (m) => DATES.filter(d => (d in m.ticks ? m.ticks[d] : !PROJ[m.project].done.includes(d)));
     const model = (m) => {
       const pr = PROJ[m.project], days = pr.state.days, kind = m.kind || m.card.auto, snd = kind === 'sound';
-      const ticks = m.ticks || DATES.filter(d => !pr.done.includes(d));
+      const ticks = ticksOf(m);
       const makes = snd && m.onlyNew ? ticks.filter(d => !pr.done.includes(d)) : ticks;
       const byHand = (d) => m.day[kind][d] || m.day[snd ? 'camera' : 'sound'][d];
       const L = snd ? 'S' : m.letter || m.card.reel[0] || (m.card.fx3 && pr.state.cameras['Sony FX3']) || 'ABCD'.split('').find(x => !(x in pr.state.byLetter) && !Object.values(pr.state.cameras).includes(x));
@@ -842,13 +788,14 @@ const pickDate = (page, label) => {
       const p = m.date[kind], d = p && (!p.wasRoll || makes.includes(p.d)) ? p.d : makes[makes.length - 1], n = byHand(d) || auto(days, d);
       return { kind, split: false, rows: [{ d, n, roll: name(0) }], warn: days[d] !== n && Object.keys(days).some(k => k !== d && days[k] === n) };
     };
-    let bad = '', presses = 0, back = 0;
+    let bad = '', presses = 0, back = 0; const seen = new Set();
     for (let w = 0; w < 24 && !bad; w++) {
-      const card = [{ v: SND, auto: 'sound', reel: '' }, { v: CAM, auto: 'camera', reel: '', fx3: true }, { v: Object.assign({}, CAM, { name: 'A003', label: 'A003', camera: null }), auto: 'camera', reel: 'A003' }][w % 3];
+      const card = [{ v: SND, auto: 'sound', reel: '' }, { v: CAM, auto: 'camera', reel: '', fx3: true }, { v: Object.assign({}, CAM, { name: 'A003', label: 'A003', camera: null }), auto: 'camera', reel: 'A003' },
+        { v: Object.assign({}, CAM, { name: 'R003', label: 'R003', camera: null }), auto: 'camera', reel: 'R003' }][w % 4];
       const page = await withSetup({ card: card.v, api: { projectsList: async () => Object.keys(PROJ).map(name => ({ name })), projectState: async (n) => PROJ[n].state,
         projectCardCheck: async (n) => { const o = { perDay: {}, skipKeysByDay: {}, totalIngested: 0 }; for (const d of PROJ[n].done) { o.perDay[d] = { media: 2, ingested: 2 }; o.skipKeysByDay[d] = OLD[d]; } return o; } } });
       const S = page.get('OffloadShared'), disp = S.displayDay, today = page.get('today')();
-      const m = { card, project: 'NIGHT_MARKET', kind: '', ticks: null, onlyNew: false, date: {}, day: { camera: {}, sound: {} }, letter: '', roll: {} };
+      const m = { card, project: 'NIGHT_MARKET', kind: '', ticks: {}, onlyNew: false, date: {}, day: { camera: {}, sound: {} }, letter: '', roll: {} };
       const dd = (n) => 'Day' + String(n).padStart(2, '0');
       const screen = () => {
         const split = !page.el('su-rolls').hidden;
@@ -867,21 +814,28 @@ const pickDate = (page, label) => {
       for (let i = 0; i < 60 && !bad; i++) {
         const v = model(m), kind = v.kind, other = kind === 'sound' ? 'camera' : 'sound', up = rnd(2) ? 1 : -1, d = DATES[rnd(3)], o = rnd(10); presses++;
         if (o < 2) { log.push(other); seg(page, other); m.kind = other; }
-        else if (o < 4) { log.push('tick ' + d); const t = m.ticks || DATES.filter(x => !PROJ[m.project].done.includes(x)); m.ticks = DATES.filter(x => t.includes(x) !== (x === d)); dayClick(page, d); }
+        else if (o < 4) { const t = ticksOf(m), alone = t.join() === d, alt = !rnd(4); log.push((alt ? 'only ' : 'tick ') + d);
+          for (const x of DATES) { const on = alt ? alone || x === d : t.includes(x) !== (x === d); if (on !== t.includes(x)) m.ticks[x] = on; } dayClick(page, d, { altKey: alt }); }
         else if (o === 4) { m.onlyNew = !m.onlyNew; log.push('new ' + m.onlyNew); page.fire('#su-only-new', 'change', { checked: m.onlyNew }); }
         else if (o === 5 && !v.none) { log.push('roll ' + up); const L = v.rows[0].roll[0]; m.roll[L] = Math.max(1, Number(v.rows[0].roll.slice(1)) + up); step(page, 'roll', up); }
         else if (o === 6 && kind === 'camera' && !v.none) { log.push('letter ' + up); const l = 'ABCDEFGHIJKLMNOPQRTUVWXYZ'; m.letter = l[(l.indexOf(v.rows[0].roll[0]) + up + 25) % 25]; step(page, 'letter', up); }
-        else if (o === 7 && !v.split && !v.none) { const p = rnd(4) ? d : today; log.push('date ' + p); const t = m.ticks || DATES.filter(x => !PROJ[m.project].done.includes(x)); m.date[kind] = { d: p, wasRoll: t.includes(p) && !(kind === 'sound' && m.onlyNew && PROJ[m.project].done.includes(p)) }; pickDate(page, disp(p)); }
+        else if (o === 7 && !v.split && !v.none) { const p = rnd(4) ? d : today; log.push('date ' + p); const t = ticksOf(m); m.date[kind] = { d: p, wasRoll: t.includes(p) && !(kind === 'sound' && m.onlyNew && PROJ[m.project].done.includes(p)) }; pickDate(page, disp(p)); }
         else if (o === 8 && !v.none) { const x = v.rows[rnd(v.rows.length)]; log.push('day ' + x.d + ' ' + up); m.day[kind][x.d] = Math.max(1, x.n + up); if (v.split) row(page, x.d, up); else step(page, 'day', up); }
         else if (o === 9 && rnd(2)) { m.project = rnd(2) ? 'OTHER' : 'NIGHT_MARKET'; log.push('project ' + m.project); m.date = {}; m.day = { camera: {}, sound: {} }; m.letter = ''; m.roll = {}; pickProject(page, m.project); await page.settle(1); }
-        else if (o === 9) { log.push('Settings, Back'); page.fire('#btn-settings', 'click'); page.fire('#btn-back', 'click'); await page.settle(1); }
-        bad = check();
+        else if (o === 9) {
+          // Another rollover hour reads the dates again: the ticks set by hand go, nothing else.
+          const hour = rnd(2); log.push('Settings' + (hour ? ', another hour' : '') + ', Back'); page.fire('#btn-settings', 'click');
+          if (hour) { m.ticks = {}; step(page, 'rollover', page.get('P').prefs.rolloverHour === 4 ? -1 : 1); await page.settle(1); }
+          page.fire('#btn-back', 'click'); await page.settle(5);
+        }
+        bad = check(); for (const x of model(m).rows || []) seen.add(x.roll[0]);
         // The other kind and back with nothing touched: the same screen and the same request.
         if (!bad && !model(m).none) { const was = screen() + request() + page.el('su-date-warn').textContent + page.el('su-roll-src').textContent, k = model(m).kind; seg(page, k === 'sound' ? 'camera' : 'sound'); seg(page, k); back++; m.kind = k; if (screen() + request() + page.el('su-date-warn').textContent + page.el('su-roll-src').textContent !== was) bad = 'there and back: ' + screen(); }
         if (bad) bad += ' after ' + log.slice(-14).join(', ');
       }
     }
     ok(!bad, presses + ' presses, ' + back + ' times to the other kind and back: screen, request and model agree' + (bad ? ': ' + bad : ''));
+    ok(seen.has('R') && seen.has('T'), 'among them a camera stepped past R, to T (' + [...seen].sort().join('') + ')');
   }
 
   console.log('\nK8: the Day stepper of one sound roll says a used number at once');

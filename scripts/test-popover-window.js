@@ -17,10 +17,15 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
 
 (async () => {
   // What main hands to the card watch (onCard, getVolumes), kept to send it a card.
+  let vols = [];
+  require(path.join(H.ROOT, 'src', 'main', 'volumes')).getMountedVolumes = async () => vols;
   const cw = require(path.join(H.ROOT, 'src', 'main', 'card-watch'));
   const realStart = cw.start; let watch = null;
   cw.start = (o) => { watch = o; return realStart(o); };
   const asked = [];   // the questions main asked
+  // The eject without a card: what would go to diskutil.
+  const Fin = require(path.join(H.ROOT, 'src', 'main', 'offload-finish')), register = Fin.register, ejects = [];
+  Fin.register = (ipc, ctx) => register(ipc, Object.assign({}, ctx, { deps: { mounted: async () => true, cardPrint: async () => 'p', eject: async (p) => { ejects.push(p); return { ok: true }; } } }));
   const { call, handlers, made, sent } = H.loadMain({ ready: true, dialog: { showMessageBox: async (_, o) => { asked.push(o); return { response: 1 }; } } });
   // whenReady resolves on the next turn of the event loop.
   await new Promise(r => setTimeout(r, 20));
@@ -88,7 +93,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     ok(typeof handlers['popover-run'] === 'function', 'popover-run is registered');
     tray.events.click[0]();
     ok(panel.visible && panel.alwaysOnTop === true, 'the panel is open and on top');
-    call('popover-run', true);
+    call('popover-run', ['/Volumes/A']);
     ok(trayMod.isRun() === true && panel.alwaysOnTop === true, 'an offload on: nothing else changes, the panel stays on top');
     panel.emit('blur');
     ok(panel.visible && panel.alwaysOnTop === true, 'a click elsewhere: still open, still on top');
@@ -102,11 +107,11 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     ok(panel.visible, 'and holds it open');
     call('popover-hold', false);
     ok(panel.alwaysOnTop === true && panel.visible, 'and gives it back');
-    call('popover-run', false);
+    call('popover-run', []);
     panel.emit('blur');
     ok(!panel.visible && trayMod.isRun() === false, 'the offload over: a click elsewhere hides it again');
     // A page that is drawn again has no offload of its own.
-    tray.events.click[0](); call('popover-run', true); call('popover-rendered');
+    tray.events.click[0](); call('popover-run', ['/Volumes/A']); call('popover-rendered');
     ok(trayMod.isRun() === false, 'a page drawn again clears a flag left behind');
     panel.emit('blur'); ok(!panel.visible, 'so it hides on blur');
   }
@@ -114,39 +119,126 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
   console.log('\nthe percentage beside the icon (K10), a card inserted between two rolls (K9)');
   {
     const trayMod = require(path.join(H.ROOT, 'src', 'main', 'tray'));
-    call('popover-run', true);
+    call('popover-run', ['/Volumes/A']);
     trayMod.setBusy(true); trayMod.setStatusText(' 42%');
     trayMod.setBusy(false);
     ok(tray.title === ' 42%', 'between two rolls the percentage stays (' + tray.title + ')');
-    trayMod.setBusy(true); call('popover-run', false);
+    trayMod.setBusy(true); call('popover-run', []);
     ok(tray.title === ' 42%', 'the offload over while main still copies (a full window ingest): it stays');
     trayMod.setBusy(false);
     ok(tray.title === '', 'and goes with that copy');
-    call('popover-run', true); trayMod.setBusy(true); trayMod.setStatusText(' 100%'); trayMod.setBusy(false);
-    call('popover-run', false);
+    call('popover-run', ['/Volumes/A']); trayMod.setBusy(true); trayMod.setStatusText(' 100%'); trayMod.setBusy(false);
+    call('popover-run', []);
     ok(tray.title === '', 'the end of the offload clears it');
-    call('popover-run', true); trayMod.setStatusText(' 7%'); call('popover-rendered');
+    call('popover-run', ['/Volumes/A']); trayMod.setStatusText(' 7%'); call('popover-rendered');
     ok(tray.title === '', 'and so does a page drawn again');
 
     const card = { name: 'NEW', path: '/Volumes/NEW', fsType: 'sdcard', camera: null };
     const listed = () => panel.webContents.sent.filter(m => m.ch === 'card-inserted').length;
     panel.visible = false;
-    call('popover-run', true);
+    call('popover-run', ['/Volumes/A']);
     let n = listed();
     watch.onCard(card);
     ok(!panel.visible && listed() === n + 1, 'a card inserted between two rolls: listed, the panel stays closed');
-    call('popover-run', false);
+    call('popover-run', []);
     n = listed();
     watch.onCard(card);
     ok(!panel.visible && listed() === n + 1, 'with no offload on: listed, and main leaves the panel to the page (N6)');
     call('popover-card');
     ok(panel.visible, 'the page opens the card\'s setup: the panel opens');
-    panel.visible = false; call('popover-run', true); call('popover-card');
+    panel.visible = false; call('popover-run', ['/Volumes/A']); call('popover-card');
     ok(panel.visible, 'also while the reports of one roll are written (the page opened a setup)');
-    call('popover-run', false); panel.visible = false;
+    call('popover-run', []); panel.visible = false;
     await call('offload-prefs-save', { autoOpen: false }); call('popover-card');
     ok(!panel.visible, 'not with "open when a card is inserted" off');
     await call('offload-prefs-save', { autoOpen: true });
+  }
+
+  console.log('\nM7: the Mac stays awake, the full window\'s block is its own');
+  {
+    const n = () => made.blocks.length;
+    ok(n() === 0, 'nothing is open: no block');
+    call('popover-run', ['/Volumes/A']); ok(n() === 1, 'an offload of the panel: one');
+    await call('set-power-block', true); ok(n() === 2, 'an ingest in the full window: its own');
+    call('popover-run', ['/Volumes/A', '/Volumes/B']); call('popover-run', ['/Volumes/B']); ok(n() === 2, 'a second card, then the first is over: nothing changes');
+    call('popover-run', []); ok(n() === 1, 'the panel\'s last one over: the full window\'s block is still held');
+    call('popover-run', ['/Volumes/A']); await call('set-power-block', false); ok(n() === 1, 'the other way round: the panel\'s is still held');
+    call('popover-rendered'); ok(n() === 0, 'a page drawn again: released');
+    const eject = () => call('offload-eject', { path: '/Volumes/A', print: 'p' });
+    call('popover-run', ['/Volumes/A', '/Volumes/B']); const no = await eject(); call('popover-run', ['/Volumes/B']); const yes = await eject(); call('popover-run', []);
+    ok(no.ejectError === 'Another offload is using the card. It was not ejected.' && yes.ejected && ejects.join() === '/Volumes/A', 'the eject goes by the same list: a card an open offload has stays in');
+    call('popover-run', true); ok(n() === 0 && !require(path.join(H.ROOT, 'src', 'main', 'offload-main')).offloadOn(), 'anything but a list of cards counts as none');
+  }
+
+  console.log('\nM1: a card opens the panel, whatever was left on it');
+  {
+    // The real page on the real main: what main sends the panel's window reaches the page, and the page asks main.
+    const C = require('./lib/panel-card'), sendWas = panel.webContents.send;
+    const vol = (n) => ({ name: n, label: n, path: '/Volumes/' + n, fsType: 'sdcard', camera: { brand: 'Sony', model: 'FX3' } });
+    const load = async (copy) => {
+      const page = await C.PP.load({ api: { offloadPrefsLoad: C.prefsAnswer(), projectsList: async () => [{ name: 'NIGHT_MARKET' }], projectState: async () => C.PROJECT, projectCardCheck: async () => null, cardFacts: async () => ({ files: 6, bytes: 600 }),
+        cardDays: async () => C.CARD_DAYS, checkPaths: async (l) => l.map(() => ({ ok: true })), checkRollCollision: async () => null, diskFree: async () => ({ free: 1e15 }),
+        startCopy: async () => copy(), offloadFinish: async () => C.ANSWER(), offloadFinishRun: async () => ({}), popoverCard: async () => call('popover-card'), popoverRun: async (l) => call('popover-run', l) } });
+      panel.webContents.send = (ch, ...a) => { if (ch === 'card-inserted') page.events.onCardInserted(...a); if (ch === 'card-gone') page.events.onCardGone(...a); };
+      panel.visible = false; return page;
+    };
+    const comes = async (page, n) => { watch.onCard(vol(n)); await page.settle(100); };
+    const at = (page) => { const P = page.get('P'); return (panel.visible ? 'open' : 'closed') + ' ' + P.screen + (P.screen === 'setup' ? ' ' + P.su.card.name : '') + ', ' + P.cards.map(c => c.name).join('+'); };
+    const OKS = () => [C.OK_RESULT(), C.OK_RESULT()], STOPS = () => [C.STOPPED(), C.STOPPED()];
+    // The screens the panel can be left on, each hidden by a click elsewhere.
+    const LEFT = {
+      'the first screen': async () => load(OKS),
+      'a result': async () => { const p = await load(OKS); await comes(p, 'A'); p.fire('#su-go', 'click'); await p.settle(200); return p; },
+      'a stopped result': async () => { const p = await load(STOPS); await comes(p, 'A'); p.fire('#su-go', 'click'); await p.settle(200); return p; },
+      'the setup of another card': async () => { const p = await load(OKS); await comes(p, 'A'); return p; },
+    };
+    const want = { 'the first screen': 'open setup NEW, NEW', 'a result': 'open setup NEW, A+NEW', 'a stopped result': 'open done, A+NEW', 'the setup of another card': 'open setup A, A+NEW' };
+    for (const [name, make] of Object.entries(LEFT)) {
+      let p = await make(); panel.visible = false; await comes(p, 'NEW');
+      ok(at(p) === want[name], 'left on ' + name + ', hidden: ' + at(p));
+      p = await make(); p.fire('#btn-settings', 'click'); panel.visible = false; await comes(p, 'NEW');
+      ok(at(p) === (/ setup NEW/.test(want[name]) ? want[name] : 'open settings, A+NEW'), 'left on Settings over ' + name + ', hidden: ' + at(p));
+      p = await make(); p.fire('#btn-settings', 'click'); panel.visible = true; await comes(p, 'NEW');
+      ok(/^open settings, /.test(at(p)) && at(p).endsWith('NEW'), 'Settings over ' + name + ' on screen: ' + at(p));
+    }
+    {
+      const p = await load(OKS); p.fire('#btn-settings', 'click'); p.get('P').pickRefused = 'That is the backup folder. Choose another folder.'; await comes(p, 'NEW'); p.fire('#btn-settings', 'click');
+      ok(p.get('P').screen === 'settings' && p.el('st-root2-hint').textContent === '', 'Settings left for the setup: a folder refused there is not said again');
+    }
+    {
+      const p = await LEFT['a stopped result'](); watch.onGone('/Volumes/A'); panel.visible = false; await comes(p, 'A');
+      ok(at(p) === 'open done, A' && !p.el('dn-resume').hidden, 'a stopped result, its card put back: open, with Resume');
+      await comes(p, 'A'); panel.visible = false; await comes(p, 'A'); ok(at(p) === 'closed done, A', 'the same card announced twice: nothing');
+    }
+    {
+      const gate = C.held(); let n = 0;
+      const p = await load(OKS); await comes(p, 'A'); C.seg(p, 'sound');
+      const real = p.ctx.runRolls; p.ctx.runRolls = (rolls, from, api, o) => real(rolls, from, Object.assign({}, api, { sameCard: async () => { if (++n === 1) await gate.p; return api.sameCard(); } }), o);
+      p.fire('#su-go', 'click'); await p.settle(200); panel.visible = false; await comes(p, 'NEW');
+      ok(at(p) === 'closed running, A+NEW', 'between two rolls: listed only (' + at(p) + ')');
+      gate.release(); await p.settle(300);
+    }
+    {
+      const p = await load(OKS); p.events.onIngestBusy(true); await comes(p, 'NEW'); ok(at(p) === 'closed idle, NEW', 'while the full window copies: listed only');
+      await call('offload-prefs-save', { autoOpen: false });
+      for (const [name, make] of Object.entries(LEFT)) { const q = await make(); panel.visible = false; await comes(q, 'NEW'); ok(at(q) === want[name].replace('open', 'closed'), '"open when a card is inserted" off, left on ' + name + ': ' + at(q)); }
+      await call('offload-prefs-save', { autoOpen: true });
+    }
+    {
+      // A panel on screen is not shown again: a folder dialog over it would go under.
+      const p = await LEFT['the setup of another card'](); panel.visible = true; let shows = 0; const show = panel.show; panel.show = () => { shows++; };
+      await comes(p, 'NEW'); panel.show = show; ok(shows === 0, 'the panel is on screen already: it is not brought up once more');
+    }
+    panel.webContents.send = sendWas; panel.visible = false; call('popover-run', []);
+  }
+
+  console.log('\nM10: main says when other volumes are mounted');
+  {
+    const at = (...n) => n.map(x => ({ name: x, path: '/Volumes/' + x, fsType: 'ssd', isSystem: false, camera: null }));
+    ok(await call('main-drive-now') === null, 'no second choice is set');
+    const said = async (...n) => { vols = at(...n); panel.webContents.sent.length = 0; await call('cards-refresh'); return panel.webContents.sent.filter(m => m.ch === 'volumes-changed').length; };
+    await said('X');
+    ok(await said('X') === 0 && await said('X', 'RAID') === 1 && await said('RAID', 'X') === 0 && await said('X') === 1, 'a drive comes and goes: one message each, none after a scan that finds the same');
   }
 
   console.log('\nthe tray menu');
@@ -197,7 +289,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     guard({ preventDefault: () => { prevented = true; } });
     ok(!prevented, 'and lets the app quit otherwise');
     // K3: between two rolls no copy is active, but the offload is on.
-    call('popover-run', true); asked.length = 0;
+    call('popover-run', ['/Volumes/A']); asked.length = 0;
     guard({ preventDefault: () => { prevented = true; } });
     ok(asked.length === 1 && asked[0].message === 'An ingest is currently running.', 'the question says an ingest runs');
     ok(prevented, 'between two rolls of an offload (no copy active): refused as well');
@@ -205,12 +297,17 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     {
       const F = require(path.join(H.ROOT, 'src', 'main', 'offload-finish'));
       let release; const slow = new Promise(r => { release = r; });
-      const steps = [F.inTurn(false, () => slow)];
+      const steps = [F.inTurn(false, () => slow)]; call('popover-run', ['/Volumes/A']);
       asked.length = 0; guard({ preventDefault() {} });
       ok(/An ingest is currently running/.test(asked[0].message), 'the reports of one roll of several: the ordinary words, more rolls follow');
       steps.push(F.inTurn(true, () => {}));
       asked.length = 0; guard({ preventDefault() {} });
       ok(/reports of the last offload are still being written/.test(asked[0].message) && !/stop the copy|incomplete/.test(asked[0].detail) && /Nothing is being copied any more/.test(asked[0].detail), 'nothing copies any more: "' + asked[0].message + ' ' + asked[0].detail + '"');
+      // M7: card A's reports are slow, card B stands between two rolls.
+      call('popover-run', ['/Volumes/A', '/Volumes/B']); asked.length = 0; guard({ preventDefault() {} });
+      ok(/An ingest is currently running/.test(asked[0].message), 'another card has rolls to come: the ordinary words');
+      steps.push(F.inTurn(true, () => {})); asked.length = 0; guard({ preventDefault() {} });
+      ok(/still being written/.test(asked[0].message), 'both in their last step: the reports');
       const om = require(path.join(H.ROOT, 'src', 'main', 'offload-main'));
       om.runStarted({}, { mode: 'pro' }, []); asked.length = 0; guard({ preventDefault() {} }); om.runEnded();
       ok(/An ingest is currently running/.test(asked[0].message), 'another card copies meanwhile: the ordinary words');
@@ -221,26 +318,27 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     prevented = false; ctl.forceQuit = true;
     guard({ preventDefault: () => { prevented = true; } });
     ok(!prevented, 'Quit Anyway still quits');
-    ctl.forceQuit = false; call('popover-run', false);
+    ctl.forceQuit = false; call('popover-run', []);
     guard({ preventDefault: () => { prevented = true; } });
     ok(!prevented, 'the offload over: the app quits');
   }
 
-  console.log('\nthe project main looks for on a drive whose top level is a destination (K1)');
+  console.log('\nthe project main looks for on a drive whose top level is a destination (K1, M3)');
   {
     const real = cw.watchedVolumes, seen = [];
-    cw.watchedVolumes = async (o) => { seen.push(o); return []; };
-    await call('offload-prefs-save', { lastProject: 'LAST_ONE' });
-    await watch.getVolumes();
+    cw.watchedVolumes = async (o) => { seen.push(o.projects.join()); return []; };
     const om = require(path.join(H.ROOT, 'src', 'main', 'offload-main'));
-    om.runStarted({}, { mode: 'pro', offload: { project: 'RUNNING_ONE' } }, []);
-    await watch.getVolumes();
-    om.runEnded();
-    om.runStarted({}, { mode: 'pro' }, []);
-    await watch.getVolumes();
-    om.runEnded();
+    const roll = (project, card) => { om.runStarted({}, { mode: 'pro', offload: project ? { project } : undefined }, [{ path: '/Volumes/RAID/' + project, name: 'x' }], [{ path: card }]); };
+    await call('offload-prefs-save', { lastProject: 'LAST_ONE' }); await watch.getVolumes();
+    call('popover-run', ['/Volumes/A']); await watch.getVolumes();
+    roll('RUNNING_ONE', '/Volumes/A'); await watch.getVolumes();
+    om.runEnded(); await watch.getVolumes();
+    call('popover-run', ['/Volumes/A', '/Volumes/B']); roll('OTHER_ONE', '/Volumes/B'); om.runEnded(); await watch.getVolumes();
+    call('popover-run', ['/Volumes/B']); await watch.getVolumes();
+    call('popover-run', []); await watch.getVolumes();
+    roll('', '/Volumes/C'); await watch.getVolumes(); om.runEnded();
     cw.watchedVolumes = real;
-    ok(seen.map(o => o.projects.join()).join('|') === 'LAST_ONE|RUNNING_ONE|LAST_ONE', 'the project of the offload that runs, else the last one used (' + seen.map(o => o.projects.join()).join('|') + ')');
+    ok(seen.join('|') === '||RUNNING_ONE|RUNNING_ONE|RUNNING_ONE,OTHER_ONE|OTHER_ONE||', 'those of the open offloads, from the first roll to the last report, never the last one used (' + seen.join('|') + ')');
   }
 
   console.log('\na run reports to the window that started it');

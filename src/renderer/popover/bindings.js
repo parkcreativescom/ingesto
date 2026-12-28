@@ -59,17 +59,21 @@ document.addEventListener('click', (e) => {
 // ── Setup ───────────────────────────────────────────────────────────────────
 async function openSetup(card, auto) {
   stopCountdown();
+  P.pickRefused = '';   // Settings can be left for a card's setup without Back
   // The room question belongs to the setup it was asked for.
   show('su-space', false);
   P.su = newSetup(card);
   const su = P.su;
   // A new project always has a date: today until the card is read.
   su.newDate = su.today = today();
+  // The kind is known from the card alone, so that a press on the other one counts.
+  workOut(su);
+  beginReading(su);
   showScreen('setup');
-  const seq = ++su.seq;
   // The rollover the dates are read with: Resume compares the card again with it.
   su.rolloverRead = P.prefs.rolloverHour;
-  await readProjects(su);
+  // The project proposed is on screen while the card is still read.
+  if (await readProjects(su)) renderSetup();
   if (!(await readCard(su, true))) return;
   if (auto) maybeAutoStart();
 }
@@ -106,8 +110,7 @@ function driveChanged(d) {
   if (P.screen === 'settings') renderSettings();
   if (!open) return;
   if (!same) {
-    // A countdown that ended in this answer is over: the next start is a press.
-    su.destMissing = ''; su.autoStarted = false;
+    su.destMissing = '';
     // A press under way ends here (awaitProject counts as a change): it says why.
     su.refused = su.starting ? driveChangeText(before, d) : '';
     loadProject(false);
@@ -126,6 +129,22 @@ function takeDrive(su, d) {
   if (before && setupOpen()) rereadList(P.su);
 }
 API.onMainDrive(driveChanged);
+// Other volumes are mounted than before: a drive that was missing at the last press may be
+// back. Without a second choice nothing else says so. Only when its folder answers: the
+// drive that goes is a change too, and a project read without it has the wrong numbers.
+// Asked once more a moment later: a drive just mounted may not answer yet.
+API.onVolumesChanged(async () => {
+  const su = P.su, gone = su && su.destMissing;
+  for (const last of [false, true]) {
+    if (!gone || P.su !== su || !setupOpen() || su.destMissing !== gone) return;
+    const there = await API.checkPaths([{ path: gone }]).catch(() => null);
+    if (there && there[0] && there[0].ok) {
+      if (P.su === su && setupOpen() && su.destMissing === gone) { su.destMissing = ''; loadProject(false); }
+      return;
+    }
+    if (!last) await new Promise(r => setTimeout(r, 2000));
+  }
+});
 // Main's answer now, where no project is read with it (the start, a folder changed in
 // Settings). Not asked without a second choice.
 async function askDrive() {
@@ -151,7 +170,7 @@ async function readCard(su, first) {
   // picked while the card was read must not lose its dates (that left the
   // Date field empty, bp 2026-12-07).
   if (P.su !== su || su.rolloverRead !== hour || (P.run && P.run.setup === su)) return false;
-  su.facts = facts; su.days = days; su.allDays = (days && days.days) || [];
+  su.facts = facts; su.days = days; su.allDays = (days && days.days) || []; su.cardRead = true;
   // A new project's date is suggested from the card's latest recording date,
   // unless one was picked meanwhile.
   if (!su.dateTouched && days && days.latestDay) su.newDate = days.latestDay;
@@ -170,23 +189,34 @@ function rereadCard(su) {
 
 // The project on screen is not the one chosen any more (picked, named, its drives
 // changed): Offload stays off until its answer is drawn, and an answer still on its
-// way for the one before is dropped.
-function awaitProject(su) {
+// way for the one before is dropped. anew: this begins a reading; else it goes on with
+// the one under way, if there is one (a typed name is read a moment after its key).
+function awaitProject(su, anew) {
   stopCountdown();
-  su.seq++; su.rev++; su.reading = true;
+  su.seq++; su.rev++;
+  if (anew || !su.reading) beginReading(su);
   // The room question was about the offload as it was.
   show('su-space', false);
   renderSetup();
+}
+// Offload is off from now on. That is said, and seen on the button, only when the reading
+// takes longer than READ_QUIET: at every key of a name the panel would jump.
+const READ_QUIET = 400;
+let readTimer = null;
+function beginReading(su) {
+  su.reading = true;
+  clearTimeout(readTimer);
+  if (!su.slow) readTimer = setTimeout(() => { if (su.reading) { su.slow = true; if (P.su === su) renderStartButton(); } }, READ_QUIET);
 }
 // (Re)reads the chosen project and works the setup out again. `fresh`: a project was
 // picked, so its proposal's numbers and dates are taken; otherwise what the operator
 // set by hand is kept.
 async function loadProject(fresh) {
   const su = P.su; if (!su) return;
-  awaitProject(su);
   // Kept on the setup until an answer is taken: a second read that overtakes this one
   // (the card read meanwhile, Settings and Back) is still about a project just picked.
   if (fresh) su.fresh = true;
+  awaitProject(su, fresh);
   const seq = su.seq;
   let state = null, check = null, drive;
   // A project without a name yet still shows where it would go.
@@ -208,7 +238,9 @@ async function loadProject(fresh) {
   if (su.fresh) dropNumbers(su);
   su.fresh = false;
   workOut(su);
-  su.reading = false;
+  // The card is still read: another answer follows, with its dates.
+  su.loaded = su.cardRead; su.reading = !su.cardRead;
+  if (!su.reading) su.slow = false;
   renderSetup();
   checkCollision();
 }
@@ -217,7 +249,8 @@ let collisionTimer = null;
 function checkCollision() {
   clearTimeout(collisionTimer);
   collisionTimer = setTimeout(async () => {
-    const su = P.su; if (!su || !su.state) return;
+    // A project that is read asks for itself when its answer is there.
+    const su = P.su; if (!su || !su.state || su.reading) return;
     const rev = su.rev;
     const roots = [su.state.path, su.state.backupPath].filter(Boolean);
     let hit = null;
@@ -262,7 +295,7 @@ function newNameChanged() {
   const su = P.su;
   su.projectTouched = true; su.refused = '';
   su.projectName = newProjectName(su.newDate, su.newClient, su.newTitle);
-  awaitProject(su);
+  awaitProject(su, true);
   clearTimeout(nameTimer);
   nameTimer = setTimeout(() => loadProject(false), 300);
 }
@@ -334,7 +367,7 @@ function setTicked(list) { setTicks(P.su, list); edited(); }
 bind('#su-only-new', 'change', function () { setOnlyNew(P.su, this.checked); edited(); });
 bind('#su-date-btn', 'click', (e) => {
   e.stopPropagation();
-  const su = P.su;
+  const su = P.su; if (numbersWait(su)) return;
   if (openDD === $('su-date-list')) { closeDropdown(); return; }
   // Any date of the card, or today: a card shot before midnight and offloaded
   // the next morning is filed under the day it was shot.
@@ -348,7 +381,7 @@ bind('#su-date-btn', 'click', (e) => {
 bind('.step', 'click', function () {
   const d = Number(this.dataset.d), what = this.dataset.step;
   if (what === 'rollover') { P.prefs.rolloverHour = Math.max(0, Math.min(11, P.prefs.rolloverHour + d)); savePrefs({ rolloverHour: P.prefs.rolloverHour }); renderSettings(); return; }
-  const su = P.su; if (!su) return;
+  const su = P.su; if (!su || numbersWait(su)) return;
   if (what === 'day') setDay(su, su.fileUnder, su.dayNo + d);
   if (what === 'letter') stepLetter(su, d);
   if (what === 'roll') setRoll(su, su.rollNo + d);
@@ -357,7 +390,7 @@ bind('.step', 'click', function () {
 // A split's rows: the Shooting Day of one date (screens.js renderRollRows).
 bind('#su-roll-list', 'click', (e) => {
   const b = e.target.closest && e.target.closest('button.step[data-day]');
-  const su = P.su; if (!b || !su) return;
+  const su = P.su; if (!b || !su || numbersWait(su)) return;
   const row = rollsOf(su).find(r => r.day === b.dataset.day); if (!row) return;
   setDay(su, row.day, row.dayNo + Number(b.dataset.d));
   edited();
@@ -368,8 +401,10 @@ bind('.seg-btn', 'click', function () {
   edited();
 });
 bind('#su-eject', 'click', async () => {
-  const p = P.su && P.su.card.path; if (!p) return;
-  const r = await API.ejectVolume(p).catch(() => null);
+  const su = P.su; if (!su) return;
+  const r = await API.ejectVolume(su.card.path).catch(() => null);
+  // The answer can take seconds. By now another card's setup can be on screen, or an offload.
+  if (P.su !== su || P.screen !== 'setup' || P.run) return;
   if (r && r.ok) { stopCountdown(); P.su = null; showScreen('idle'); }
   else setText('su-reason', 'The card could not be ejected' + (r && r.error ? ': ' + r.error : '.'));
 });
@@ -377,6 +412,8 @@ bind('#su-close', 'click', () => {
   if (P.su && P.su.countdown > 0) { stopCountdown(); renderStartButton(); return; }
   P.su = null; showScreen('idle');
 });
+// Any press on the setup means that somebody is there: no countdown begins after it.
+for (const t of ['click', 'input']) $('scr-setup').addEventListener(t, () => { if (P.su) P.su.touched = true; }, true);
 bind('#su-go', 'click', () => startOffload(false));
 bind('#su-space-cancel', 'click', () => { show('su-space', false); });
 bind('#su-space-go', 'click', () => { show('su-space', false); startOffload(true); });
@@ -386,30 +423,31 @@ function maybeAutoStart() {
   const su = P.su;
   // Not behind Settings: nobody would see the countdown.
   if (!su || P.screen !== 'setup' || !autoStartOk(su, usedPrefs(), { days: su.days, check: su.check, collision: su.collision, today: today(), busy: P.busy })) return;
-  su.countdown = 10; su.autoStarted = true;
+  su.countdown = 10;
   renderStartButton();
   su.countdownTimer = setInterval(() => {
     if (P.su !== su) { clearInterval(su.countdownTimer); return; }
     su.countdown--;
     renderStartButton();
-    if (su.countdown <= 0) { clearInterval(su.countdownTimer); su.countdownTimer = null; startOffload(false); }
+    if (su.countdown <= 0) { stopCountdown(); startOffload(false, true); }
   }, 1000);
 }
 function stopCountdown() {
   const su = P.su; if (!su || !su.countdownTimer) return;
-  clearInterval(su.countdownTimer); su.countdownTimer = null; su.countdown = 0; su.autoStarted = false;
+  clearInterval(su.countdownTimer); su.countdownTimer = null; su.countdown = 0;
 }
 
 // ── Start ───────────────────────────────────────────────────────────────────
 // One start at a time: a second press while the first one asks would start the same roll twice.
-async function startOffload(spaceConfirmed) {
+// auto: the countdown started it, nobody pressed.
+async function startOffload(spaceConfirmed, auto) {
   const su = P.su; if (!su || su.starting) return;
   su.starting = true;
-  try { await tryStart(su, spaceConfirmed); }
+  try { await tryStart(su, spaceConfirmed, !!auto); }
   finally { su.starting = false; if (P.su === su && P.screen === 'setup' && !P.run) renderStartButton(); }
 }
-async function tryStart(su, spaceConfirmed) {
-  stopCountdownKeepFlag();
+async function tryStart(su, spaceConfirmed, autoStarted) {
+  stopCountdown();
   const go = $('su-go');
   // Kept on the setup, not only on screen: the project read again or a late answer draws
   // the button once more, and the reason must still be there.
@@ -464,12 +502,12 @@ async function tryStart(su, spaceConfirmed) {
   if (cam && su.media === 'camera') API.projectRememberCamera(su.projectName, cam, su.letter).catch(() => {});
   savePrefs({ lastProject: su.projectName });
   // One roll, or one per recording date of a sound card (PLAN section 11).
-  const rolls = rollPayloads(su, prefs, { appVersion: P.appVersion, autoStarted: su.autoStarted, skipKeys,
+  const rolls = rollPayloads(su, prefs, { appVersion: P.appVersion, autoStarted, skipKeys,
     skipKeysByDay: su.check && su.check.skipKeysByDay });
   const lv = LEVEL_ENGINE[levelOf(P.prefs)];
   // su: a copy, made now; setup: the one on screen, which can change after the run.
   // drive: main's answer the offload starts with, for its result.
-  P.run = { su: Object.assign({}, su), setup: su, drive: prefs.drive || null, rolls, i: 0, outcome: {}, finishes: {}, runId: rolls.length > 1 ? 'r' + Date.now().toString(36) : '',
+  P.run = { su: Object.assign({}, su), setup: su, drive: prefs.drive || null, autoStarted, rolls, i: 0, outcome: {}, finishes: {}, runId: rolls.length > 1 ? 'r' + Date.now().toString(36) : '',
     started: Date.now(), rollStarted: Date.now(), stopRequested: false, ended: '', state: {},
     plan: { destinations: rolls[0].payload.destinations.length, verifies: lv.verifies, reread: lv.proDoubleRead } };
   showScreen('running');
@@ -480,20 +518,18 @@ async function tryStart(su, spaceConfirmed) {
 // back into its folder (firstPayload). Then the done screen. resume: this is
 // a Resume (the card is compared with the one the offload began with before
 // its first roll too); prior: the done screen it came from.
-// The run flag and the power block (with them the quit guard) are held while any
-// offload is open, its reports included: the reports of one roll can still be
-// written while another card's offload starts and ends.
-let openRuns = 0;
+// Main is told the card of every open offload, one entry each, whenever one begins or is
+// over, its reports included: the reports of one roll can still be written while another
+// card's offload starts and ends. The panel stays open and on top as long as there is one
+// (between two rolls main is not busy, and a click elsewhere would hide it for good), and
+// main holds the quit guard and the power block by the same list.
+function tellOpen() { API.popoverRun(P.open.map(r => r.su.card.path)); }
 async function runFrom(run, from, firstPayload, resume, prior) {
-  openRuns++;
-  API.setPowerBlock(true).catch(() => {});
-  // The panel stays open, and on top, for the whole offload: between two rolls main
-  // is not busy for a moment, and a click elsewhere would hide it for good.
-  API.popoverRun(true);
+  P.open.push(run); tellOpen();
   // Whatever goes wrong in the panel, the running screen is never the end of it.
   try { await runRollsFrom(run, from, firstPayload, resume, prior); }
   catch (e) { showBroken(run, e); }
-  finally { if (--openRuns === 0) { API.setPowerBlock(false).catch(() => {}); API.popoverRun(false); } }
+  finally { P.open.splice(P.open.indexOf(run), 1); tellOpen(); }
 }
 // A fault while the rolls ran or their result was drawn: what the engine did is said.
 function showBroken(run, e) {
@@ -550,22 +586,18 @@ async function runRollsFrom(run, from, firstPayload, resume, prior) {
   if (!res.halt && res.done.length) return;
   if (P.run === run) {
     // Its finish step failed before there was a result (showBroken makes one).
-    if (res.halt && res.halt.kind === 'finish') throw new Error(res.halt.text);
+    if (res.halt && res.halt.kind === 'finish') throw new Error(res.halt.why);
     P.run = null; show('rn-stop', false);
     if (prior) { P.done = prior; showScreen('done'); }
     else { showScreen(P.su ? 'setup' : 'idle'); if (P.su) loadProject(false); }
   }
   if (ownResult(run)) { P.done.halt = res.halt ? res.halt.text : ''; if (P.screen === 'done') renderDone(); }
 }
-function stopCountdownKeepFlag() {
-  const su = P.su; if (!su || !su.countdownTimer) return;
-  clearInterval(su.countdownTimer); su.countdownTimer = null; su.countdown = 0;
-}
 
 // ── Running ─────────────────────────────────────────────────────────────────
 API.onCopyProgress((d) => { if (P.run && P.screen === 'running') renderRunning(d); });
 bind('#rn-cancel', 'click', () => {
-  if (P.run) setText('rn-stop-text', stopText(P.run.rolls, P.run.i, P.run.ended));
+  if (P.run) setText('rn-stop-text', stopText(P.run.rolls, P.run.i, P.run.ended, P.run.stopRequested));
   // Stopped already: the question only says what happens, there is nothing to keep or stop.
   const over = !!P.run && P.run.stopRequested;
   setText('rn-stop-no', over ? 'Close' : 'Keep copying'); show('rn-stop-yes', !over);
@@ -607,7 +639,7 @@ async function finishRoll(run, i, results) {
     run.ended = rollEnding(R);
     run.reporting = reports;
     // The roll has returned: an open stop question says how it ended.
-    setText('rn-stop-text', stopText(run.rolls, i, run.ended));
+    setText('rn-stop-text', stopText(run.rolls, i, run.ended, run.stopRequested));
     if (P.run === run && P.screen === 'running') renderRunning(null);
   }
   const mine = P.done;
@@ -622,7 +654,9 @@ async function finishRoll(run, i, results) {
       verifyLevel: levelOf(pf), verifyLabel: levelLabel(pf),
       partialDays: multi ? [r.day] : (effective(su).ticked.length < su.allDays.length ? effective(su).ticked : null),
       split: off.split || null, runId: run.runId || '',
-      autoStarted: su.autoStarted, startedAt: multi ? run.rollStarted : run.started, endedAt: Date.now(),
+      // Nothing of this offload is copied any more: Quit may say so.
+      last: i === run.rolls.length - 1 || summary.kind === 'cancelled',
+      autoStarted: run.autoStarted, startedAt: multi ? run.rollStarted : run.started, endedAt: Date.now(),
       source: cardOf(su),
       eject: !multi && !!P.prefs.ejectAfterVerified && summary.kind === 'verified',
     });
@@ -682,11 +716,17 @@ bind('#dn-rolls', 'click', (e) => {
   if (f && f.reports) API.openReport(f.reports.rollPdf || f.reports.rollHtml);
 });
 // Resume: the stopped roll goes back into its folder, then the rolls not
-// started. Only with the card still there and nothing else running.
+// started. Only with the card still there and nothing else running, and when main says
+// that its folders are not on a card: a drive that went may have left its place to one.
+// Settings opened while main looks: nothing starts behind them.
 bind('#dn-resume', 'click', async () => {
-  const dn = P.done;
-  if (!dn || !dn.resume || !dn.resume.payload || P.run || P.busy || awaitsMain(dn) || dn.ejecting) return;
-  if (!P.cards.some(c => c.path === dn.cardPath)) { renderDone(); return; }
+  const dn = P.done, ready = () => P.done === dn && P.screen === 'done' && !P.run && !resumeButton(dn, true, P.busy).disabled;
+  if (!dn || !holdsResume(dn) || !ready()) return;
+  dn.checking = true; dn.refusal = ''; renderDone();
+  const why = await API.resumeRefusal(dn.resume.payload.destinations.map(d => d.path), dn.cardPath).catch(() => 'The drives could not be checked, so nothing was started.');
+  dn.checking = false; dn.refusal = why || '';
+  if (!ready()) { if (P.done === dn) renderDone(); return; }
+  if (why || !P.cards.some(c => c.path === dn.cardPath)) { renderDone(); return; }
   const run = dn.run;
   P.done = null; P.run = run;
   showScreen('running');
@@ -694,7 +734,7 @@ bind('#dn-resume', 'click', async () => {
 });
 // Main compares the card once more before it ejects: another one may be in by now.
 bind('#dn-eject', 'click', async () => {
-  const dn = P.done; if (!dn || dn.ejecting || awaitsMain(dn)) return;
+  const dn = P.done; if (!dn || dn.ejecting || dn.checking || awaitsMain(dn)) return;
   dn.ejecting = true; renderDone();
   const r = await API.offloadEject(cardOf(dn.run.su)).catch(() => null);
   dn.ejecting = false;
@@ -719,7 +759,7 @@ async function savePrefs(part) {
 // An auto-start countdown stops: it would start the offload behind Settings.
 // A start whose questions are not answered yet stops too: what is changed there is not
 // what it asked about.
-bind('#btn-settings', 'click', () => { stopCountdown(); if (P.su) P.su.rev++; P.back = P.screen; showScreen('settings'); });
+bind('#btn-settings', 'click', () => { stopCountdown(); if (P.su) { P.su.rev++; P.su.touched = true; } P.back = P.screen; showScreen('settings'); });
 // Back to where Settings was opened from; a setup is re-read, since a
 // changed root, template or rollover changes what it proposes.
 bind('#btn-back', 'click', () => {
@@ -777,14 +817,17 @@ function upsertCard(v) {
   if (!v || !v.path) return;
   P.cards = P.cards.filter(c => c.path !== v.path).concat([v]);
 }
-API.onCardInserted((v) => {
+// shown: whether the panel was on screen when the card came, as main says.
+API.onCardInserted((v, shown) => {
   // Whether the card was listed before this announcement decides, not its path.
   const known = !!v && P.cards.some(c => c.path === v.path);
   upsertCard(v);
   if (v && !known && P.done && P.done.cardPath === v.path) cardBack(P.done);
-  // Main opens the panel for this card when its setup opens here, and only then. While
-  // the full window copies the card is only listed, as during an offload of the panel.
-  if (v && opensSetup({ screen: P.screen, running: !!P.run || P.busy, done: P.done, known }, v.path)) { API.popoverCard(); openSetup(v, true); }
+  // The panel opens for every new card, whatever was left on it. While an offload runs,
+  // here or in the full window, the card is only listed.
+  const comes = !!v && isNewCard({ known, running: !!P.run || P.busy }, v.path);
+  if (comes) API.popoverCard();
+  if (comes && opensSetup({ screen: P.screen, back: P.back, done: P.done, shown })) openSetup(v, true);
   else if (P.screen === 'idle') renderIdle();
   // A stopped card put back: its Resume comes back.
   else if (P.screen === 'done') renderDone();

@@ -11,16 +11,16 @@
 //   showPanel(why)  activate, second launch, a card inserted
 //   openFull()      the full ingesto window, with its Dock icon
 //   fullWindowClosed()
-//   runStarted(event, options, destinations) / relay(event, channel, data) / runEnded()
-//   offloadOn()     an offload of the panel is on, from its first roll to its last
-//                   (the quit guard asks it: between two rolls nothing copies)
-//   sendPopover(channel, data)
+//   runStarted(event, options, destinations, sources) / relay(event, channel, data) / runEnded()
+//   offloadOn()     an offload of the panel is open, from its first roll to its last
+//                   report (the quit guard asks it: between two rolls nothing copies)
+//   sendPopover(channel, ...data)
 'use strict';
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { app, ipcMain, dialog } = require('electron');
+const { app, ipcMain, dialog, powerSaveBlocker } = require('electron');
 const tray = require('./tray');
 const cardWatch = require('./card-watch');
 const offloadPrefs = require('./offload-prefs');
@@ -34,7 +34,7 @@ const { cardDays, cardPrint, cardFileList } = require('./card-days');
 const finish = require('./offload-finish');
 
 let ctx = { createWindow: () => {}, getMainWindow: () => null, sendUI: () => {} };
-let run = null;   // the ingest in progress: { plan, state, pct, source, project }
+let run = null;   // the ingest in progress: { plan, state, pct, source }
 // The last ingest started, kept after it ends: the reports are written for
 // its destinations only. { dests: [{ path, name }], skipKeys, mode }
 let lastRun = null;
@@ -44,12 +44,13 @@ const isMac = process.platform === 'darwin';
 function init(c) {
   ctx = Object.assign(ctx, c || {});
   // The panel's window plumbing. Fire and forget: nothing waits on them.
-  ipcMain.on('popover-rendered', () => tray.onRendered());
+  // A page drawn again has no offload of its own.
+  ipcMain.on('popover-rendered', () => { setOpen([]); tray.onRendered(); });
   ipcMain.on('popover-resize', (_, h) => tray.onResize(h));
   ipcMain.on('popover-hold', (_, on) => tray.setHold(on));
-  ipcMain.on('popover-run', (_, on) => tray.setRun(on));
-  // The page opens the setup of a card that came in: the panel opens with it.
-  ipcMain.on('popover-card', () => { if (prefs().autoOpen) tray.showPopover('card'); });
+  ipcMain.on('popover-run', (_, cards) => setOpen(cards));
+  // The page has a card that came in, and no offload runs: the panel opens.
+  ipcMain.on('popover-card', () => { if (prefs().autoOpen && !tray.isPopoverShown()) tray.showPopover('card'); });
   ipcMain.on('popover-hide', () => tray.hidePopover());
   ipcMain.handle('open-full-window', async () => { openFull(); return true; });
   ipcMain.handle('ingest-running', async () => !!run);
@@ -145,8 +146,7 @@ function init(c) {
     if (typeof cardPath !== 'string' || !cardPath) return { perDay: {}, totalMedia: 0, totalIngested: 0, totalOnSomeDrives: 0, skipKeysByDay: {} };
     return projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour);
   });
-  // Not on a card, whatever the settings say: with its drive away, a card of the
-  // drive's name is mounted where the folder is. Asked before anything is made.
+  // Not on a card, whatever the settings say (cardRefusal). Asked before anything is made.
   // shown: the folder on the panel's screen, told when a second choice is set. The drives
   // are looked at once more; when the answer is another folder, or none, nothing is made
   // and the panel gets the answer.
@@ -154,18 +154,27 @@ function init(c) {
   ipcMain.handle('project-ensure', async (_, name, cardPath, shown) => {
     pressed = null;
     const s = prefs(), d = await drive.decide(s), p = decided(s, d);
-    if (d && (d.refused || typeof shown !== 'string' || !mainDrive.samePath(d.folder, shown))) return { ok: false, paths: [], error: d.refused, drive: telling(d) };
+    const other = (now) => (now && (now.refused || typeof shown !== 'string' || !mainDrive.samePath(now.folder, shown)) ? { ok: false, paths: [], error: now.refused, drive: telling(now) } : null);
+    if (other(d)) return other(d);
     if (!p.projectsRoot) return { ok: false, paths: [], error: 'No projects folder is set.' };
-    for (const [root, what] of [[p.projectsRoot, 'projects'], [p.backupRoot, 'backup']]) {
-      if (root && cardWatch.folderOnCard(root, { card: typeof cardPath === 'string' ? cardPath : '', cards: cardWatch.current() }))
-        return { ok: false, paths: [], onCard: true, error: 'The ' + what + ' folder ' + root + ' is on a card. Connect the drive, or choose the folder again in Settings.' };
-    }
+    const onCard = await cardRefusal([[p.projectsRoot, d && d.choice === 2 ? SECOND : PROJECTS], [p.backupRoot, BACKUP]], cardPath);
+    if (onCard) return { ok: false, paths: [], onCard: true, error: onCard };
+    // The volumes may have been looked at meanwhile, and the first drive be back.
+    const moved = other(await drive.decide(s));
+    if (moved) return moved;
     try {
       const paths = projects.ensureProject(rootsOf(p), name, readable(d));
       pressed = { name, paths };
       return { ok: true, paths };
     }
     catch (e) { return { ok: false, paths: [], error: (e && e.message) || String(e) }; }
+  });
+  // Before a Resume: dests are the project folders of its request, made when the offload
+  // began. The folders are named as the settings name them now, else by their place.
+  ipcMain.handle('resume-refusal', async (_, dests, cardPath) => {
+    const s = prefs(), is = (a, b) => !!b && mainDrive.samePath(a, b);
+    const what = (root, i) => (is(root, s.projectsRoot) ? PROJECTS : is(root, s.projectsRoot2) ? SECOND : i || is(root, s.backupRoot) ? BACKUP : PROJECTS);
+    return cardRefusal((Array.isArray(dests) ? dests : []).filter(x => typeof x === 'string' && x).map(path.dirname).map((root, i) => [root, what(root, i)]), cardPath);
   });
   // Into every project folder that exists, so the backup drive alone still knows. The
   // folders are those of the last press: by now the other choice may be connected again,
@@ -186,7 +195,7 @@ function init(c) {
   // After copy-complete: the roll's reports, the history, the notification
   // and the eject (offload-finish.js), for the destinations of the run main.js
   // started; and opening a report it wrote, nothing else.
-  finish.register(ipcMain, { userData, lastRun: () => lastRun, mainRoots: () => { const p = prefs(), two = mainDrive.secondOf(p); return two ? [p.projectsRoot, two] : []; }, appVersion: () => app.getVersion() });
+  finish.register(ipcMain, { userData, lastRun: () => lastRun, openCards: () => open, mainRoots: () => { const p = prefs(), two = mainDrive.secondOf(p); return two ? [p.projectsRoot, two] : []; }, appVersion: () => app.getVersion() });
 
 
   // -- end of the panel's IPC --
@@ -240,6 +249,51 @@ async function tellDrive() {
   } catch (_) {}
 }
 
+// ── The open offloads ───────────────────────────────────────────────────────
+// The panel says which are open ('popover-run'): the card of each, one entry each, from
+// the first roll to the last report. While there is one the panel stays, Quit asks first,
+// and the Mac does not go to sleep: a block of its own, the full window has another.
+let open = [];
+let writes = [];    // where they write: { card, project, roots }, from their first roll on
+let block = null;
+function setOpen(cards) {
+  open = (Array.isArray(cards) ? cards : []).filter(c => typeof c === 'string');
+  writes = writes.filter(w => open.includes(w.card));
+  tray.setRun(open.length > 0);
+  try {
+    if (open.length && block === null) block = powerSaveBlocker.start('prevent-app-suspension');
+    else if (!open.length && block !== null) { const b = block; block = null; powerSaveBlocker.stop(b); }
+  } catch (_) {}
+}
+
+// ── A card is never a destination ───────────────────────────────────────────
+// Why nothing may be written to these folders ([[folder, its name in Settings]]), or ''.
+// With its drive away, a card of the drive's name is mounted where a folder is that is a
+// drive's top level. For such a folder the volumes are looked at once more, with a scan
+// that begins now (a card just plugged in counts), and taken as they were found, before
+// the sound answer was taken back from any. A folder below the top level costs no scan,
+// and one an open offload writes to is the drive.
+const PROJECTS = 'projects folder', SECOND = 'second choice', BACKUP = 'backup folder';
+let found = [];     // the volumes of the last scan, as found
+const askRemovable = async (vp) => cardWatch.removableFrom(await tryExecFile('diskutil', ['info', vp], 3000));
+async function cardRefusal(folders, cardPath) {
+  const list = folders.filter(([root]) => root), card = typeof cardPath === 'string' ? cardPath : '';
+  for (const [root, what] of list) if (cardWatch.folderOnCard(root, { card })) return 'The ' + what + ' ' + root + ' is on the card being copied. Choose another folder in Settings.';
+  const tops = list.map(([root, what]) => ({ root, what, top: mainDrive.topLevel(root) }))
+    .filter(f => f.top && !writes.some(w => w.roots.some(r => mainDrive.samePath(r, f.root))));
+  if (!tops.length) return '';
+  await cardWatch.refresh();
+  for (const { root, what, top } of tops) {
+    const at = found.filter(v => v && mainDrive.samePath(v.path, top));
+    // What is mounted there did not say what it is: it can be a card.
+    if (at.some(v => v.unresponsive)) return 'The ' + what + ' ' + root + ' gave no answer, so nothing is written there. Try again in a moment.';
+    const there = await cardWatch.markRemovable(at, askRemovable);
+    if (cardWatch.folderOnCard(root, { cards: there.filter(cardWatch.isCard) }))
+      return 'The ' + what + ' ' + root + ' looks like a card, so nothing is written there. If it is your drive, choose a folder on it in Settings, not the drive itself.';
+  }
+  return '';
+}
+
 // ── Cards ───────────────────────────────────────────────────────────────────
 // volumes.js skips the camera detection on system volumes, which is what a
 // card in the built-in slot is to it; done here for the cards it lets through.
@@ -250,14 +304,23 @@ function enrichCard(v) {
   return Object.assign({}, v, { camera });
 }
 function onCard(v) {
-  sendPopover('card-inserted', v);
+  // Whether the panel opens for it is the page's word ('popover-card'): not over an
+  // offload. The page is told whether the panel is on screen now: Settings stay then.
+  sendPopover('card-inserted', v, tray.isPopoverShown());
   tray.setCardPresent(cardWatch.current().length > 0);
-  // Whether the panel opens for it is the page's word ('popover-card'): exactly when
-  // the page opens the card's setup, never over an offload that only lists the card.
 }
 function onGone(p) {
   sendPopover('card-gone', p);
   tray.setCardPresent(cardWatch.current().length > 0);
+}
+// After every scan. The panel is told when other volumes are mounted than before: a drive
+// it found missing may be back. Which drive is used is decided again (tellDrive).
+let mounts = null;
+function onScan() {
+  const now = found.map(v => v && v.path).sort().join('\n');
+  if (mounts !== null && now !== mounts) sendPopover('volumes-changed');
+  mounts = now;
+  tellDrive();
 }
 // After a mount event. Once more a moment later: right after the mount point
 // appears, the card may not answer yet, and it would then be missed.
@@ -274,19 +337,18 @@ function ready() {
   // removable or fixed is asked of the volumes that need it only, without blocking (a copy may be running).
   const cardVolumes = () => {
     const p = prefs();
-    return cardWatch.watchedVolumes({ getVolumes: getMountedVolumes, roots: [p.projectsRoot, p.projectsRoot2, p.backupRoot].filter(Boolean),
-      projects: [(run && run.project) || p.lastProject].filter(Boolean),
-      ask: async (vp) => cardWatch.removableFrom(await tryExecFile('diskutil', ['info', vp], 3000)) });
+    return cardWatch.watchedVolumes({ getVolumes: async () => (found = await getMountedVolumes()), roots: [p.projectsRoot, p.projectsRoot2, p.backupRoot].filter(Boolean),
+      projects: writes.map(w => w.project), ask: askRemovable });
   };
-  cardWatch.start({ getVolumes: cardVolumes, onCard, onGone, onScan: tellDrive, enrich: enrichCard })
+  cardWatch.start({ getVolumes: cardVolumes, onCard, onGone, onScan, enrich: enrichCard })
     .then(() => tray.setCardPresent(cardWatch.current().length > 0)).catch(() => {});
 }
 
 function showPanel(reason) { tray.showPopover(reason); }
 
-function sendPopover(channel, data) {
+function sendPopover(channel, ...data) {
   const p = tray.popover();
-  try { if (p && !p.webContents.isDestroyed()) p.webContents.send(channel, data); } catch (_) {}
+  try { if (p && !p.webContents.isDestroyed()) p.webContents.send(channel, ...data); } catch (_) {}
 }
 
 // The full window is upstream's, unchanged. It has a Dock icon only while it
@@ -313,7 +375,7 @@ function fullWindowClosed() {
 // the full window takes every 'copy-complete' it hears for its own run (it
 // counts it, writes its reports and shows its summary), so a run started from
 // the panel must never reach it.
-function runStarted(event, options, destinations) {
+function runStarted(event, options, destinations, sources) {
   const o = options || {};
   lastRun = {
     dests: (Array.isArray(destinations) ? destinations : []).filter(d => d && typeof d.path === 'string').map(d => ({ path: d.path, name: String(d.name || '') })),
@@ -327,8 +389,13 @@ function runStarted(event, options, destinations) {
       reread: o.mode === MODE.PRO && o.proDoubleRead === true,
     },
     state: {}, pct: -1, source: '',
-    project: o.offload && typeof o.offload.project === 'string' ? o.offload.project : '',
   };
+  // A roll of the panel: its drives are drives from now on, whatever is on them yet.
+  const card = Array.isArray(sources) && sources[0] ? sources[0].path : '';
+  if (o.offload && typeof o.offload.project === 'string' && open.includes(card)) {
+    writes = writes.filter(w => w.card !== card || w.project !== o.offload.project)
+      .concat({ card, project: o.offload.project, roots: lastRun.dests.map(d => path.dirname(path.resolve(d.path))) });
+  }
   tray.setBusy(true);
   sendPopover('ingest-busy', true);
 }
@@ -349,13 +416,13 @@ function runEnded() {
   sendPopover('ingest-busy', false);
 }
 
-// The words of the quit question when nothing copies any more and the reports of one
-// roll are still written; '' otherwise, and main.js says that an ingest runs.
+// The words of the quit question when nothing copies any more and every open offload is in
+// its last finish step; '' otherwise, and main.js says that an ingest runs.
 function quitText(what) {
-  if (run || !finish.writingLast()) return '';
+  if (run || !open.length || finish.writingLast() < open.length) return '';
   return what === 'message' ? 'The reports of the last offload are still being written.'
     : 'Nothing is being copied any more. Quitting now can leave the reports, the history line or the notification out.';
 }
 
 module.exports = { init, ready, showPanel, sendPopover, openFull, fullWindowClosed, runStarted, relay, runEnded,
-  volumesChanged, isRunning: () => !!run, offloadOn: () => tray.isRun(), quitText };
+  volumesChanged, isRunning: () => !!run, offloadOn: () => open.length > 0, quitText };

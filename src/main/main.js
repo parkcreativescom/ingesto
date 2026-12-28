@@ -563,7 +563,7 @@ ipcMain.handle('start-copy', async (event, { sources, destinations, options }) =
   ctl.pauseCopy = false;
   resetFsyncBusyState();   // a new ingest gets a fresh chance at flushing
   ctl.activeCopyCount++;
-  offload.runStarted(event, options, destinations);   // Offload: tray busy and percentage
+  offload.runStarted(event, options, destinations, sources);   // Offload: tray busy and percentage
   // Every card of the batch is locked for the whole run, released in the
   // finally below whatever happens.
   const lockedHere = (Array.isArray(sources) ? sources : []).map(x => x && x.path).filter(Boolean);

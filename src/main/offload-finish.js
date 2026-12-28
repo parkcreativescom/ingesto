@@ -16,8 +16,8 @@
 //                     off, so the roll is not recorded there), mainRoots (both
 //                     choices for the main drive, for the Day report), appVersion, fontUrl,
 //                     printPdf(htmlPath) -> Buffer, notify({ title, body }),
-//                     eject(cardPath) -> { ok, error }, cardPrint and mounted
-//                     (ejectCard; the tests give their own) }
+//                     eject(cardPath) -> { ok, error }, inUse(cardPath), cardPrint
+//                     and mounted (ejectCard; the tests give their own) }
 //   finishRun(payload, deps) -> { notified, ejected, ejectError, verified }
 //                     after the last roll of an offload of several rolls (a
 //                     sound card split by recording date, PLAN section 11):
@@ -53,6 +53,7 @@ const { writeFileAtomic } = require('./manifests');
 const { modeVerifiesContents } = require('../shared/modes');
 const { settleWithin } = require('./io-deadline');
 const { cardPrint } = require('./card-days');
+const { sameName } = require('./main-drive');
 
 const FONT = path.join(__dirname, '..', 'renderer', 'fonts', 'Poppins-Bold.ttf');
 const ROLL_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -139,9 +140,11 @@ function fullWindowEntry(e, roots, dayFolder) {
   for (const x of e.dests) {
     if (!x || typeof x.path !== 'string') continue;
     const dp = real(x.path);
-    const hit = roots.find(t => within(t.root, dp));
+    // Whatever the spelling: the project can be "Acme" on one drive and "ACME" on the other.
+    const at = dp.split(path.sep), up = (t) => t.root.split(path.sep);
+    const hit = roots.find(t => up(t).every((s, i) => i < at.length && sameName(s, at[i])));
     if (!hit) continue;
-    const rel = path.relative(hit.root, path.join(dp, String(rec.folder || ''))).split(path.sep).join('/');
+    const rel = path.join(...at.slice(up(hit).length), String(rec.folder || '')).split(path.sep).join('/');
     if (report.dayFolderOf(rel) !== dayFolder) continue;
     const state = rec.rclass === 'r-ok' ? (VERIFYING_CLASS.has(rec.modeClass) ? 'Verified' : 'Copied, not verified')
       : rec.result === 'canceled' ? 'Stopped' : 'Failed';
@@ -157,7 +160,10 @@ function fullWindowEntry(e, roots, dayFolder) {
 // mount under one name, so right before the eject the card in the slot is read again:
 // another card, or one that gives no answer, stays in. A volume that is not mounted any
 // more was taken out by hand: no eject, and no reason why the card "stayed in".
-// Answers { ejected, ejectError }. D: { eject(path), cardPrint(path), mounted(path) }.
+// A card that another open offload is copying stays in as well: between two of its rolls
+// nothing on the card is open, and macOS would let it go.
+// Answers { ejected, ejectError }. D: { eject(path), cardPrint(path), mounted(path),
+// inUse(path) }.
 const GONE_MS = 1000, PRINT_MS = 60000;
 // true, false (not there), or null: no answer in time.
 async function mountedNow(p) {
@@ -169,13 +175,16 @@ async function ejectCard(card, D) {
   if (!/^\/Volumes\/[^/]+\/?$/.test(at)) return { ejected: false, ejectError: 'Not a card: ' + at };
   const there = await mounted(at);
   if (there === false) return { ejected: false, ejectError: null };
+  const inUse = () => (D.inUse && D.inUse(at) ? { ejected: false, ejectError: 'Another offload is using the card. It was not ejected.' } : null);
+  if (inUse()) return inUse();
   // A card that gives no answer is not read: the walk is synchronous and would hold main.
   let now = '';
   if (there) try { now = await withTimeout(Promise.resolve(print(at)), PRINT_MS, 'Reading the card'); } catch (_) {}
   if (!now || now !== card.print) {
     if ((await mounted(at)) === false) return { ejected: false, ejectError: null };
-    return { ejected: false, ejectError: 'Another card is in now. It was not ejected.' };
+    return { ejected: false, ejectError: now ? 'Another card is in now. It was not ejected.' : 'The card gave no answer. It was not ejected.' };
   }
+  if (inUse()) return inUse();
   let why = '';
   try {
     const r = await D.eject(at);
@@ -404,7 +413,7 @@ async function finishRoll(payload, deps) {
           if (current && !out.historyAdded) all.push(current);
           for (const e of all) {
             const o = e.rec && e.rec.offload;
-            if (o) { if (o.project === project && o.dayFolder === main.dayFolder) entries.push(e); continue; }
+            if (o) { if (sameName(o.project, project) && o.dayFolder === main.dayFolder) entries.push(e); continue; }
             const fw = fullWindowEntry(e, roots, main.dayFolder);
             if (fw) entries.push(fw);
           }
@@ -562,7 +571,8 @@ function historyLocalOn(userData) {
 
 // The finish steps run one after another, in the order they came: a slow one (a PDF
 // that is long to print) must not write its history line and the Day report after those
-// of the roll that came later. last: nothing of its offload copies after this step.
+// of the roll that came later. last: nothing of its offload copies after this step; an
+// offload has one such step at a time, so writingLast() counts offloads.
 let turn = Promise.resolve(), writing = 0;
 function inTurn(last, step) {
   if (last) writing++;
@@ -570,23 +580,27 @@ function inTurn(last, step) {
   turn = mine.catch(() => {}).then(() => { if (last) writing--; });
   return mine;
 }
-const writingLast = () => writing > 0;
+const writingLast = () => writing;
 
-// ctx: { userData() , lastRun() -> { dests, skipKeys, mode } | null, appVersion() }
+// ctx: { userData() , lastRun() -> { dests, skipKeys, mode } | null, appVersion(),
+// openCards() -> the card of every open offload, one entry each }
 function register(ipcMain, ctx) {
   const electron = Object.assign({ printPdf: printPdfElectron, notify: notifyElectron, eject: ejectDiskutil }, ctx.deps || {});
+  // Main's own eject comes while its offload is still open, the button's after it.
+  const inUse = (own) => (p) => (ctx.openCards ? ctx.openCards() : []).filter(c => c === p).length > own;
   ipcMain.handle('offload-finish', (_, payload) => {
     // The run it belongs to is the last one now, not when its turn comes.
     const run = (ctx.lastRun && ctx.lastRun()) || {};
     const ud = ctx.userData();
-    return inTurn(!(payload && payload.runId), () => finishRoll(payload, Object.assign({}, electron, {
+    return inTurn(!(payload && payload.runId) || payload.last === true, () => finishRoll(payload, Object.assign({}, electron, {
+      inUse: inUse(1),
       userData: ud, runDests: run.dests || [], skipKeys: run.skipKeys || [], mode: run.mode,
       historyLocal: historyLocalOn(ud), mainRoots: ctx.mainRoots ? ctx.mainRoots() : [],
       appVersion: ctx.appVersion ? ctx.appVersion() : '',
     })));
   });
-  ipcMain.handle('offload-finish-run', (_, payload) => inTurn(true, () => finishRun(payload, electron)));
-  ipcMain.handle('offload-eject', (_, card) => ejectCard(cardIn(card), electron));
+  ipcMain.handle('offload-finish-run', (_, payload) => inTurn(true, () => finishRun(payload, Object.assign({}, electron, { inUse: inUse(1) }))));
+  ipcMain.handle('offload-eject', (_, card) => ejectCard(cardIn(card), Object.assign({}, electron, { inUse: inUse(0) })));
   ipcMain.handle('open-report', async (_, p) => openReport(p, (f) => require('electron').shell.openPath(f)));
 }
 

@@ -19,11 +19,18 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
 
 (async () => {
   // The volumes main sees: set by each case, before main.js takes the function.
-  let vols = [];
+  let vols = [], hold = null, scans = 0;   // hold: a scan that waits, with the volumes as it found them
   const V = require('../src/main/volumes');
-  V.getMountedVolumes = async () => vols;
+  V.getMountedVolumes = async () => { scans++; const now = vols; if (hold) await hold; return now; };
   const { detectCamera } = require('../src/main/camera-detect');
   const cw = require('../src/main/card-watch');
+  // The temporary folders are the volumes: each is a drive's top level.
+  const M = require('../src/main/main-drive'), U = require('../src/main/util'), exec = U.tryExecFile; M.disk.volumes = H.TMP;
+  // Mounted volumes, for the drive question: each on a device of its own.
+  const mounted = new Set(), lst = M.disk.lstat;
+  M.disk.lstat = async (p) => { const st = await lst(p); if (mounted.has(p)) st.dev = -1; return st; };
+  let fixed = false;   // what diskutil says of every volume
+  U.tryExecFile = async (cmd, a, ...r) => (cmd === 'diskutil' && a[0] === 'info' ? '   Removable Media:           ' + (fixed ? 'Fixed' : 'Removable') + '\n' : exec(cmd, a, ...r));
   const { call } = H.loadMain({ ready: true });
   await new Promise(r => setTimeout(r, 30));
   const vol = (p, fsType) => ({ name: path.basename(p), label: path.basename(p), path: p, isSystem: false, isNetwork: false, fsType: fsType || 'usb', totalSize: 64e9, camera: detectCamera(p) || null });
@@ -39,7 +46,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     await call('offload-prefs-save', { projectsRoot: main, backupRoot: card, lastProject: '' });
     ok((await see(vol(card, fsType))).join() === card, fsType + ': the recorder\'s card is listed');
     const a = await call('project-ensure', 'ACME_FILM', card);
-    ok(a.ok === false && a.onCard === true && a.paths.length === 0 && a.error === 'The backup folder ' + card + ' is on a card. Connect the drive, or choose the folder again in Settings.', 'it is the card being copied: refused, "' + a.error.replace(card, '<card>') + '"');
+    ok(a.ok === false && a.onCard === true && a.paths.length === 0 && a.error === 'The backup folder ' + card + ' is on the card being copied. Choose another folder in Settings.', 'it is the card being copied: refused, "' + a.error.replace(card, '<card>') + '"');
     ok(tree(card) === was && !fs.existsSync(path.join(main, 'ACME_FILM')), 'nothing new on the card, and nothing on the main drive');
     const now = (await see(vol(card, fsType))).join();
     ok(now === card && cw.current()[0].camera && cw.current()[0].camera.audio === true, 'looked at again: still listed, still a recorder');
@@ -63,10 +70,73 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     // A mixer that names the card's folder after the production, as the project is named.
     const mixer = H.fresh('cd-Untitled-mixer'); fs.mkdirSync(path.join(mixer, 'ACME_FILM')); WAV.writeWav(path.join(mixer, 'ACME_FILM', 'T001.WAV'), { originator: 'Sound Dev: 702T S#1' });
     const was3 = tree(mixer); await see(vol(mixer), vol(lumix, 'sdcard'));
-    for (const last of ['', 'ACME_FILM']) { await call('offload-prefs-save', { projectsRoot: mixer, backupRoot: '', lastProject: last }); ok((await call('project-ensure', 'ACME_FILM', lumix)).onCard === true && tree(mixer) === was3, 'a recorder\'s card with a folder of the project\'s name' + (last ? ', the last project used' : '') + ': refused, nothing new on it'); }
+    for (const last of ['', 'ACME_FILM']) { await call('offload-prefs-save', { projectsRoot: mixer, backupRoot: '', lastProject: last }); ok((await see(vol(mixer), vol(lumix, 'sdcard'))).includes(mixer), 'looked at again: listed' + (last ? ', the last project too (G3)' : '')); ok((await call('project-ensure', 'ACME_FILM', lumix)).onCard === true && tree(mixer) === was3, 'a recorder\'s card with a folder of the project\'s name' + (last ? ', the last project used' : '') + ': refused, nothing new on it'); }
     fs.mkdirSync(path.join(lumix, 'Backup'));
     await call('offload-prefs-save', { projectsRoot: main, backupRoot: path.join(lumix, 'Backup') });
     ok((await call('project-ensure', 'ACME_FILM', lumix)).onCard === true && fs.readdirSync(path.join(lumix, 'Backup')).length === 0, 'a folder below the top level of the card being copied: refused too');
+  }
+
+  console.log('\nthe volumes are looked at afresh, as they are found (M3)');
+  {
+    const lumix = camera('cd-LUMIX-m3'), card = recorder('cd-Untitled-m3'), was = tree(card);
+    await see(vol(lumix, 'sdcard')); await call('offload-prefs-save', { projectsRoot: main, backupRoot: card, lastProject: '' });
+    vols = [vol(lumix, 'sdcard'), vol(card)];     // plugged in, no scan yet
+    const now = await call('project-ensure', 'M3', lumix);
+    ok(now.onCard === true && tree(card) === was && now.error === 'The backup folder ' + card + ' looks like a card, so nothing is written there. If it is your drive, choose a folder on it in Settings, not the drive itself.', 'a card plugged in a second ago: "' + now.error.replace(card, '<drive>') + '"');
+    // The press comes while a scan is under way that has not seen the card.
+    let release; await see(vol(lumix, 'sdcard')); hold = new Promise(r => { release = r; });
+    const scan = call('cards-refresh'); await new Promise(r => setImmediate(r)); vols = [vol(lumix, 'sdcard'), vol(card)];
+    let answered = false; const press = call('project-ensure', 'M3', lumix).then(a => { answered = true; return a; });
+    await new Promise(r => setTimeout(r, 40)); ok(!answered, 'a scan under way: the press waits for one that began after it');
+    release(); hold = null; await scan; ok((await press).onCard === true && tree(card) === was && !fs.existsSync(path.join(main, 'M3')), 'and is refused, nothing is made');
+    // A folder below a drive's top level costs no scan.
+    const drive = H.fresh('cd-drive-m3'); for (const d of ['P', 'B']) fs.mkdirSync(path.join(drive, d));
+    await call('offload-prefs-save', { projectsRoot: path.join(drive, 'P'), backupRoot: path.join(drive, 'B') });
+    scans = 0; ok((await call('project-ensure', 'M3', lumix)).ok === true && scans === 0, 'folders below the top level: no scan');
+    // A drive with a folder a camera could have left.
+    const misc = H.fresh('cd-SSD'); fs.mkdirSync(path.join(misc, 'Misc')); fs.mkdirSync(path.join(misc, 'FOOTAGE')); vols = [vol(lumix, 'sdcard'), Object.assign(vol(misc), { totalSize: 4e12 })];
+    await call('offload-prefs-save', { projectsRoot: misc, backupRoot: '' }); const no = await call('project-ensure', 'M3', lumix);
+    ok(no.error === 'The projects folder ' + misc + ' looks like a card, so nothing is written there. If it is your drive, choose a folder on it in Settings, not the drive itself.', 'a drive with a folder Misc on it: "' + no.error.replace(misc, '<drive>') + '"');
+    await call('offload-prefs-save', { projectsRoot: path.join(misc, 'FOOTAGE') }); ok((await call('project-ensure', 'M3', lumix)).ok === true, 'and what it says to do works');
+    // The second choice is named so.
+    await call('offload-prefs-save', { projectsRoot: path.join(H.TMP, 'cd-away', 'X'), projectsRoot2: misc });
+    mounted.add(misc); await see(vol(lumix, 'sdcard')); vols = [vol(lumix, 'sdcard'), vol(misc)];
+    const two = await call('project-ensure', 'M3', lumix, misc);
+    ok(two.onCard === true && two.error.startsWith('The second choice ' + misc + ' looks like a card, so nothing is written there.'), 'the second choice, the top level of a card just plugged in: "' + two.error.replace(misc, '<drive>') + '"');
+    // Once the scan has listed it, the question which drive is used says no by itself.
+    const listed = await call('project-ensure', 'M3', lumix, misc);
+    ok(listed.ok === false && listed.drive.choice === 0 && !fs.existsSync(path.join(misc, 'M3')), 'and once it is listed: "' + listed.error + '"');
+    ok(await call('resume-refusal', [path.join(misc, 'M3')], lumix) === 'The second choice ' + misc + ' looks like a card, so nothing is written there. If it is your drive, choose a folder on it in Settings, not the drive itself.', 'a Resume that goes there: named as Settings name it');
+    ok(await call('resume-refusal', [path.join(drive, 'P', 'M3'), path.join(misc, 'M3')], lumix).then(t => /^The second choice /.test(t)) && await call('resume-refusal', [path.join(drive, 'P', 'M3')], lumix) === '' && await call('resume-refusal', null, lumix) === '', 'only the folder that is on a card is named; none, no refusal');
+    const onIt = path.join(lumix, 'Backup'); fs.mkdirSync(onIt); await call('offload-prefs-save', { projectsRoot: main, projectsRoot2: '', backupRoot: onIt });
+    ok(await call('resume-refusal', [path.join(main, 'M3'), path.join(onIt, 'M3')], lumix) === 'The backup folder ' + onIt + ' is on the card being copied. Choose another folder in Settings.', 'a folder on the card being copied: said so');
+    // A portable SSD of sound files, and a drive an open offload writes to.
+    const ssd = H.fresh('cd-MUSIC'); fs.writeFileSync(path.join(ssd, 'a.mp3'), 'x'); fs.writeFileSync(path.join(ssd, 'b.mp3'), 'x');
+    await call('offload-prefs-save', { projectsRoot: ssd, backupRoot: '' }); vols = [vol(lumix, 'sdcard'), vol(ssd)];
+    fixed = true; ok((await call('project-ensure', 'M3', lumix)).ok === true, 'a drive of sound files that diskutil calls Fixed is a drive');
+    const mark = path.join(ssd, 'M3', '.offload.json'), marked = fs.existsSync(mark); fs.rmSync(path.join(ssd, 'M3'), { recursive: true }); fixed = false; ok((await call('project-ensure', 'M3', lumix)).onCard === true, 'the same, Removable: it looks like a card');
+    call('popover-run', [lumix]); const om = require('../src/main/offload-main');
+    om.runStarted({}, { mode: 'pro', offload: { project: 'M3' } }, [{ path: path.join(ssd, 'M3'), name: 'M3' }], [{ path: lumix }]); om.runEnded();
+    ok(marked && (await call('project-ensure', 'M3', card)).ok === true && fs.existsSync(mark), 'an open offload writes there: it is the drive');
+    call('popover-run', []); ok((await call('project-ensure', 'M3', card)).ok === true, 'that one over, no report on it yet: the mark made with the project folder says it is the drive');
+    fs.rmSync(mark); ok((await call('project-ensure', 'M3', card)).onCard === true, 'without the mark: judged again');
+    const mute = camera('cd-mute'), wasMute = tree(mute); await call('offload-prefs-save', { projectsRoot: mute, backupRoot: '' }); await see(vol(lumix, 'sdcard'), vol(mute, 'sdcard'));
+    vols = [vol(lumix, 'sdcard'), Object.assign(vol(mute, 'sdcard'), { unresponsive: true, camera: null, totalSize: 0 })]; const silent = await call('project-ensure', 'M3', lumix);
+    ok(silent.onCard === true && tree(mute) === wasMute && silent.error === 'The projects folder ' + mute + ' gave no answer, so nothing is written there. Try again in a moment.', 'a listed card that gives no answer at the press: "' + silent.error.replace(mute, '<drive>') + '"');
+    // While an offload is open elsewhere, a mixer's card with a folder of its project's name: K1 takes the sound answer back, the press judges it as it was found.
+    const mix = H.fresh('cd-Untitled-open'); fs.mkdirSync(path.join(mix, 'OPEN')); WAV.writeWav(path.join(mix, 'OPEN', 'T001.WAV'), { originator: 'Sound Dev: 702T S#1' }); const wasMix = tree(mix);
+    await call('offload-prefs-save', { projectsRoot: main, backupRoot: mix }); call('popover-run', [lumix]);
+    om.runStarted({}, { mode: 'pro', offload: { project: 'OPEN' } }, [{ path: path.join(main, 'OPEN'), name: 'OPEN' }], [{ path: lumix }]); om.runEnded();
+    ok(!(await see(vol(lumix, 'sdcard'), vol(mix))).includes(mix) && (await call('project-ensure', 'M3', card)).onCard === true && tree(mix) === wasMix, 'a card that the list leaves out for the open offload\'s project: refused all the same');
+    call('popover-run', []);
+    // The first drive is plugged in while the scan for the second one's top level runs.
+    const first = path.join(H.TMP, 'cd-first', 'X'), second = H.fresh('cd-second-top'); let go; await see(vol(lumix, 'sdcard'));
+    mounted.add(second); mounted.add(path.dirname(first));
+    await call('offload-prefs-save', { projectsRoot: first, projectsRoot2: second, backupRoot: '' }); await call('cards-refresh');
+    hold = new Promise(r => { go = r; }); const late = call('project-ensure', 'M3', lumix, second); await new Promise(r => setTimeout(r, 60));
+    fs.mkdirSync(first, { recursive: true }); go(); hold = null; const ans = await late;
+    ok(ans.ok === false && ans.drive.choice === 1 && fs.readdirSync(second).length === 0, 'the first drive comes back during the scan: nothing is made on the second');
+    await call('offload-prefs-save', { projectsRoot: main, projectsRoot2: '', backupRoot: '' });
   }
 
   console.log('\ndrives work as before');
@@ -118,8 +188,17 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     const [r1, r2] = await Promise.all([p1, p2]);
     ok(log.filter(x => /^say/.test(x)).join() === 'say A001 verified,say A002 verified' && log.indexOf('say A001 verified') < log.indexOf('print A002'), 'then one after the other: ' + log.join(', '));
     ok(r1.verified && r2.verified && /cd-run-first/.test(r1.reports.rollPdf) && /cd-run-second/.test(r2.reports.rollPdf), 'each for the drives of its own run, not of the last one started');
+    // The last step of an offload of one roll, by the real handler (G4): Quit speaks of the reports.
+    const quit = () => require('../src/main/offload-main').quitText('message'); let go; const slow2 = new Promise(r => { go = r; });
+    F.register({ handle: (ch, fn) => { handlers[ch] = fn; } }, { userData: () => H.fresh('cd-ud2'), lastRun: () => ({ dests: [{ path: dests.first, name: 'x' }], mode: 'pro' }), deps: { printPdf: async () => { await slow2; return Buffer.from('%PDF'); }, notify: () => true } });
+    for (const [what, extra, says] of [['one roll', {}, true], ['a roll of several, more to come', { runId: 'q1', last: false }, false], ['the last roll of several', { runId: 'q1', last: true }, true]]) {
+      call('popover-run', ['/Volumes/A']); const p = handlers['offload-finish']({}, Object.assign(roll('A003', 'first'), extra)); await new Promise(r => setTimeout(r, 20));
+      ok(/still being written/.test(quit()) === says, what + ': Quit ' + (says ? 'says that the reports are still being written' : 'says that an ingest runs'));
+      go(); await p; await new Promise(r => setImmediate(r)); ok(quit() === '', 'and not once they are');
+      call('popover-run', []);
+    }
     const bad = F.inTurn(true, () => { throw new Error('x'); }).catch(e => e.message), after = F.inTurn(true, () => 'on');
-    ok(await bad === 'x' && await after === 'on' && (await new Promise(r => setImmediate(() => r(F.writingLast())))) === false, 'a step that fails does not hold the next one');
+    ok(await bad === 'x' && await after === 'on' && (await new Promise(r => setImmediate(() => r(F.writingLast())))) === 0, 'a step that fails does not hold the next one');
   }
 
   H.cleanup();

@@ -119,7 +119,7 @@ Object.assign(ingestoAPI, {
   popoverRendered:      ()              => ipcRenderer.send('popover-rendered'),
   popoverResize:        (h)             => ipcRenderer.send('popover-resize', h),
   popoverHold:          (on)            => ipcRenderer.send('popover-hold', !!on),
-  popoverRun:           (on)            => ipcRenderer.send('popover-run', !!on),
+  popoverRun:           (cards)         => ipcRenderer.send('popover-run', cards),
   popoverCard:          ()              => ipcRenderer.send('popover-card'),
   popoverHide:          ()              => ipcRenderer.send('popover-hide'),
   openFullWindow:       ()              => ipcRenderer.invoke('open-full-window'),
@@ -128,8 +128,9 @@ Object.assign(ingestoAPI, {
   onIngestBusy:         (cb)            => subscribe('ingest-busy', (_, on) => cb(on)),
   cardsCurrent:         ()              => ipcRenderer.invoke('cards-current'),
   cardsRefresh:         ()              => ipcRenderer.invoke('cards-refresh'),
-  onCardInserted:       (cb)            => subscribe('card-inserted', (_, v) => cb(v)),
+  onCardInserted:       (cb)            => subscribe('card-inserted', (_, v, shown) => cb(v, shown)),
   onCardGone:           (cb)            => subscribe('card-gone', (_, p) => cb(p)),
+  onVolumesChanged:     (cb)            => subscribe('volumes-changed', () => cb()),
   offloadPrefsLoad:     ()              => ipcRenderer.invoke('offload-prefs-load'),
   offloadPrefsSave:     (p)             => ipcRenderer.invoke('offload-prefs-save', p),
 
@@ -147,6 +148,7 @@ Object.assign(ingestoAPI, {
   projectState:         (name)          => ipcRenderer.invoke('project-state', name),
   projectCardCheck:     (name, card, rollover) => ipcRenderer.invoke('project-card-check', name, card, rollover),
   projectEnsure:        (name, card, folder) => ipcRenderer.invoke('project-ensure', name, card, folder),
+  resumeRefusal:        (dests, card)   => ipcRenderer.invoke('resume-refusal', dests, card),
   projectRememberCamera: (name, label, letter) => ipcRenderer.invoke('project-remember-camera', name, label, letter),
 
 

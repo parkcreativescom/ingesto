@@ -119,16 +119,23 @@ function levelLabel(prefs) { return (VERIFY_LEVELS.find(l => l.key === levelOf(p
 // a project read again can never move a choice to another date, or drop it.
 // hand: {
 //   media: '' | 'camera' | 'sound'     the kind, when Camera or Sound was pressed
+//   ticks: { date: true | false }      the dates ticked or unticked; the others follow
+//                                      the project's check
 //   date: { camera, sound }            the Shooting Date picked for that kind:
 //                                      { day, roll } (roll: it made a roll then)
 //   day: { camera, sound }             Shooting Days set for a date: { date: n }
 //   letter: ''                         the camera letter
 //   roll: { A: 5, S: 10 }              roll numbers, each with its letter (S: sound)
 // }
-function emptyHand() { return { media: '', date: {}, day: { camera: {}, sound: {} }, letter: '', roll: {} }; }
-// A project was picked: its proposal's numbers and dates are taken. The kind stays.
-function dropNumbers(su) { su.hand = Object.assign(emptyHand(), { media: su.hand.media }); }
+function emptyHand() { return { media: '', ticks: {}, date: {}, day: { camera: {}, sound: {} }, letter: '', roll: {} }; }
+// A project was picked: its proposal's numbers and Shooting Date are taken. The kind and
+// the ticks stay.
+function dropNumbers(su) { su.hand = Object.assign(emptyHand(), { media: su.hand.media, ticks: su.hand.ticks }); }
+// Whether the numbers and the Shooting Date take no press: nothing is known yet, or the
+// answer of the project just picked replaces them. While a name is typed they work.
+function numbersWait(su) { return !su.loaded || !!su.fresh; }
 const projectDays = (su) => (su.state && su.state.days) || {};
+const cardDates = (su) => (su.allDays || []).map(d => (typeof d === 'string' ? d : d.day));
 // The Shooting Day set by hand for a date, 0 when none was. One set for that date on
 // the other kind of card counts, unless one was set on this one.
 function handDay(su, day) {
@@ -146,18 +153,16 @@ function shootingDate(su, today) {
   return { day: su.days ? su.days.latestDay || today || '' : '', picked: false };
 }
 // Works out every field of the setup that the operator did not set: from the card
-// (su.card, su.days, su.allDays), the project (su.state, su.check), the ticks and
-// su.hand. Fields of a setup without a hand (nothing set) are the proposal.
+// (su.card, su.days, su.allDays), the project (su.state, su.check) and su.hand. Fields of a setup without a hand (nothing set) are the proposal.
 function workOut(su) {
   const S = SH();
   if (!su.hand) su.hand = emptyHand();
   const h = su.hand, state = su.state || {}, cam = su.card && su.card.camera, label = cameraLabel(cam);
   su.media = h.media || (cam && cam.audio ? 'sound' : 'camera');
   // Every date ticked, except a date whose media files are all in the project
-  // already (a card not formatted since an earlier day). Dates the operator ticked
-  // or unticked stay as they are when the project or the card is read again.
-  const all = (su.allDays || []).map(d => (typeof d === 'string' ? d : d.day)), per = (su.check && su.check.perDay) || {};
-  su.ticked = su.daysTouched ? all.filter(d => su.ticked.includes(d)) : all.filter(d => { const c = per[d]; return !(c && c.media > 0 && c.ingested >= c.media); });
+  // already (a card not formatted since an earlier day).
+  const all = cardDates(su), per = (su.check && su.check.perDay) || {};
+  su.ticked = all.filter(d => { const c = per[d]; return d in h.ticks ? h.ticks[d] : !(c && c.media > 0 && c.ingested >= c.media); });
   const date = shootingDate(su, su.today);
   su.fileUnder = date.day; su.datePicked = date.picked;
   const own = handDay(su, su.fileUnder);
@@ -181,7 +186,7 @@ function rollLetter(su) { return su.media === 'sound' ? 'S' : su.letter; }
 // (project-card-check or null), today }
 function proposeFor(ctx) {
   const days = ctx.days || { days: [], latestDay: '' };
-  const su = workOut({ card: ctx.card, days, allDays: days.days || [], state: ctx.state, check: ctx.check, today: ctx.today, daysTouched: false, ticked: [], onlyNew: false });
+  const su = workOut({ card: ctx.card, days, allDays: days.days || [], state: ctx.state, check: ctx.check, today: ctx.today, onlyNew: false });
   const out = {};
   for (const k of ['ticked', 'fileUnder', 'dayNo', 'media', 'letter', 'letterSource', 'rollNo', 'rollSource', 'reel']) out[k] = su[k];
   return out;
@@ -189,7 +194,12 @@ function proposeFor(ctx) {
 // The operator's changes: each is kept as it was set, then the rest is worked out.
 function setHand(su, part) { su.hand = Object.assign({}, su.hand || emptyHand(), part); workOut(su); }
 function setKind(su, media) { setHand(su, { media }); }
-function setTicks(su, list) { su.daysTouched = true; su.ticked = list; workOut(su); }
+// list: the dates ticked now. Those that changed are the ones set by hand.
+function setTicks(su, list) {
+  const ticks = Object.assign({}, su.hand.ticks);
+  for (const day of cardDates(su)) if (list.includes(day) !== su.ticked.includes(day)) ticks[day] = list.includes(day);
+  setHand(su, { ticks });
+}
 function setOnlyNew(su, on) { su.onlyNew = on; workOut(su); }
 function setDate(su, day) {
   setHand(su, { date: Object.assign({}, su.hand.date, { [su.media]: { day, roll: effective(su).ticked.includes(day) } }) });
@@ -360,6 +370,7 @@ function selectionBytes(su) {
 function wholeCard(su) { su = effective(su); return !su.days || !Array.isArray(su.days.days) || (su.ticked || []).length >= su.days.days.length; }
 
 // ── Why Offload cannot start yet (empty: it can) ────────────────────────────
+// extra.quiet: without the project that is read, for what is said on screen meanwhile.
 function startReasons(su, prefs, extra) {
   const S = SH();
   const x = extra || {};
@@ -368,11 +379,12 @@ function startReasons(su, prefs, extra) {
   su = effective(su);
   if (x.busy) why.push('Another offload is running.');
   // The numbers on screen are still those of the project before.
-  if (raw.reading) why.push('Reading the project.');
+  if (raw.reading && !x.quiet) why.push('Reading the project.');
   if (!prefs.projectsRoot) why.push('Choose a projects folder in Settings.');
   if (prefs.drive && prefs.drive.refused) why.push(prefs.drive.refused);
   if (!su.projectName) why.push('Name the project.');
-  if (!su.ticked || !su.ticked.length) why.push(nothing ? nothing + '. Untick Copy only what is new to copy ' + (nothingNewDays(raw).length > 1 ? 'them' : 'it') + ' again.' : 'Tick at least one recording date.');
+  // Not while the dates are still to come.
+  if ((!su.ticked || !su.ticked.length) && !(raw.reading && raw.loaded === false)) why.push(nothing ? nothing + '. Untick Copy only what is new to copy ' + (nothingNewDays(raw).length > 1 ? 'them' : 'it') + ' again.' : 'Tick at least one recording date.');
   if (su.media === 'camera' && !/^[A-Z]$/.test(su.letter || '')) why.push('Pick a camera letter.');
   if (!(su.rollNo > 0)) why.push('Pick a roll number.');
   if (!(su.dayNo > 0)) why.push('Pick a Shooting Day.');
@@ -445,7 +457,7 @@ function rollsOf(su) {
 function leftOnCard(su) {
   su = effective(su);
   const on = new Set(su.ticked || []);
-  return (su.allDays || []).map(d => (typeof d === 'string' ? d : d.day)).filter(d => d && !on.has(d)).sort();
+  return cardDates(su).filter(d => d && !on.has(d)).sort();
 }
 // How many media files the card had on a date when the panel read it, or
 // undefined when that is not known. The engine refuses a sound roll that finds
@@ -516,7 +528,8 @@ function splitLine(su) {
 // roll does not: each date is its own roll. Returns { done: [{ i, results }],
 // next, halt }: next is the roll a resume starts with (the stopped one, or the
 // first not started), -1 when every roll ran; halt says why the offload ended
-// when it was not a stop: { i, kind: 'card' | 'refused' | 'finish', text }.
+// when it was not a stop: { i, kind: 'card' | 'refused' | 'finish', text }, and for a
+// finish step that failed the bare reason too (why).
 // opts.resume: this run is a Resume; opts.stoppedRoll: the roll whose folder
 // the Resume goes back into (the check then says "not resumed", not "not
 // started").
@@ -555,7 +568,7 @@ async function runRolls(rolls, from, api, opts) {
     try { await api.finish(i, results); }
     catch (e) {
       const later = rolls.slice(i + 1).map(x => x.roll);
-      broke = { i, kind: 'finish', text: 'The reports of ' + rolls[i].roll + ' are missing (' + String((e && e.message) || e) + ')'
+      broke = { i, kind: 'finish', why: String((e && e.message) || e), text: 'The reports of ' + rolls[i].roll + ' are missing (' + String((e && e.message) || e) + ')'
         + (later.length ? ', so ' + later.join(', ') + (later.length === 1 ? ' was' : ' were') + ' not started.' : '.') };
     }
     if (results.some(r => r && r.canceled)) return { done, next: i, halt: broke };
@@ -619,21 +632,22 @@ function holdsResume(dn) { return !!(dn && dn.resume && dn.resume.payload); }
 // Whether main still writes the reports of this result (finish, or runFinish for
 // several rolls, is null until it has answered). Eject and Resume wait for it: main
 // may eject the card itself, and a Resume must not overtake the stopped roll's reports.
-const WRITING = 'Writing the reports.', EJECTING = 'Ejecting the card.';
+const WRITING = 'Writing the reports.', EJECTING = 'Ejecting the card.', CHECKING = 'Checking the drives.';
 function awaitsMain(dn) { return !!dn && !(dn.multi ? dn.runFinish : dn.finish); }
 // The Resume button: shown while the result offers it and its card is mounted. Not
 // usable while main writes the reports, or another offload copies (the full window):
 // it would do nothing at all.
 function resumeButton(dn, cardMounted, busy) {
-  const shown = holdsResume(dn) && !!cardMounted, title = !shown ? '' : awaitsMain(dn) ? WRITING : dn.ejecting ? EJECTING : busy ? 'Another offload is running' : '';
+  const shown = holdsResume(dn) && !!cardMounted, title = !shown ? '' : awaitsMain(dn) ? WRITING : dn.ejecting ? EJECTING : dn.checking ? CHECKING : busy ? 'Another offload is running' : '';
   return { shown, disabled: !!title, title };
 }
 // The Eject button: in its place from the first drawing, so that nothing moves under
 // the pointer when main has answered; off once the card is out (main may have ejected it).
+// macOS can take the card off the list before main's answer says that it was ejected.
 function ejectButton(dn, cardMounted) {
   const fin = (dn && (dn.multi ? dn.runFinish : dn.finish)) || {};
-  const shown = !!dn && (!!fin.ejected || !!cardMounted);
-  const title = !shown ? '' : awaitsMain(dn) ? WRITING : dn.ejecting ? EJECTING : fin.ejected ? 'The card was ejected.' : '';
+  const shown = !!dn && (!!fin.ejected || !!cardMounted || awaitsMain(dn) || !!dn.ejecting);
+  const title = !shown ? '' : awaitsMain(dn) ? WRITING : dn.ejecting ? EJECTING : dn.checking ? CHECKING : fin.ejected ? 'The card was ejected.' : '';
   return { shown, disabled: !!title, title };
 }
 // The Report button of one roll: there while main writes it, and off when it wrote none.
@@ -665,16 +679,17 @@ function rollEnding(R) {
 // ended 'waiting': a Resume that begins with a roll never started, so nothing of it is unfinished.
 const ENDING_WORDS = { finished: ' has finished', stopped: ' was stopped', refused: ' was not started' };
 // The stop question. ended: '' while the roll copies; once it has returned
-// (its reports are written, the card is checked), how it ended (rollEnding).
-function stopText(rolls, i, ended) {
-  const r = rolls[i];
+// (its reports are written, the card is checked), how it ended (rollEnding). stopping:
+// Stop was pressed already, so nothing is asked any more.
+function stopText(rolls, i, ended, stopping) {
+  const r = rolls[i], ask = (stopping ? 'Stopping.' : 'Stop this offload?') + ' The card is untouched. ';
   const later = rolls.slice(i + 1).map(x => x.roll);
-  if (r && ENDING_WORDS[ended] && rolls.length > 1) return 'Stop this offload? The card is untouched. ' + r.roll + ENDING_WORDS[ended]
+  const wait = (l) => l.join(', ') + (stopping ? ' will not be started.' : (l.length === 1 ? ' is' : ' are') + ' not started yet.');
+  if (r && ENDING_WORDS[ended] && rolls.length > 1) return ask + r.roll + ENDING_WORDS[ended]
     + (later.length ? '; ' + later.join(', ') + ' will not be started.' : '.');
-  if (r && ended === 'waiting') return 'Stop this offload? The card is untouched. ' + [r.roll].concat(later).join(', ') + (later.length ? ' are' : ' is') + ' not started yet.';
-  if (!r || rolls.length < 2) return 'Stop this offload? The card is untouched. The roll folder stays unfinished and can be resumed here.';
-  return 'Stop this offload? The card is untouched. ' + r.roll + ' stays unfinished and can be resumed'
-    + (later.length ? '; ' + later.join(', ') + (later.length === 1 ? ' is' : ' are') + ' not started yet.' : '.');
+  if (r && ended === 'waiting') return ask + wait([r.roll].concat(later));
+  if (!r || rolls.length < 2) return ask + 'The roll folder stays unfinished and can be resumed here.';
+  return ask + r.roll + ' stays unfinished and can be resumed' + (later.length ? '; ' + wait(later) : '.');
 }
 
 // How a roll of a split ended, in the words of the done screen.
@@ -883,26 +898,26 @@ function readHour(su, prefs) {
 // setting now, so they are read again.
 function needsReread(su, prefs) { return !!su && !!prefs && su.rolloverRead !== prefs.rolloverHour; }
 // The dates are not known until the card is read again: nothing ticked, so Offload
-// stays off. Gone: the ticks, the anchor of a range and what was checked against the
-// old reading. What was set by hand stays (su.hand): a Shooting Day belongs to its date.
+// stays off. Gone: the ticks, those set by hand too, the anchor of a range and what was
+// checked against the old reading. The rest of su.hand stays: a Shooting Day belongs to
+// its date.
 function forgetDates(su) {
-  su.days = null; su.allDays = []; su.ticked = []; su.daysTouched = false;
+  su.days = null; su.allDays = []; su.cardRead = false; su.loaded = false;
   su.dayAnchor = ''; su.check = null;
-  workOut(su);
+  setHand(su, { ticks: {} });
 }
-// Whether a card announced as mounted opens its setup. view: { screen,
-// running, done, known }; known: the card was in the panel's list before this
-// announcement. The path is not the card: two transmitters both mount as the
-// same name, and the second must not meet the first one's "Verified". A card
-// not listed before is a new mount, whatever its name; one listed already was
-// announced twice and changes nothing. Not while a run is on, another setup or
-// Settings is on screen, or a result still offers Resume (the card is listed,
-// not opened).
-function opensSetup(view, path) {
-  const v = view || {};
-  if (!path || v.known || v.running) return false;
-  if (v.screen === 'idle') return true;
-  return v.screen === 'done' && !holdsResume(v.done);
+// Whether a card announced as mounted is new here, and no offload runs: the panel opens
+// for it. known: it was in the panel's list before this announcement. The path is not the
+// card: two transmitters both mount as the same name. A card listed already was announced
+// twice and changes nothing.
+function isNewCard(view, path) { return !!path && !view.known && !view.running; }
+// Which screen a new card finds: true, its setup opens. view: { screen, back, done,
+// shown }; shown: the panel was on screen when it came. The setup of another card stays,
+// and so does a result that still offers Resume (the card is listed), on screen or behind
+// Settings; other Settings stay when they were on screen.
+function opensSetup(view) {
+  const v = view || {}, at = v.screen === 'settings' && !v.shown ? v.back : v.screen;
+  return at === 'idle' || (at === 'done' && !holdsResume(v.done));
 }
 // After main looked at the cards again (the panel opens): the paths the panel
 // still holds that are not mounted any more. known: the panel's card paths;
@@ -916,6 +931,7 @@ function goneCards(known, setupPath, now) {
 // ── Auto-start (opt-in): every condition, or no countdown ───────────────────
 function autoStartOk(su, prefs, ctx) {
   const c = ctx || {};
+  if (su.touched) return false;                                         // the operator is at it
   if (prefs.drive && prefs.drive.choice !== 1) return false;            // onto the first choice only
   if (!prefs.autoStart || !prefs.lastProject || su.projectName !== prefs.lastProject || !su.projectExists) return false;
   if (su.letterSource !== 'memory') return false;                       // a known camera of this project

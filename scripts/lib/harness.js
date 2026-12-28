@@ -85,12 +85,12 @@ function loadMain(opts = {}) {
   // Offload: stand-ins for what the menu bar front end uses (tray, windows,
   // Dock, notifications), each keeping a record of what was done with it, so a
   // test can run the ready path (opts.ready) and look at the result.
-  const made = { windows: [], trays: [], dock: [], notifications: [], appEvents: {}, menus: [] };
+  const made = { blocks: [], windows: [], trays: [], dock: [], notifications: [], appEvents: {}, menus: [] };
   class FakeWindow {
     constructor(o) {
       this.opts = o || {}; this.visible = false; this.destroyed = false; this.events = {}; this.bounds = { x: 0, y: 0, width: (o && o.width) || 0, height: (o && o.height) || 0 };
       const self = this;
-      this.webContents = { sent: [], send(ch, payload) { this.sent.push({ ch, payload }); }, isDestroyed: () => self.destroyed,
+      this.webContents = { sent: [], send(ch, payload, ...more) { this.sent.push({ ch, payload, more }); }, isDestroyed: () => self.destroyed,
         on() {}, once() {}, setWindowOpenHandler() {}, openDevTools() {} };
       made.windows.push(this);
     }
@@ -135,7 +135,8 @@ function loadMain(opts = {}) {
     screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1440, height: 875 }, workArea: { x: 0, y: 25, width: 1440, height: 875 } }),
               getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } }) },
     shell: { openPath: async () => {}, showItemInFolder: () => {}, openExternal: async () => {} },
-    powerSaveBlocker: { start: () => 1, stop: () => {}, isStarted: () => false },
+    // Offload: which blocks are held, by their number.
+    powerSaveBlocker: { start: () => { made.nextBlock = (made.nextBlock || 0) + 1; made.blocks.push(made.nextBlock); return made.nextBlock; }, stop: (id) => { made.blocks = made.blocks.filter(b => b !== id); }, isStarted: (id) => made.blocks.includes(id) },
   };
   const realLoad = Module._load;
   Module._load = function (req, ...rest) { if (req === 'electron') return electron; return realLoad.call(this, req, ...rest); };

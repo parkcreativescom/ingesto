@@ -16,6 +16,7 @@ const P = {
   projects: [],        // projects-list
   su: null,            // the setup of one card, see newSetup()
   run: null,           // the offload in progress: { su, plan, state, started }
+  open: [],            // the runs that are not over yet, their last reports included
   done: null,          // { results, summary, finish }
 };
 
@@ -24,10 +25,14 @@ function newSetup(card) {
     card, facts: null, days: null, allDays: [],
     projectName: '', projectMode: 'new', projectExists: false, newName: '', newDate: '', newClient: '', newTitle: '', dateTouched: false, calMonth: '', calFocus: '',
     state: null, check: null,
-    ticked: [], daysTouched: false, fileUnder: '', dayNo: 1, dayTouched: false, datePicked: false,
+    ticked: [], fileUnder: '', dayNo: 1, dayTouched: false, datePicked: false,
     hand: emptyHand(), // what the operator set by hand (logic.js workOut); the fields beside it are worked out
     today: '',
-    reading: false,    // the project was picked, named or is read again, and its answer is not on screen yet
+    cardRead: false,   // the card has given its dates, or no answer
+    loaded: false,     // and the project has answered since: before that nothing below is known
+    reading: true,     // the project's answer is not on screen yet: it was picked, named or is read again
+    slow: false,       // and that takes long enough to be said (bindings.js beginReading)
+    lit: false,        // Offload looks on (screens.js renderStartButton)
     fresh: false,      // that project was picked: its proposal's numbers are taken with its answer
     starting: false,   // Offload was pressed and its questions are not answered yet
     rev: 0,            // bumped by every change, so a press on Offload under way notices one
@@ -36,7 +41,8 @@ function newSetup(card) {
     collision: null, cardGone: false, destMissing: '',
     refused: '',       // what the last press on Offload was refused for, until the next change or press
     projectTouched: false, // a project was picked or named: the last project is not put in its place
-    countdown: 0, countdownTimer: null, autoStarted: false,
+    countdown: 0, countdownTimer: null,
+    touched: false,    // something on the setup was pressed: no countdown begins any more
     rolloverRead: 4,   // the rollover the card's dates were read with
     seq: 0,            // bumped by every reload, so a late answer of an older one is dropped
   };
