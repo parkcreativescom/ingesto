@@ -250,6 +250,8 @@ async function loadProject(fresh) {
   // A run works on what it was started with; its setup is not changed under it.
   if (P.su !== su || seq !== su.seq || (P.run && P.run.setup === su)) return;
   su.projectExists = !!(state && state.exists);
+  // A press was refused for a folder that was not there, and now none is missing.
+  if (state && !(state.missing || []).length && ((su.state && su.state.missing) || []).length && su.refused.startsWith(NOT_MADE)) su.refused = '';
   su.state = state || { days: {}, byLetter: {}, cameras: {}, missing };
   su.check = check;
   su.today = today();
@@ -751,7 +753,7 @@ bind('#dn-rolls', 'click', (e) => {
 bind('#dn-resume', 'click', async () => {
   const dn = P.done, ready = () => P.done === dn && P.screen === 'done' && !P.run && !resumeButton(dn, P.cards.some(c => c.path === dn.cardPath), P.busy).disabled;
   if (!dn || !holdsResume(dn) || !ready()) return;
-  dn.checking = true; dn.refusal = ''; renderDone();
+  dn.checking = true; dn.refusal = ''; dn.halt = ''; renderDone();
   const why = await API.resumeRefusal(dn.resume.payload.destinations.map(d => d.path), dn.cardPath).catch(() => 'The drives could not be checked, so nothing was started.');
   dn.checking = false; dn.refusal = why || '';
   if (!ready()) { if (P.done === dn) renderDone(); return; }
@@ -781,6 +783,8 @@ async function savePrefs(part) {
   const folder = FOLDERS.some(k => k in part);
   // What was said about the folder before is over.
   if (folder && P.su) { P.su.refused = ''; P.su.destMissing = ''; }
+  // So is the project list: the next reading of the project reads it again (loadProject).
+  if (folder) listMounts = -1;
   if (P.screen === 'settings') { renderSettings(); if (folder) askDrive(); }
   // The folder dialog answered after Back: the setup on screen shows the old folder.
   else if (P.screen === 'setup' && P.su && folder) loadProject(false);

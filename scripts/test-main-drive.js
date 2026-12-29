@@ -143,7 +143,7 @@ const own = (p) => p.replace(/^\/Volumes\/([^/]+)/, '/Volumes/$1' + (++n));
 
   console.log('\nthe first drive mounted under another name, beside a folder left behind (7b, Q8)');
   {
-    const AS = 'RAID is connected as RAID 1, so its folder is not where Settings has it. Restart the Mac, or choose the folder again in Settings.', ONE = '/Volumes/RAID 1', left = { '/Volumes/RAID': DIR(1) };
+    const AS = 'RAID is connected as RAID 1, so its folder is not where Settings has it. Restart the Mac.', ONE = '/Volumes/RAID 1', left = { '/Volumes/RAID': DIR(1) };
     const at = async (w, o, p) => on(Object.assign(drive('SHUTTLE'), w), o).decide(settings(p)), second = (d) => d.choice === 2 && d.refused === '', none = (d) => d.choice === 0 && d.refused === AS;
     ok(none(await at(Object.assign({ [ONE]: DIR(2) }, left))), 'the folder left behind and RAID 1 mounted: nothing starts, "' + AS + '"');
     ok(none(await at(Object.assign({ [ONE]: DIR(2) }, left), {}, { projectsRoot: '/Volumes/RAID' })), 'the same when the setting is the top level');
@@ -152,6 +152,12 @@ const own = (p) => p.replace(/^\/Volumes\/([^/]+)/, '/Volumes/$1' + (++n));
     ok(second(await at({ [ONE]: DIR(2) })), 'RAID 1 mounted and nothing at the place of RAID: another drive, the second choice');
     ok(second(await at(Object.assign({ [ONE]: DIR(2) }, left), { isCard: (f) => (f === ONE ? 'card' : '') })), 'RAID 1 is a card of that name: the second choice');
     ok(none(await at(Object.assign({ [ONE]: DIR(2) }, left), { isCard: (f) => (f === ONE ? 'like' : '') })), 'RAID 1 only looks like a card: it can be the drive, nothing starts');
+    // 7d, T2: a card for sure has the drive's name, and the drive went beside it.
+    const T = { projectsRoot: '/Volumes/RAID' }, sure = (...p) => ({ isCard: (f) => (p.includes(f) ? 'card' : '') }), both = (x) => Object.assign({ '/Volumes/RAID': DIR(2) }, x === undefined ? {} : { [ONE]: x });
+    const CARD = 'RAID is connected as RAID 1, because a card has its name. Eject both, then plug in the drive first.', eject = (x) => x.choice === 0 && x.refused === CARD;
+    ok(eject(await at(both(DIR(3)), sure('/Volumes/RAID'), T)), 'a card at the name of the drive and the drive as RAID 1: nothing starts, "' + CARD + '"');
+    ok(eject(await at(both('EACCES'), sure('/Volumes/RAID'), T)) && eject(await at(both(DIR(3)), { isCard: (f) => (f === ONE ? 'like' : 'card') }, T)), 'the same when RAID 1 refuses the question, or only looks like a card');
+    ok(second(await at(both(), sure('/Volumes/RAID'), T)) && second(await at(both(LINK), sure('/Volumes/RAID'), T)) && second(await at(both(Object.assign({}, LINK, { dev: 5 })), sure('/Volumes/RAID'), T)) && second(await at(both(DIR(1)), sure('/Volumes/RAID'), T)) && second(await at(both(DIR(3)), sure('/Volumes/RAID', ONE), T)), 'no RAID 1, a link or a plain folder of that name, or a second card for sure: the second choice');
     const d = await on(Object.assign({ '/Volumes/SHUTTLE': DIR(1), '/Volumes/SHUTTLE 1': DIR(2) })).decide(settings());
     ok(d.refused === 'Neither RAID nor SHUTTLE is connected.', 'the second choice: as before');
   }

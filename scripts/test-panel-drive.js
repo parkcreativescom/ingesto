@@ -259,6 +259,12 @@ const HINT = 'RAID is not connected. Plug it in and the offload goes there.';
     ok(page.el('su-space').hidden === false && reason(page) === '', 'the next press asks about the room: the old line is gone');
   }
 
+  {
+    const page = await open({ one: 'here', two: 'here' }, { prefs: { projectsRoot2: '' }, api: () => ({ projectEnsure: async () => ({ ok: false, paths: [], error: 'disk full' }) }) });
+    await go(page, 20); const said = reason(page); page.fire('#btn-settings', 'click'); page.fire('#btn-back', 'click'); await page.settle(200);
+    ok(/disk full/.test(said) && reason(page) === said, 'no folder was missing: the project read again does not take the reason away');
+  }
+
   console.log('\nSettings');
   {
     const page = await open({ one: 'here', two: 'here' }, { api: () => ({ checkPaths: async (l) => l.map((x, i) => ({ ok: i !== 1 })), browseFolderHeld: async () => '/Volumes/NEW/FOOTAGE' }) });
@@ -495,6 +501,15 @@ async function real() {
     ok(free && /^The project folder could not be made: /.test(said) && reason(page) === '' && !page.el('su-go').disabled, n + (second ? ', a second choice set' : '') + ': refused, "' + said.slice(0, 60) + '..."; back again' + how + ': ' + page.el('su-roll').textContent + ', no reason left');
     page.fire('#su-close', 'click');
   }
+  // 7d, T5: refused, Settings, the drive plugged in, and Back before main has seen it.
+  for (const [n, backup, second] of [['RAID', '', ''], ['BACKUP', back, two]]) {
+    await call('offload-prefs-save', { projectsRoot2: second, backupRoot: backup, lastProject: PROJ }); await call('cards-refresh');
+    page = await load(); await ready(page); away(n); await call('cards-refresh'); page.fire('#su-go', 'click'); await until(page, () => reason(page), 'the reason'); const said = reason(page);
+    page.fire('#btn-settings', 'click'); page.fire('#btn-back', 'click'); await new Promise(r => setTimeout(r, 60)); await ready(page); const still = reason(page);
+    page.fire('#btn-settings', 'click'); back2(n); page.fire('#btn-back', 'click'); await new Promise(r => setTimeout(r, 60)); await ready(page); await call('cards-refresh'); await new Promise(r => setTimeout(r, 500)); await ready(page);
+    ok(/^The project folder could not be made: /.test(said) && still === said && reason(page) === '' && !page.el('su-go').disabled, n + (second ? ', a second choice set' : '') + ', Back before the mount event: the reason goes with the drive back, and not before');
+    page.fire('#su-close', 'click');
+  }
   await call('offload-prefs-save', { projectsRoot2: '', backupRoot: '' });
 
   console.log('\n7c, R7: the drive comes while the card is read, or behind Settings');
@@ -511,6 +526,23 @@ async function real() {
     ok(page.calledWith('projectsList').length === lists, 'and it is not read again without a change');
     page.fire('#su-close', 'click'); more = more.filter(v => v.name !== 'LATER'); mounted.delete('LATER'); fs.rmSync(path.join(VOL, 'LATER'), { recursive: true });
   }
+
+  console.log('\n7d, T1: another projects folder chosen while a setup is open');
+  for (const how of ['with a second choice', 'without one', 'the dialog answered after Back']) {
+    const was = F('OLDP'), now = F('NEWP'), two2 = how === 'with a second choice', gate = held(); mounted.add('OLDP').add('NEWP'); more = more.concat(vol('OLDP'), vol('NEWP'));
+    fs.mkdirSync(path.join(was, 'Night Film')); for (const p of ['Day Film', 'Dusk Film']) fs.mkdirSync(path.join(now, p, '20261227_Day04/Camera_Media/A_CAM/A003'), { recursive: true });
+    fs.writeFileSync(path.join(now, 'Day Film', '.offload.json'), '{"cameras":{"Sony FX3":"A"}}');
+    await call('offload-prefs-save', { projectsRoot: was, projectsRoot2: '', backupRoot: '', lastProject: 'Day Film' }); await call('cards-refresh');
+    let pick = now; page = await load({ browseFolderHeld: async () => { if (/after Back/.test(how)) await gate.p; return pick; } }); await ready(page); const had = P(page).projects.map(p => p.name).join();
+    page.fire('#btn-settings', 'click'); page.fire('#st-root-btn', 'click'); await new Promise(r => setTimeout(r, 80));
+    if (two2) { pick = was; page.fire('#st-root2-btn', 'click'); await new Promise(r => setTimeout(r, 80)); }
+    page.fire('#btn-back', 'click'); await new Promise(r => setTimeout(r, 80)); gate.release(); await new Promise(r => setTimeout(r, 300)); await ready(page);
+    const menu = P(page).projects.map(p => p.name).sort().join();
+    ok(had === 'Night Film' && menu === (two2 ? 'Day Film,Dusk Film,Night Film' : 'Day Film,Dusk Film') && dest(page, 0)[1].startsWith(now), how + ': the menu has the projects of the new folder (' + menu + ')');
+    ok(P(page).su.projectName === 'Day Film' && page.el('su-roll').textContent === 'A004' && !page.el('su-go').disabled, 'and the last project is proposed, ' + page.el('su-roll').textContent);
+    page.fire('#su-close', 'click'); more = more.filter(v => !/^(OLDP|NEWP)$/.test(v.name)); for (const n of ['OLDP', 'NEWP']) { mounted.delete(n); fs.rmSync(path.join(VOL, n), { recursive: true }); }
+  }
+  await call('offload-prefs-save', { projectsRoot: one, projectsRoot2: '' }); await call('cards-refresh');
 
   // The card is in first, the drive with the projects second, and this Mac knows nothing of them.
   for (const typed of [false, true]) {
@@ -588,6 +620,15 @@ async function real() {
       await call('offload-prefs-save', { projectsRoot: root, projectsRoot2: NEXT }); await sized({ 'TOP 1': { totalSize: size }, NEXT: { totalSize: 4e12 } });
       silent.clear(); const was = tree(VOL), d = await call('main-drive-now'), no = isFixed && await call('project-ensure', 'ACME', card, NEXT);
       ok(isFixed ? d.choice === 0 && /^TOP is connected as TOP 1,/.test(d.refused) && no.ok === false && tree(VOL) === was : d.choice === 2, what + ' is the setting, camera material on "TOP 1", ' + size / 1e9 + ' GB' + (isFixed ? (mute ? ', no answer from diskutil' : ', Fixed') + ': it is the drive, nothing starts and nothing is made' : ', removable: a card, the second choice'));
+    }
+    // 7d, T2: a camera card has the name of the drive, and the drive is beside it.
+    put('TOP', dcim); put('TOP 1', (p) => H.card(p, { 'DCIM/100GOPRO/GX010001.MP4': 500, 'OTHER/x.txt': 5 })); fixed.clear(); fixed.add('TOP 1'); silent.clear();
+    await call('offload-prefs-save', { projectsRoot: TOP, projectsRoot2: NEXT }); await sized({ TOP: { totalSize: 128e9 }, 'TOP 1': { totalSize: 1e12 }, NEXT: { totalSize: 4e12 } });
+    {
+      const was = tree(VOL); page = await load(); await ready(page); await name(page); const off = page.el('su-go').disabled, said = reason(page);
+      page.fire('#su-go', 'click'); await new Promise(r => setTimeout(r, 80)); const no = [await call('project-ensure', 'ACME', card, NEXT), await call('project-ensure', 'ACME', card, TOP)];
+      ok(off && said === 'TOP is connected as TOP 1, because a card has its name. Eject both, then plug in the drive first.' && no.every(x => !x.ok) && !page.calledWith('startCopy').length && tree(VOL) === was, 'a card has the drive\'s name, the drive is "TOP 1": no copy, nothing made on any of the three, "' + said + '"');
+      page.fire('#su-close', 'click');
     }
     silent.clear(); mounted.delete('TOP 1'); fs.rmSync(path.join(VOL, 'TOP 1'), { recursive: true });
     put('TOP', (p) => { rollDir(p); dcim(p); fs.mkdirSync(path.join(p, 'FOOTAGE')); }); put('NEXT', dcim); fixed.add('TOP'); await call('offload-prefs-save', { projectsRoot: path.join(TOP, 'FOOTAGE'), projectsRoot2: '' });

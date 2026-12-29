@@ -85,6 +85,8 @@ const vol = (o) => Object.assign({ name: 'X', path: dir('plain'), isSystem: fals
       ok(asked.join() === '/Volumes/RAID,/Volumes/TOP' && got[0].removable === false && got[2] === vs[2], 'a camera on the volume of a configured folder: asked whether it is removable (' + asked.join() + '), no other volume is');
       asked.length = 0; await W.markRemovable(['RAID 1', 'RAID 2', 'OTHER 1'].map(n => ({ path: '/Volumes/' + n, fsType: 'usb', camera: cam })), async (p) => { asked.push(p); return false; }, ['/Volumes/RAID/FOOTAGE']);
       ok(asked.join() === '/Volumes/RAID 1', 'and the one mounted as "RAID 1", where the drive goes beside a folder left behind (' + asked.join() + ')');
+      asked.length = 0; await W.markRemovable([{ path: '/Volumes/SSD 1', fsType: 'usb', camera: cam }], async (p) => { asked.push(p); return false; }, ['/Volumes/SSD 1/FOOTAGE']);
+      ok(asked.join() === '/Volumes/SSD 1', 'and a drive whose own name ends in " 1"');
       // S2: diskutil can be too slow for a drive that is spinning up.
       const mute = await W.markRemovable([{ path: '/Volumes/RAID', fsType: 'usb', totalSize: 1e12, camera: cam }, { path: '/Volumes/CARD', fsType: 'usb', totalSize: 1e12, camera: cam }, { path: '/Volumes/RAID', fsType: 'usb', camera: unnamed }], async (p) => { if (p === '/Volumes/RAID') throw new Error('x'); return null; }, ['/Volumes/RAID/FOOTAGE']);
       ok(!W.isSureCard(mute[0]) && W.isCard(mute[0]), 'asked and no answer: it only looks like a card, and is still listed');
