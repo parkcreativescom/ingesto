@@ -24,6 +24,7 @@ const { isCardBookkeeping } = require('./sentinel');
 // Offload: the day filter and the manifest's creator info (fork files).
 const { dayOf, isMediaFile } = require('../shared/days');
 const offloadEngine = require('./offload-engine');
+const { createSideHash } = require('./side-hash');
 
 // A folder name the destination's filesystem accepts (Windows device names are
 // refused on Windows only).
@@ -176,6 +177,9 @@ async function startRun(source, destinations, options, onProgress) {
     dblPurgeFails, copiedBytes, totalBytes, totalFiles, seenFiles, skippedAlready, sourceStalled,
     isPro, isSecure, proAlgo, cksumAlgo, hasher, hdeSource, proDouble, hdeSkippedReread, tplNow,
     folderSegs, relFolder, destNames, abort, resume,
+    // Offload: an MD5 of the card's bytes beside the hash that is compared
+    // (side-hash.js), at the levels that read back. Started by the first file.
+    side: options.extraHash === 'md5' && hasher && cksumAlgo !== 'md5' ? createSideHash({ canceled: () => ctl.cancelCopy }) : null,
     nothingToCopy: false,   // set by scanCard: the card holds nothing to copy
   };
 }
@@ -711,11 +715,13 @@ async function copyCard(run) {
       // file is complete (and fsynced, in SECURE/PRO).
       const destTmpAbs   = destFilesAbs.map(p => p + PART_SUFFIX);
       need.forEach((r, k) => r._tmps.add(destTmpAbs[k]));   // what a post-copy clean-up may touch
-      const keepHave = (srcHash, st) => { for (const r of have) {
+      // Offload: the MD5 of this file, from the read below. Thrown away with it.
+      let side = null;
+      const keepHave = (srcHash, st, md5Job) => { for (const r of have) {
         const df = path.join(r.destPath, file.destRel);
         if (st) { try { fs.chmodSync(df, st.mode); fs.utimesSync(df, st.atime, st.mtime); } catch (_) {} }
         r.copiedFiles++; r._resumedFiles = (r._resumedFiles || 0) + 1;
-        r.copied.push({ rel, destRel:file.destRel, src:file.src, dest:df, size:file.size, mtimeMs:file.mtimeMs, srcHash, resumed:true });
+        r.copied.push({ rel, destRel:file.destRel, src:file.src, dest:df, size:file.size, mtimeMs:file.mtimeMs, srcHash, resumed:true, ...(md5Job?{side:md5Job}:{}) });
       } };
       // Already whole on every destination: in SECURE and PRO it is only read
       // from the card, for the check.
@@ -776,7 +782,8 @@ async function copyCard(run) {
           try { purged = nocache.purgeFileCache(file.src); } catch(_) {}
           if (!purged) run.copyPurgeFails++;
         }
-        const { digest, failed, complete } = await copyFanOut(file.src, destTmpAbs, onB, hasher, SOURCE_STALL_MS);
+        side = run.side ? run.side.begin() : null;
+        const { digest, failed, complete } = await copyFanOut(file.src, destTmpAbs, onB, hasher, SOURCE_STALL_MS, side);
         onB(0, true);   // the end of a file always shows, whatever the throttle
         const srcHash = digest == null ? null : String(digest);
         let st=null;
@@ -831,6 +838,7 @@ async function copyCard(run) {
           else if (file.mtimeMs && Math.abs(st.mtimeMs - file.mtimeMs) > 1)
             why = 'it was written again while ingesto was reading it';
           if (why) {
+            if (side) side.discard();
             // Nothing has been promoted yet: the copies still carry the
             // temporary name, so dropping them leaves no half-file behind.
             for (const tmp of destTmpAbs) { try { safeUnlink(tmp); } catch(_) {} }
@@ -843,6 +851,8 @@ async function copyCard(run) {
             continue;
           }
         }
+        // A read that broke off gives no MD5.
+        if (side) { if (complete) side.finish(); else side.discard(); }
         // The copies already there (a resume). Without a fingerprint to take
         // (FAST, SIZE CHECK) they are kept as they are. With one, they are
         // kept only against a card read to its end. When every destination
@@ -850,11 +860,14 @@ async function copyCard(run) {
         // read again for them alone, or they would leave this run neither
         // checked nor reported. A Cancel leaves them for the next resume.
         if (have.length) {
-          if (!hasher || complete) keepHave(srcHash, st);
+          if (!hasher || complete) keepHave(srcHash, st, side);
           else if (!ctl.cancelCopy) {
             let got = 0;
-            const again = await copyFanOut(file.src, [], (b) => { got += b; }, hasher, SOURCE_STALL_MS);
-            if (again.complete && got === (Number(file.size) || 0)) keepHave(String(again.digest), st);
+            side = run.side ? run.side.begin() : null;   // its own MD5, from this read
+            const again = await copyFanOut(file.src, [], (b) => { got += b; }, hasher, SOURCE_STALL_MS, side);
+            const whole = again.complete && got === (Number(file.size) || 0);
+            if (side) { if (whole) side.finish(); else side.discard(); }
+            if (whole) keepHave(String(again.digest), st, side);
             else if (!ctl.cancelCopy) for (const r of have) {
               r.errors++;
               r.errorList.push({ file: rel, phase: 'copy', origin: 'source',
@@ -891,7 +904,7 @@ async function copyCard(run) {
             safeRename(tmp, df);               // atomic promotion to the final name
             if (st) { try { fs.chmodSync(df,st.mode); fs.utimesSync(df,st.atime,st.mtime); } catch(_){} }
             r.copiedFiles++;
-            r.copied.push({rel,destRel:file.destRel,src:file.src,dest:df,size:file.size,mtimeMs:file.mtimeMs,srcHash});
+            r.copied.push({rel,destRel:file.destRel,src:file.src,dest:df,size:file.size,mtimeMs:file.mtimeMs,srcHash,...(side?{side}:{})});
           } catch(e) {
             // Flush or rename failed — the file is NOT on the destination under
             // its final name, and that is reported, never swallowed.
@@ -903,6 +916,7 @@ async function copyCard(run) {
         }
       } catch(e){
         // Source read failure — the file failed for every active destination.
+        if (side) side.discard();
         for (const tmp of destTmpAbs) { try { safeUnlink(tmp); } catch(_) {} }
         for (const r of act) { r.errors++; r.errorList.push({file:rel,error:e.message,phase:'copy',origin:'source',...(e.stalled?{stalled:true}:{})}); r.failedFiles.push(rel); r.failedMap[rel]=file.destRel; }
         // The card went silent in the middle of this file: the next ones are
@@ -911,6 +925,7 @@ async function copyCard(run) {
       }
     }
   }
+  if (run.side) run.side.close();   // the last MD5s may still come; the threads end after them
   run.tCopyEnd = Date.now(); run.tV1End = run.tCopyEnd; run.tV2End = run.tCopyEnd;
   run.pausedAtCopyEnd = run.pausedAtV1End = run.pausedAtV2End = ctl.pausedMs;
 }
@@ -1123,7 +1138,7 @@ async function verifyEachDestination(run, pass) {
         c._writeOk = okv;
         if (okv && !proDouble) {
           r.copiedForSentinel.push({ p:c.rel.replace(/\\/g,'/'), s:c.size, m:Math.floor(c.mtimeMs/1000), ...(c.destRel&&c.destRel!==c.rel?{d:c.destRel}:{}) });
-          if (isPro || isSecure) r.cksumEntries.push({ rel:c.destRel||c.rel, hash:c.srcHash, size:c.size, mtimeMs:c.mtimeMs });
+          if (isPro || isSecure) r.cksumEntries.push({ rel:c.destRel||c.rel, hash:c.srcHash, size:c.size, mtimeMs:c.mtimeMs, ...(c.side?{side:c.side}:{}) });
         }
         pass.verifiedBytes+=c.size; pass.passBytes+=c.size; pass.verifiedFiles++;
         r._vBytes += c.size;
@@ -1197,7 +1212,7 @@ async function rereadCard(run, pass) {
             r.errorList.push({ file:c.rel, error:`not re-read: ${silent.message}`, phase:'source', origin:'source', stalled:true });
           } else if (stable) {
             r.copiedForSentinel.push({ p:c.rel.replace(/\\/g,'/'), s:c.size, m:Math.floor(c.mtimeMs/1000), ...(c.destRel&&c.destRel!==c.rel?{d:c.destRel}:{}) });
-            r.cksumEntries.push({ rel:c.destRel||c.rel, hash:c.srcHash, size:c.size, mtimeMs:c.mtimeMs });
+            r.cksumEntries.push({ rel:c.destRel||c.rel, hash:c.srcHash, size:c.size, mtimeMs:c.mtimeMs, ...(c.side?{side:c.side}:{}) });
           } else {
             r.errors++;
             r.errorList.push({ file:c.rel, error:'source read unstable', phase:'source' });
@@ -1255,9 +1270,30 @@ async function rereadCard(run, pass) {
   }
 }
 
+// Offload: puts the MD5s into the entries of the manifest, waiting for the last
+// ones. A file whose MD5 was lost (a thread broke off) stays an ordinary entry
+// with the hash that was compared; one warning says how many there are.
+async function takeSideHashes(run) {
+  if (!run.side) return;
+  const lost = new Set();
+  let first = null;
+  for (const r of run.R) for (const e of r.cksumEntries) {
+    if (!e.side) continue;
+    const md5 = await e.side.hex;
+    delete e.side;
+    if (md5) e.md5 = md5;
+    else { lost.add(e.rel); first = first || r; }
+  }
+  if (!lost.size || ctl.cancelCopy) return;
+  const one = lost.size === 1;
+  first.errorList.push({ file: '(MD5)', phase: 'warning',
+    error: `the MD5 of ${lost.size} file${one ? '' : 's'} could not be worked out, so the manifest lists ${one ? 'it' : 'them'} without one. The ${one ? 'copy was' : 'copies were'} checked as usual.` });
+}
+
 // The checksum lists and manifests written beside the footage (SECURE, PRO).
 async function writeManifests(run) {
   const { options, t0, isPro, isSecure, proAlgo, cksumAlgo, R } = run;
+  if (!ctl.cancelCopy) await takeSideHashes(run);
   // Fingerprint sidecars at each destination folder root (SECURE & PRO).
   // A sidecar that cannot be written goes into errorList, not into r.errors,
   // so `ok` stays true; on that alone the window would say "Complete!", the
@@ -1467,10 +1503,12 @@ async function performCopyMulti(source, destinations, options, onProgress) {
   const noResume = await resumeOrRefuse(run);
   if (noResume) return noResume;
   await prepareDestinations(run);
-  await copyCard(run);
-  finishCopy(run);
-  dropUnpromotedTemps(run);
-  await verifyDestinations(run);
+  try {
+    await copyCard(run);
+    finishCopy(run);
+    dropUnpromotedTemps(run);
+    await verifyDestinations(run);
+  } finally { if (run.side) run.side.stop(); }   // no thread outlives the run
   // The run went to its end: the folder is no longer an ingest in progress.
   // Stopped, it keeps its marker, and that is what allows a resume.
   if (!ctl.cancelCopy) for (const r of run.R) if (r._marked) resumeRun.removeMarker(r.destPath);

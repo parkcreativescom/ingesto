@@ -66,6 +66,8 @@ vm.runInContext(
   extractFn('c4Id') + '\n' +
   extractFn('ascIso') + '\n' +
   extractFn('ascNextSeq') + '\n' +
+  extractFn('ascAuthor') + '\n' +
+  extractFn('ascSideMd5') + '\n' +
   extractFn('writeAscMhl') + '\n', ctx);
 
 let pass = 0, fail = 0, skip = 0;
@@ -185,6 +187,31 @@ async function main() {
     ok('an unwritable destination returns null instead of throwing',
       (await ctx.writeAscMhl(path.join(blocker, 'sub'), 'xxh64', entries, {})) === null); }
 
+  // ── Offload: a second hash, the MD5 of the card's bytes ──────────────────
+  console.log('\nAn MD5 beside xxHash64');
+  const crypto = require('crypto');
+  const both = path.join(TMP, '002_A001_BOTH'), old = path.join(TMP, '003_A001_OLD');
+  const author = { author: { name: 'Test', role: 'DIT' } };
+  for (const d of [both, old]) for (const f of files) {
+    fs.mkdirSync(path.dirname(path.join(d, f.rel)), { recursive: true });
+    fs.copyFileSync(path.join(dest, f.rel), path.join(d, f.rel));
+    const at = new Date(entries.find(e => e.rel === f.rel).mtimeMs); fs.utimesSync(path.join(d, f.rel), at, at);
+  }
+  const withMd5 = files.map((f, i) => ({ ...entries[i], md5: crypto.createHash('md5').update(f.body).digest('hex') }));
+  const bothName = await ctx.writeAscMhl(both, 'xxh64', withMd5, author);
+  const bothXml = fs.readFileSync(path.join(both, 'ascmhl', bothName), 'utf8');
+  ok('md5 stands in front of xxh64 in every entry, as the schema has it',
+    (bothXml.match(/<\/path>\s*<md5 [^>]*>[0-9a-f]{32}<\/md5>\s*<xxh64 [^>]*>[0-9a-f]{16}<\/xxh64>/g) || []).length === files.length, bothXml.slice(0, 900));
+  ok('md5 is "original", never "verified"; xxh64 stays "verified"',
+    (bothXml.match(/<md5 action="original"/g) || []).length === files.length && !/<md5 action="verified"/.test(bothXml) &&
+    (bothXml.match(/<xxh64 action="verified"/g) || []).length === files.length);
+  { const n = await ctx.writeAscMhl(path.join(TMP, 'mixed'), 'xxh64', [withMd5[0], entries[1], { ...entries[2], md5: 'nonsense' }], author);
+    const x = fs.readFileSync(path.join(TMP, 'mixed', 'ascmhl', n), 'utf8');
+    ok('an entry without a proper MD5 is written with xxh64 only', (x.match(/<md5 /g) || []).length === 1 && (x.match(/<xxh64 /g) || []).length === 3); }
+  // An old roll with xxHash64 only that gets a second generation with both.
+  await ctx.writeAscMhl(old, 'xxh64', entries, author);
+  await ctx.writeAscMhl(old, 'xxh64', withMd5, author);
+
   // ── Against the ASC's own tools ─────────────────────────────────────────
   console.log('\nRead back by the ASC reference implementation');
   if (!have('ascmhl')) {
@@ -199,10 +226,27 @@ async function main() {
       /Generation 1/.test(out) && /Generation 2/.test(out), out.slice(0, 400));
     ok('it reads back the process we declared', /ProcessInfo: transfer/.test(out), out.slice(0, 400));
     ok('it names ingesto as the tool', /ingesto/i.test(out), out.slice(0, 400));
+    // On a copy each time: the tool writes a generation of its own.
+    const create = (dir, algo) => { const c = path.join(TMP, 'tool', path.basename(dir) + '-' + algo, path.basename(dir));
+      fs.cpSync(dir, c, { recursive: true, preserveTimestamps: true });
+      return { c, run: () => { try { return { code: 0, out: execFileSync('ascmhl', ['create', '-v', '-h', algo, c], { encoding: 'utf8', stdio: 'pipe' }) }; }
+        catch (e) { return { code: e.status, out: String((e.stdout || '') + (e.stderr || '')) }; } } }; };
+    for (const [label, dir] of [['a roll with both', both], ['an old roll with a second generation', old]]) for (const algo of ['md5', 'xxh64']) {
+      const r = create(dir, algo).run();
+      ok(`${label}: the tool verifies ${algo} of every file`,
+        r.code === 0 && files.every(f => r.out.split('\n').some(l => l.includes(f.rel) && /\bverified\b/i.test(l) && l.includes(algo))), r);
+    }
+    for (const algo of ['md5', 'xxh64']) {
+      const t = create(both, algo), p = path.join(t.c, files[0].rel), st = fs.statSync(p), was = fs.readFileSync(p);
+      const b = Buffer.from(was); b[2] ^= 0xff; fs.writeFileSync(p, b); fs.utimesSync(p, st.atime, st.mtime);
+      ok('one byte of a file really changed', !fs.readFileSync(p).equals(was) && fs.statSync(p).size === was.length);
+      const r = t.run();
+      ok(`and the tool finds it with ${algo}`, r.code !== 0 && /mismatch/i.test(r.out), r);
+    }
   }
 
   console.log('\nAgainst the published XML schema');
-  const xsd = path.join(__dirname, 'xsd', 'ASCMHL.xsd');
+  const xsd = process.env.ASCMHL_XSD || path.join(__dirname, 'xsd', 'ASCMHL.xsd');
   if (!have('xmllint') || !fs.existsSync(xsd)) {
     skipped('the manifest validates against ASCMHL.xsd',
       !have('xmllint') ? 'xmllint not installed'
@@ -212,6 +256,10 @@ async function main() {
     try { execFileSync('xmllint', ['--noout', '--schema', xsd, path.join(dir, name)], { encoding:'utf8', stdio:'pipe' }); }
     catch (e) { vok = false; vout = String((e.stdout||'') + (e.stderr||'')); }
     ok('the manifest validates against ASCMHL.xsd', vok, vout.slice(0, 400));
+    let bout = '';
+    try { execFileSync('xmllint', ['--noout', '--schema', xsd, path.join(both, 'ascmhl', bothName)], { encoding:'utf8', stdio:'pipe' }); }
+    catch (e) { bout = String((e.stdout||'') + (e.stderr||'')) || 'failed'; }
+    ok('and so does the one with both hashes', !bout, bout.slice(0, 400));
   }
 
   console.log(`\n${pass} passed, ${fail} failed${skip ? `, ${skip} skipped` : ''}`);

@@ -117,6 +117,14 @@ function ascAuthor(a) {
   const role = String(a.role || '').trim();
   return `    <author${role ? ` role="${xmlEsc(role)}"` : ''}>${xmlEsc(name)}</author>\n`;
 }
+// Offload: the MD5 of an entry that carries one (side-hash.js), in front of the
+// hash that was compared: the schema fixes that order. "original", because it
+// was taken from the card and not compared; with "verified" the ASC's own tool
+// would take it for the checked one and leave the other hash out.
+function ascSideMd5(e, tag, created) {
+  if (tag === 'md5' || !/^[0-9a-f]{32}$/.test(e.md5 || '')) return '';
+  return `      <md5 action="original" hashdate="${created}">${e.md5}</md5>\n`;
+}
 // destPath/ascmhl/NNNN_<folder>_<YYYY-MM-DD>_<HHMMSSZ>.mhl  +  ascmhl_chain.xml
 async function writeAscMhl(destPath, algo, entries, meta){
   try {
@@ -147,6 +155,7 @@ async function writeAscMhl(destPath, algo, entries, meta){
         // what ingesto actually did.
         return '    <hash>\n'
              + `      <path size="${e.size || 0}" lastmodificationdate="${mt}">${xmlEsc(rel)}</path>\n`
+             + ascSideMd5(e, tag, created)
              + `      <${tag} action="verified" hashdate="${created}">${xmlEsc(e.hash)}</${tag}>\n`
              + '    </hash>';
       }).join('\n');
@@ -482,4 +491,4 @@ function isIngestoSidecar(rel, destBase, abs) {
   return isShootingNote(rel, abs);
 }
 
-module.exports = { ATOMIC_TMP_SUFFIX, writeFileAtomic, writeChecksumList, MANIFEST_MAX_BYTES, ASCMHL_ALGOS, C4_ALPHABET, c4Id, ascIso, ascNextSeq, writeAscMhl, writeMHL, VERIFY_SKIP, isAppleDouble, scanDirFiles, readChecksumListFile, readAscMhlRels, hasManifestFile, makeManifestHas, readMHLFile, isIngestoResidue, isIngestoTemp, NOTE_HEADER, isShootingNote, mdEscapeText, isIngestoSidecar };
+module.exports = { ATOMIC_TMP_SUFFIX, writeFileAtomic, writeChecksumList, MANIFEST_MAX_BYTES, ASCMHL_ALGOS, C4_ALPHABET, c4Id, ascIso, ascNextSeq, ascSideMd5, writeAscMhl, writeMHL, VERIFY_SKIP, isAppleDouble, scanDirFiles, readChecksumListFile, readAscMhlRels, hasManifestFile, makeManifestHas, readMHLFile, isIngestoResidue, isIngestoTemp, NOTE_HEADER, isShootingNote, mdEscapeText, isIngestoSidecar };
