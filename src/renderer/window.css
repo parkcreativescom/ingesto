@@ -144,9 +144,10 @@ html,body{font-size:var(--t-md);line-height:1.4;background:var(--bg);}
 .pa-ck{gap:var(--s4);}
 
 /* the history: one line per card, the state in one column */
-.sess-hd{gap:var(--s2);margin-bottom:var(--s1);min-height:var(--ctl);}
+/* The rule is the head's: the list is 8 px wider than the column, for its scroll bar. */
+.sess-hd{gap:var(--s2);margin-bottom:0;padding-bottom:var(--s1);min-height:calc(var(--ctl) + 5px);border-bottom:1px solid var(--line);}
 .sess-src{margin-left:var(--s2);gap:0;}
-.sess-list{gap:0;border-top:1px solid var(--line);}
+.sess-list{gap:0;}
 .sess-item{background:transparent;border-bottom:1px solid var(--line);}
 .sess-row{padding:var(--s1) 0;gap:var(--s2);min-height:36px;}
 .sess-chev{margin:0 2px;}
