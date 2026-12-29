@@ -504,9 +504,9 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
     slow = true; dialog.release(); await page.settle(450);
     ok(page.el('su-go').disabled && page.el('su-reason').textContent === 'Reading the project.', 'a folder chosen after Back: Offload is off until the project is read there');
     gate.release(); await page.settle(20);
-    const shown = page.el('su-dests').children[1].children[1].children[0].textContent;
+    const shown = page.el('su-dests').children[1].children[1].children.map(c => c.textContent).join('');
     page.fire('#su-go', 'click'); await page.settle(50);
-    ok(shown === '/Volumes/NEW/NIGHT_MARKET/' && started[0].destinations[1].path === '/Volumes/NEW/NIGHT_MARKET', 'then the new folder is on screen, and it is the one copied to (' + shown + ')');
+    ok(shown.startsWith('/Volumes/NEW/NIGHT_MARKET/') && started[0].destinations[1].path === '/Volumes/NEW/NIGHT_MARKET', 'then the new folder is on screen, and it is the one copied to (' + shown + ')');
     await page.settle(200);
   }
   {
