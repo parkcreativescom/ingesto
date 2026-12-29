@@ -407,6 +407,152 @@ console.log('\nMD5 beside xxHash64');
   ok(say('a & b') === ['xxh64', hx, m5, 5].join() && say('b') === say('a & b') && say('c') === ['md5', m5, '', 5].join() && say('d') === ['xxh64', hx, '', 5].join(), 'the hashes of a file are read by name, never by place');
 }
 
+console.log('\ndamaged files on the card');
+{
+  // The answer of the check as main holds it (docs/plans/damage-step1-build.md), made here.
+  const check = (o) => Object.assign({ files: 3, checked: 3, whole: { MOV: 2 }, start: {}, noend: {}, unknown: {}, unknownFiles: [], damaged: [], known: [], sameContent: [], readAgain: [], models: [], left: 0, skipped: false, failed: false }, o);
+  const C1 = 'CLIPS/A001C001.MOV', C2 = 'CLIPS/A001C002.MOV', C3 = 'CLIPS/A001C003.MOV';
+  const bad = (p, what, o) => Object.assign({ path: p, size: 1, mtime: 1, kind: 'MOV', what, card: 'same', copy: 'Main' }, o || {});
+  const ud = H.fresh('userdata-damage');
+  const go = async (R, roll, damage, over, d) => {
+    const nN = notes.length, nE = ejects.length;
+    const o = await F.finishRoll(payloadOf(R.map(r => Object.assign({}, r, { sourcePath: '/Volumes/DAMAGED' })), roll, Object.assign({ eject: true, source: { path: '/Volumes/DAMAGED', name: roll, print: 'same' } }, over || {})),
+      deps(Object.assign({ userData: ud, damage, mounted: async () => true, cardPrint: async () => 'same' }, d || {})));
+    const at = (k) => (o.reports[k] ? fs.readFileSync(o.reports[k], 'utf8') : '');
+    return { o, html: at('rollHtml'), day: at('dayHtml'), csv: parseCsv(at('rollCsv')), note: notes[nN] || {}, ejected: ejects.length > nE, hist: (LH.readEntries(ud).slice(-1)[0] || { rec: {} }).rec };
+  };
+  const text = (x) => x.replace(/<style>[\s\S]*?<\/style>/, '').replace(/<[^>]*>/g, '');
+  const verdict = (x) => (/class="verdict ([a-z]*)">([^<]*)</.exec(x) || []).slice(1).join(' ');
+  const lines = (x) => [...((/<dt>Damage check<\/dt><dd class="lines">([\s\S]*?)<\/dd>/.exec(x) || [])[1] || '').matchAll(/<div>([^<]*)<\/div>/g)].map(m => m[1]);
+  const column = (x) => { const k = x.csv[0].indexOf('damage check'); return Object.fromEntries(x.csv.slice(1).map(c => [c[0], k < 0 ? null : c[k]])); };
+  const HIDDEN = 'The check looks for files that are empty, cut short or never finished. Missing pieces inside a file are not found.';
+
+  const R = await start(10), SAID = { summary: { kind: 'damaged', title: 'whatever the panel says', lead: '' } };
+  let x = await go(R, 'A010', check({ whole: { MOV: 1 }, damaged: [bad(C1, 'end'), bad(C2, 'empty')] }), SAID);
+  ok(x.o.errors.length === 0 && x.o.verified === true, 'verified goes by the copies alone: true with damaged files' + x.o.errors.join(' | '));
+  ok(verdict(x.html) === 'warn 2 files damaged', 'the title of the roll report, on yellow: ' + verdict(x.html));
+  ok(text(x.html).includes('Do not format this card. 2 files are damaged on it; listed below. The copies match the card, so they have the same damage.'), 'its note');
+  ok(x.html.includes('<h2>Damaged files</h2>') && x.html.includes('<th>File</th><th>What is wrong</th>') && /A001C001\.MOV<\/span><\/td><td>the end is missing<\/td>/.test(x.html) && /A001C002\.MOV<\/span><\/td><td>empty file<\/td>/.test(x.html), 'the table of the damaged files');
+  ok(x.html.includes('<h2>What to do with this card</h2>') && (x.html.match(/<li>/g) || []).length === 5 && !x.html.includes('LUMIX'), 'what to do with this card: five steps, no LUMIX without one');
+  ok(lines(x.html).join('|') === ['1 MOV file: only checked for empty or cut short.', HIDDEN].join('|'), 'the row Damage check: ' + lines(x.html).join(' '));
+  ok(x.csv[0].slice(-2).join() === 'skipped,damage check' && x.csv.every(c => c.length === x.csv[0].length), 'the CSV has the column last');
+  ok(JSON.stringify(column(x)) === JSON.stringify({ 'CLIPS/A001.XML': '', [C1]: 'damaged: the end is missing', [C2]: 'damaged: empty file', [C3]: 'only partly checked' }), 'per file: ' + JSON.stringify(column(x)));
+  ok(x.note.title === 'A010: 2 files damaged' && x.note.body === `Do not format this card. 2 copies verified, with the same damage. ${PROJECT}, Shooting Day 1, 2026-12-05.`, 'the notification: ' + x.note.title + ' / ' + x.note.body);
+  ok(!x.ejected && x.o.ejectError === '2 files are damaged; the card stays in.', 'the eject: ' + x.o.ejectError);
+  ok(x.hist.offload.damaged === 2 && x.hist.rclass === 'r-ok', 'the number is in the history line');
+  ok(x.hist.note === '2 files were damaged on the card, see the roll report' && UR.readExisting(main).records.slice(-1)[0].note === x.hist.note, 'the note of the project report: ' + x.hist.note);
+  ok(x.day.includes('<span class="warn">2 FILES DAMAGED</span>') && text(x.day).includes('1 roll with damaged files: A010 (2 files). Do not format that card.'), 'the Day report: the mark and the line on top');
+
+  x = await go(R, 'A011', check({ damaged: [bad(C1, 'beginning')] }), { note: 'Reel of the storm', partialDays: ['2026-12-05'] });
+  ok(verdict(x.html) === 'warn 1 file damaged' && text(x.html).includes('1 file is damaged on it; listed below.') && text(x.html).includes('PARTIAL.') && x.o.ejectError === '1 file is damaged; the card stays in.' && / PARTIAL\.$/.test(x.note.body), 'one file: every line in the singular, PARTIAL stays');
+  ok(x.hist.note === 'Reel of the storm\n1 file was damaged on the card, see the roll report', 'the operator\'s note stays in front');
+  ok(text(x.day).includes('2 rolls with damaged files: A010 (2 files), A011 (1 file). Do not format those cards.') && x.day.includes('>1 FILE DAMAGED<'), 'two rolls in the Day report');
+
+  x = await go(R, 'A012', check({ damaged: [bad(C1, 'open')] }), { summary: { kind: 'copied', title: 'Copied, not verified' } }, { mode: 'normal' });
+  ok(x.o.verified === false && verdict(x.html) === 'warn 1 file damaged' && /Do not format this card\. 2 copies made, not verified\. /.test(x.note.body) && text(x.html).includes('2 copies made, not verified.') && !/copies match|cop(y|ies) verified/.test(x.html + x.note.body), 'copies that were not read back: never "the copies match the card"');
+  x = await go(R.slice(0, 1), 'A012', check({ damaged: [bad(C1, 'open')] }));
+  ok(/ 1 copy verified, with the same damage\./.test(x.note.body) && text(x.html).includes('The copy matches the card, so it has the same damage.') && !x.html.includes('One verified copy'), 'one copy: in the singular');
+  ok(x.html.includes('recording not finished. The camera may repair it.'), 'a clip: the camera may repair it');
+
+  // Files an earlier roll copied, passed over by "Copy only what is new".
+  const st = fs.statSync(path.join(card, C2)), skipKeys = [C2 + '|' + st.size + '|' + Math.floor(st.mtimeMs / 1000)], known = [{ path: C2, kind: 'MOV', what: 'empty', roll: 'A001', dayFolder: DAYF }];
+  const Rk = await start(13, { skipKeys });
+  x = await go(Rk, 'A013', check({ files: 2, known }), null, { skipKeys });
+  ok(verdict(x.html) === 'warn 1 file damaged' && x.note.title === 'A013: 1 file damaged' && x.note.body.startsWith('Do not format this card. 1 file offloaded earlier is damaged and may still be recovered from it. ' + PROJECT) && x.o.ejectError === '1 file is damaged; the card stays in.' && x.hist.offload.damaged === 1, 'passed over: yellow, counted, its own lead: ' + x.note.body);
+  ok(x.html.includes('empty file (offloaded as A001)') && text(x.html).includes('1 file offloaded earlier is damaged and may still be recovered from it.') && !x.html.includes('copies match'), 'in the table with its roll');
+  ok(column(x)[C2] === 'damaged: empty file' && column(x)[C1] === 'only partly checked' && lines(x.html).includes('1 file was already offloaded: not copied again, not checked for damage.'), 'and in the CSV');
+  x = await go(Rk, 'A013', check({ files: 2, damaged: [bad(C1, 'end')], known }), null, { skipKeys });
+  ok(verdict(x.html) === 'warn 2 files damaged' && / 2 copies verified, with the same damage\. /.test(x.note.body), 'with one of its own: all counted, the lead of the copies');
+  x = await go(Rk, 'A013', { off: true, known }, null, { skipKeys });
+  ok(verdict(x.html) === 'warn 1 file damaged' && lines(x.html).join() === 'off in Settings' && column(x)[C2] === 'damaged: empty file' && column(x)[C1] === 'not checked', 'the check is off: known damage is still said');
+  x = await go(Rk, 'A013', check({ files: 2 }), null, { skipKeys });
+  ok(column(x)[C2] === 'not checked' && x.ejected, 'passed over and not known as damaged: not checked');
+
+  // Nothing found, off, no answer, half an answer.
+  x = await go(R, 'A014', { off: true });
+  ok(verdict(x.html) === 'ok Verified' && lines(x.html).join() === 'off in Settings' && column(x)[C1] === 'not checked' && column(x)['CLIPS/A001.XML'] === '' && x.ejected, 'switched off: green, "off in Settings", not checked');
+  const plain = await go(R, 'A014', null);
+  ok(!/Damage|damage/.test(text(plain.html)) && plain.csv[0].slice(-1)[0] === 'skipped' && plain.ejected && plain.note.title === 'A014 verified' && plain.hist.offload.damaged === 0, 'no check: nothing in the report or the CSV');
+  for (const odd of [undefined, 'boom', 7, [], [1]]) { const y = await go(R, 'A014', odd); ok(y.o.errors.length === 0 && y.o.verified && text(y.html).replace(/\d\d:\d\d:\d\d|_\d{6}/g, '') === text(plain.html).replace(/\d\d:\d\d:\d\d|_\d{6}/g, ''), 'an odd answer changes nothing: ' + JSON.stringify(odd)); }
+  for (const odd of [{}, { failed: true }, { damaged: 'x', known: 3, whole: null, left: 'a', failed: true, unknownFiles: [null, 4], sameContent: [1, ['a']], models: {}, readAgain: 'q' }, { damaged: [null, 5, {}, { path: C1 }, { path: C1 }], failed: true, left: 2, files: 3 }]) {
+    const y = await go(R, 'A014', odd);
+    ok(y.o.errors.length === 0 && y.html && y.csv.length > 1 && y.o.verified && (!odd.failed || lines(y.html)[0].startsWith('The damage check did not finish')), 'half an answer: the reports are written, ' + (lines(y.html)[0] || 'no line') + ' ' + verdict(y.html));
+  }
+  x = await go(R, 'A014', check({ files: 512, failed: true, left: 112 }));
+  ok(lines(x.html)[0] === 'The damage check did not finish: 112 of 512 files were not checked.' && verdict(x.html) === 'ok Verified' && x.ejected && column(x)[C1] === 'not checked', 'broken off and nothing found: green, and never more than was checked in the CSV');
+  x = await go(R, 'A014', check({ left: 1, notChecked: [C2] }));
+  ok(lines(x.html)[0] === 'The damage check did not finish: 1 of 3 files was not checked.' && column(x)[C1] === 'only partly checked' && column(x)[C2] === 'not checked', 'with the names of the files left out, the others keep their word');
+  x = await go(R, 'A014', check({ skipped: true, left: 1, damaged: [bad(C1, 'end', { card: 'skipped' })] }));
+  ok(lines(x.html)[0] === 'The damage check was skipped.' && text(x.html).includes('The card was not read again.') && verdict(x.html) === 'warn 1 file damaged', 'skipped: what was found stays');
+  x = await go(R, 'A014', check({ damaged: [bad(C1, 'end', { card: 'gone' })] }));
+  ok(text(x.html).includes('The card is not in, so it was not read again.'), 'the card was gone');
+
+  // The words of the grey lines, and what a camera does in Settings.
+  const words = (o) => lines(RP.rollReportHtml({ project: 'P', roll: 'A001', results: [], verdict: { kind: 'verified', title: 'Verified' }, damage: check(Object.assign({ whole: {} }, o)) })).slice(0, -1).join('|');
+  const says = (o, want) => ok(words(o) === want, want);
+  says({ whole: { CR3: 500, 'MOV in ProRes RAW': 3 } }, '500 CR3 files: only checked for empty or cut short.|3 MOV files in ProRes RAW: only checked for empty or cut short.');
+  says({ start: { R3D: 12, MTS: 1 } }, 'This app cannot check MTS files for damage (1 file).|This app cannot check R3D files for damage (12 files).');
+  says({ noend: { MXF: 3 } }, '3 MXF files do not say where they end, so they were only checked for empty.');
+  says({ noend: { MXF: 1 } }, '1 MXF file does not say where it ends, so it was only checked for empty.');
+  says({ unknown: { MTS: 1 }, unknownFiles: ['A/00012.MTS'] }, '00012.MTS does not begin like an MTS file. Look at it before you format.');
+  says({ unknown: { WAV: 1 }, unknownFiles: ['T.WAV'] }, 'T.WAV does not begin like a WAV file. Look at it before you format.');
+  says({ whole: { JPG: 1 }, unknown: { MTS: 5 }, unknownFiles: ['A/00012.MTS', 'b.MTS', 'c.MTS', 'd.MTS', 'e.MTS'] }, '00012.MTS and 4 more do not begin like MTS files. Look at them before you format.|1 JPG file: only checked for empty or cut short.');
+  says({ sameContent: [['A/P1000010.RW2', 'A/P1000011.RW2']] }, 'P1000010.RW2 and P1000011.RW2 hold the same content. Look at both.');
+  const page = (damage, o) => RP.rollReportHtml(Object.assign({ project: 'P', roll: 'A001', results: [{ success: true, destPath: '/x/A001' }], destinations: [{ role: 'Main' }], states: ['Verified'], verdict: { kind: 'damaged', title: '1 file damaged' }, damage: check(damage) }, o || {}));
+  const lumix = (doc) => /On a LUMIX S1 II: Playback, Video Repair, for MDT of MOV and Apple ProRes \(<a href="https:\/\/eww\.pavc\.panasonic\.co\.jp\/dscoi\/DC-S1M2\/html\/DC-S1M2_DVQP3227_eng\/0128\.html">manual<\/a>\)\./.test(doc);
+  ok(lumix(page({ damaged: [bad('A/P1.MDT', 'open')] })) && lumix(page({ damaged: [bad('A/P1.RW2', 'end')], models: ['DC-S1M2'] })) && !lumix(page({ damaged: [bad('A/P1.RW2', 'end')], models: ['DC-GH5'] })), 'Video Repair of the S1 II, with its link: with an MDT or that camera, and only then');
+  const evil = page({ damaged: [bad('A/<img src=x>&.MOV', '<b>x', { roll: '"><script>' })], unknown: { MTS: 1 }, unknownFiles: ['<i>.MTS'], whole: { '<u>': 1 } });
+  ok(!/<img|<script|<i>|<u>|<b>x/.test(evil) && evil.includes('&lt;img src=x&gt;&amp;.MOV'), 'names from the card are escaped');
+  ok((page({ damaged: Array.from({ length: 205 }, (_, k) => bad('A/' + k + '.MOV', 'end')) }).match(/<td>the end is missing/g) || []).length === 200 && page({ damaged: Array.from({ length: 205 }, (_, k) => bad('A/' + k + '.MOV', 'end')) }).includes('5 more in the CSV report.'), 'a very long table says how many more there are');
+  ok(JSON.stringify(column({ csv: parseCsv(RP.rollCsv({ results: [{ fileList: [{ path: 'PRIVATE/M4ROOT/THMBNL/C1.JPG' }, { path: 'C1.JPG' }] }], destinations: [{ role: 'Main' }], damage: check({ whole: { JPG: 1 }, noend: { JPG: 1 } }) })) })) === JSON.stringify({ 'C1.JPG': 'not checked', 'PRIVATE/M4ROOT/THMBNL/C1.JPG': '' }), 'the small pictures of a camera are not judged, and a kind of which some files were not checked, and no names: none is said to be checked');
+
+  // A roll that failed keeps its title, and names the damaged files besides.
+  const Rb = R.map((r, k) => (k ? Object.assign({}, r, { success: false, errors: 1, failedFiles: [C3], fileList: r.fileList.filter(f => f.path !== C3), errorList: [{ file: C3, error: 'stand-in failure', phase: 'verify' }] }) : r));
+  x = await go(Rb, 'A015', check({ damaged: [bad(C1, 'end')] }), { summary: { kind: 'failed', title: 'Failed' } });
+  ok(verdict(x.html) === 'bad Failed' && x.note.title === 'A015: Failed' && / Do not format this card\.$/.test(x.note.body) && !x.o.verified && !x.ejected && x.hist.offload.damaged === 1, 'a failed roll: title, color and notification as before');
+  ok(text(x.html).includes('1 file is damaged on it; listed below.') && !x.html.includes('copies match') && x.html.indexOf('note bad') < x.html.lastIndexOf('class="note warn"') && x.html.includes('<h2>Damaged files</h2>'), 'the damaged file under the failed one, nothing about the copies');
+  x = await go(Rb, 'A015', check({ damaged: [bad(C1, 'end')] }), SAID);
+  ok(verdict(x.html) === 'bad Failed' && !x.o.verified, 'whatever the panel says');
+  x = await go(R, 'A015', check({ damaged: [bad(C1, 'end', { card: 'whole', copy: 'Backup' })] }), { summary: { kind: 'copied', title: 'Copied, not verified' } }, { mode: 'fast' });
+  ok(verdict(x.html) === 'bad Failed' && x.html.includes('the copy on Backup is damaged, the file on the card is not. Offload the card again.') && !x.html.includes('What to do with this card') && x.hist.offload.damaged === 0, 'only the copy is damaged: failed, and the card is not called damaged');
+
+  // The card gave other data: out of the file list, still a line in the CSV.
+  const Ru = R.map(r => Object.assign({}, r, { success: false, errors: 1, unstableFiles: [C1], fileList: r.fileList.filter(f => f.path !== C1), errorList: [{ file: C1, error: 'source read unstable', phase: 'source', reread: 'other' }] }));
+  for (const damage of [null, check({ readAgain: [C1], damaged: [bad(C1, 'end', { card: 'other' })] })]) {
+    x = await go(Ru, 'A016', damage, { summary: { kind: 'failed', title: 'Failed' } });
+    const row = x.csv.find(c => c[0] === C1) || [];
+    ok(row.slice(4).join() === 'copied,copied,no,the card gave other data' && row[1] === '40000' && x.html.includes('source read unstable') && !x.html.includes('<h2>Damaged files</h2>') && x.hist.offload.damaged === 0, 'the card gave other data: ' + row.join());
+  }
+
+  // The project report: a card with damaged files is not "OK" and not "CLEAN".
+  {
+    const UP = (o) => UR.buildRecords(R.map(r => Object.assign({}, r, (o && o.r) || {})), { roll: 'A020', source: { path: card, name: 'x' }, dests: runDests, damagedOnCard: o && o.n }).newRecs[0];
+    const said = (o) => { const y = UP(o); return y.result + '/' + y.rclass; };
+    ok(said({ n: 3 }) === '3 files damaged/r-suspect' && said({ n: 1 }) === '1 file damaged/r-suspect', 'the result: ' + said({ n: 3 }) + ', ' + said({ n: 1 }));
+    ok(said({ n: 2, r: { skippedFiles: 41, resumed: true, doubleReadCached: true } }) === '2 files damaged · card re-read came from memory · 41 already on drive, not copied · resumed/r-suspect', 'what stood behind OK stays behind it');
+    for (const r of [{ success: false, errors: 2 }, { canceled: true }, { unstableFiles: ['x'] }, { success: false }]) ok(said({ n: 3, r }) === said({ r }) && !/damaged/.test(said({ n: 3, r })), 'a roll with another end keeps its words: ' + said({ r }));
+    const bare = (y) => JSON.stringify(Object.assign({}, y, { date: '' }));
+    ok(said() === 'OK/r-ok' && [0, null, -1, '3', NaN].every(n => bare(UP({ n })) === bare(UP())), 'without a number: OK, the same record');
+    const dir = H.fresh('project-report'), show = () => fs.readFileSync(path.join(dir, 'INGESTO_report.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+    await UR.writeProjectReport(dir, [UP({ n: 3 })]);
+    const first = JSON.stringify(UR.readExisting(dir).records[0]);
+    ok(show().includes('<span class="r-suspect">3 files damaged</span>') && show().includes('<span>SUSPECT</span>') && !show().includes('CLEAN'), 'the page: the result in the look of a suspect card, the tile SUSPECT');
+    await UR.writeProjectReport(dir, [Object.assign(UP(), { n: 'A021' })]);
+    ok(JSON.stringify(UR.readExisting(dir).records[0]) === first && show().includes('>3 files damaged<') && !show().includes('CLEAN'), 'the next roll leaves that record as it was');
+    x = await go(R, 'A020', check({ damaged: [bad(C1, 'end')] }), SAID);
+    const kept = UR.readExisting(main).records.slice(-1)[0];
+    ok(kept.result === '1 file damaged' && kept.rclass === 'r-suspect' && x.hist.rclass === 'r-ok' && x.hist.offload.damaged === 1 && !/A020 \(/.test((/note bad">([\s\S]*?)<\/div>/.exec(x.day) || [])[1] || ''), 'through the finish step; the history keeps the roll as copied well, so the Day report does not call it "not verified"');
+  }
+
+  // Plain warnings are no failed files (offload-report.js counted them).
+  const W = { file: '(card read)', phase: 'warning', error: 'part of this card came from memory' };
+  x = await go(R.map(r => Object.assign({}, r, { errorList: [W] })), 'A017', null);
+  ok(verdict(x.html) === 'ok Verified' && !/failed; listed below|Do not format/.test(x.html) && !x.html.includes('<h2>Failures</h2>') && x.html.includes('<h2>Warnings</h2>') && x.html.includes(W.error), 'a warning alone: no failed file, and it is still in the report');
+  const both = { file: C3, error: 'stand-in failure', phase: 'copy' };
+  x = await go(R.map(r => Object.assign({}, r, { success: false, errors: 1, errorList: [W, both] })), 'A017', null, { summary: { kind: 'failed', title: 'Failed' } });
+  ok(text(x.html).includes('Do not format this card. 1 file failed; listed below.') && (x.html.match(/stand-in failure/g) || []).length === 2, 'one file that failed on both drives is one file, listed for each');
+}
+
 console.log('\nthe CSV of a card with many files');
 {
   const N = 50000;

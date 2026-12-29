@@ -73,7 +73,10 @@ function buildRunRecords(R, base, run){
     const skippedN = r0.skippedFiles||0;
     // A resume: the card was stopped, then completed in the same folder.
     const resumed=rs.some(r=>r.resumed===true);
-    let result='OK'+cached+(skippedN>0?` · ${skippedN} already on drive, not copied`:'')+(resumed?' · resumed':''), rclass='r-ok';
+    // Offload: files the damage check found broken on the card itself. The copies are
+    // fine, the card is not. Only offload-finish.js gives the number, never this window.
+    const damaged=(run && Number.isInteger(run.damagedOnCard) && run.damagedOnCard>0) ? run.damagedOnCard : 0;
+    let result=(damaged?`${damaged} file${damaged>1?'s':''} damaged`:'OK')+cached+(skippedN>0?` · ${skippedN} already on drive, not copied`:'')+(resumed?' · resumed':''), rclass=damaged?'r-suspect':'r-ok';
     if(canceled){ result='canceled'; rclass='r-err'; }
     else if(unstable>0){ result='⚠ suspect card'; rclass='r-suspect'; }
     else if(errors>0||failed>0){ const n=errors||failed; result=`${n} error${n>1?'s':''}`; rclass='r-err'; }

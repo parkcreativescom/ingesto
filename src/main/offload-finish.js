@@ -11,7 +11,8 @@
 //                     main.js started, mode (that run's engine mode: the
 //                     copies count as verified only when it reads them back;
 //                     the renderer's verifyLevel is a label, never trusted
-//                     for this), skipKeys, historyLocal (false: the
+//                     for this), damage (what the damage check found, main's own
+//                     answer too; null without one), skipKeys, historyLocal (false: the
 //                     full window's "keep a history on this computer" is
 //                     off, so the roll is not recorded there), mainRoots (both
 //                     choices for the main drive, for the Day report), appVersion, fontUrl,
@@ -62,7 +63,8 @@ const DAY_RE = /^\d{4}-?\d{2}-?\d{2}$/;
 // Every report this process wrote, so 'open-report' opens nothing else.
 const written = new Set();
 // The rolls of the offloads of several rolls, as finishRoll judged them:
-// runId -> Map(roll -> { roll, dayNo, shootDate, verified, copied, title, okN }).
+// runId -> Map(roll -> { roll, dayNo, shootDate, verified, copied, kind, title, okN,
+// own, known: the paths of its damaged files, of this roll and of earlier ones }).
 // The last few runs only.
 const runs = new Map();
 const RUNS_MAX = 20;
@@ -200,6 +202,8 @@ function copyLine(n, verified) {
   return verified ? c + ' verified.' : c + ', not verified.';
 }
 
+function staysIn(n) { return n + (n === 1 ? ' file is' : ' files are') + ' damaged; the card stays in.'; }
+
 function writeReport(file, content) {
   writeFileAtomic(file, content);
   written.add(path.resolve(file));
@@ -272,21 +276,29 @@ async function finishRoll(payload, deps) {
     });
     const states = R.map(r => destStateOf(r, verifies));
     const allVerified = R.length > 0 && states.every(s => s === 'Verified');
+    // What the damage check found, as main holds it. Damaged files make a roll yellow whose
+    // copies are all there; one that failed or was stopped keeps its own title.
+    const dmg = report.damageOf(D.damage), damagedN = dmg ? dmg.n : 0;
+    const complete = states.length > 0 && states.every(s => s === 'Verified' || s === 'Copied, not verified') && !(dmg && dmg.copies.length);
+    const found = kind === 'damaged' || ((kind === 'verified' || kind === 'copied') && !!dmg && (damagedN > 0 || dmg.copies.length > 0));
     // The renderer's verdict, unless it says verified where main does not.
     const overruled = kind === 'verified' && !allVerified;
-    const verdict = overruled ? { kind: 'copied', title: 'Copied, not verified', lead: '' }
+    const verdict = found && !complete ? { kind: 'failed', title: 'Failed', lead: '' }
+      : found && damagedN ? { kind: 'damaged', title: report.filesDamaged(damagedN), lead: '' }
+      : overruled ? { kind: 'copied', title: 'Copied, not verified', lead: '' }
       : { kind, title: str(summary.title), lead: str(summary.lead) };
     // Main's word on this roll, for the panel's result: the panel's "verified" counts
     // only when the copies were read back (allVerified), for one roll as for several.
     // Set here, where the verdict is made: a step of the reports that throws later
     // must not turn a roll that was read back into one that was not. For an offload
     // of several rolls the same, as judged here, for finishRun, which says the whole
-    // offload once.
-    out.verified = verdict.kind === 'verified' && allVerified;
+    // offload once. It goes by the copies alone: damaged files are copied and verified too.
+    out.verified = allVerified && (verdict.kind === 'verified' || (verdict.kind === 'damaged' && kind !== 'copied'));
     if (runId) {
       const okN = states.filter(s => s === 'Verified' || s === 'Copied, not verified').length;
       runRecord(runId).set(roll, { roll, dayNo, shootDate, verified: out.verified,
-        copied: verdict.kind === 'copied' || out.verified, title: verdict.title || '', okN });
+        copied: verdict.kind === 'copied' || verdict.kind === 'damaged' || out.verified, kind: verdict.kind, title: verdict.title || '', okN,
+        own: dmg ? dmg.own.map(f => f.path) : [], known: dmg ? dmg.known.map(f => f.path) : [] });
     }
     if (!started.length && R.some(r => !r.refused && r.destPath)) {
       err('Reports', 'no report and no history entry were written for ' + roll + ': none of its folders belongs to the offload this app started'
@@ -294,10 +306,13 @@ async function finishRoll(payload, deps) {
     }
 
     // The record of the roll, for the drives' own report and for this computer's history.
-    const recordOf = () => {
+    // The drives' report calls a card with damaged files suspect. The history keeps the roll
+    // as copied well, with the number beside it: projects.js and the Day report go by that.
+    const recordOf = (damagedOnCard) => {
       try {
         return upstream.buildRecords(R, {
-          roll, source, operator: str(p.operator), camera: str(p.camera), note: str(p.note, 2000),
+          roll, source, operator: str(p.operator), camera: str(p.camera), damagedOnCard,
+          note: [str(p.note, 2000), damagedN ? damagedN + (damagedN === 1 ? ' file was' : ' files were') + ' damaged on the card, see the roll report' : ''].filter(Boolean).join('\n'),
           dests: R.map((r, i) => runDests[i] || { path: rootOf(r) || '', name: '' }),
         }).newRecs;
       } catch (e) { err('Project report record', e); return null; }
@@ -309,7 +324,7 @@ async function finishRoll(payload, deps) {
       try {
         const rec = Object.assign({}, newRecs[0]);
         rec.offload = {
-          project, roll, dayFolder: started[0].dayFolder, shootDate, dayNo, cameraLetter, media, partial, split,
+          project, roll, dayFolder: started[0].dayFolder, shootDate, dayNo, cameraLetter, media, partial, split, damaged: damagedN,
           destResults: R.map((r, i) => ({ name: i === 0 ? 'Main' : 'Backup', state: states[i] })),
         };
         current = { ts: endedAt, rec, dests: started.map(d => ({ name: d.name, path: d.root })) };
@@ -323,7 +338,7 @@ async function finishRoll(payload, deps) {
       } catch (e) { err('History', e); }
     };
     // Every drive it was started on has gone: no report, but its line in the history.
-    if (!dests.length && started.length) remember(recordOf());
+    if (!dests.length && started.length) remember(recordOf(0));
 
     if (dests.length) {
       const main = dests[0];
@@ -351,12 +366,12 @@ async function finishRoll(payload, deps) {
           startedAt, endedAt, source, results: R, destinations, states, verifies,
           verdict,
           partial, partialDays: partialDays.length ? partialDays : null, split,
-          skipped, skippedCount, autoStarted: !!p.autoStarted, note: str(p.note, 2000),
+          skipped, skippedCount, damage: D.damage, autoStarted: !!p.autoStarted, note: str(p.note, 2000),
           manifest: isDir(path.join(main.rollDir, 'ascmhl')), hashes, csvName: nm.csv,
         }));
       } catch (e) { err('Roll report', e); }
       try {
-        csv = report.rollCsv({ results: R, destinations, algo, verifies, hashes, skipped });
+        csv = report.rollCsv({ results: R, destinations, algo, verifies, hashes, skipped, damage: D.damage });
       } catch (e) { err('Roll CSV', e); }
       for (const d of dests) {
         try { fs.mkdirSync(d.reportsDir, { recursive: true }); } catch (e) { err('Reports folder on ' + d.root, e); continue; }
@@ -373,7 +388,7 @@ async function finishRoll(payload, deps) {
       // record the history keeps. Before the first PDF: printing takes seconds, the panel
       // says "Verified" already, and with the drive pulled meanwhile only the history has
       // this roll's number and Shooting Day.
-      const newRecs = recordOf();
+      const newRecs = recordOf(damagedN);
       if (newRecs && newRecs.length) {
         for (const d of dests) {
           const w = await upstream.writeProjectReport(d.root, newRecs);
@@ -381,7 +396,7 @@ async function finishRoll(payload, deps) {
           else err('Project report on ' + d.root, w.error);
         }
         // 3. This computer's history.
-        remember(newRecs);
+        remember(damagedN ? recordOf(0) : newRecs);
       }
 
       // 4. The roll report's PDF, printed once from the first HTML written.
@@ -451,17 +466,19 @@ async function finishRoll(payload, deps) {
     if (typeof D.notify === 'function' && R.length) {
       try {
         const okN = states.filter(s => s === 'Verified' || s === 'Copied, not verified').length;
-        const title = kind === 'verified' && allVerified ? roll + ' verified' : roll + ': ' + (verdict.title || 'Finished');
+        const title = verdict.kind === 'verified' && allVerified ? roll + ' verified' : roll + ': ' + (verdict.title || 'Finished');
         const day = [dayNo ? 'Shooting Day ' + dayNo : '', shootDate].filter(Boolean).join(', ');
-        const tail = kind === 'verified' || kind === 'copied' ? copyLine(okN, kind === 'verified' && verifies) : 'Do not format this card.';
-        const body = [project, day].filter(Boolean).join(', ') + '. ' + tail + (partial ? ' PARTIAL.' : '');
+        const where = [project, day].filter(Boolean).join(', ') + '.';
+        const tail = verdict.kind !== 'failed' && (kind === 'verified' || kind === 'copied') ? copyLine(okN, kind === 'verified' && verifies) : 'Do not format this card.';
+        const body = (verdict.kind === 'damaged' && damagedN ? report.damagedLead(dmg, okN, out.verified) + ' ' + where : where + ' ' + tail) + (partial ? ' PARTIAL.' : '');
         out.notified = D.notify({ title, body }) !== false;
       } catch (e) { err('Notification', e); }
     }
 
     // 7. The eject, asked for and only after every copy was read back.
     if (p.eject === true) {
-      if (kind !== 'verified' || !allVerified) out.ejectError = 'Not every copy was verified; the card stays in.';
+      if (verdict.kind === 'damaged') out.ejectError = damagedN ? staysIn(damagedN) : (verdict.title || 'Files are damaged') + '; the card stays in.';
+      else if (verdict.kind !== 'verified' || !allVerified) out.ejectError = 'Not every copy was verified; the card stays in.';
       else if (typeof D.eject === 'function') Object.assign(out, await ejectCard(cardIn(p.source), D));
     }
   } catch (e) { err('Finishing the roll', e); }
@@ -494,26 +511,35 @@ async function finishRun(payload, deps) {
     const okN = rows.reduce((m, r) => Math.min(m, r.rec ? r.rec.okN : 0), Infinity);
     const span = (a, b) => (a === b ? a : a + ' to ' + b);
     let title, tail;
-    if (verified || copied) {
+    const all = (k) => new Set(rows.flatMap(r => (r.rec ? r.rec[k] : [])));
+    const own = all('own'), damaged = new Set([...own, ...all('known')]).size;
+    // Damaged files are the title only when every roll was copied: else what failed or did
+    // not start is, and the roll says so in the list.
+    const hurt = copied && damaged > 0;
+    if (hurt) {
+      title = span(rows[0].roll, rows[n - 1].roll) + ': ' + report.filesDamaged(damaged);
+      tail = own.size ? 'Do not format this card. Damaged files in ' + rows.filter(r => r.rec.own.length).map(r => r.roll).join(', ') + '.' : 'Do not format this card. ' + report.knownLine(damaged);
+    } else if (verified || copied) {
       title = rolls + ' on ' + days + (verified ? ', verified' : ', copied, not verified');
       const dw = rows.map(r => dayWord(r.dayNo)).filter(Boolean);
       tail = span(rows[0].roll, rows[n - 1].roll) + (dw.length ? ', ' + span(dw[0], dw[dw.length - 1]) : '') + '. '
         + copyLine(Number.isFinite(okN) ? okN : 0, verified);
     } else {
       title = nVerified + ' of ' + rolls + ' verified';
-      tail = rows.map(r => r.roll + ' ' + (!r.rec ? 'not started' : r.rec.verified ? 'verified' : (r.rec.title || 'not verified').toLowerCase())).join(', ')
+      tail = rows.map(r => r.roll + ' ' + (!r.rec ? 'not started' : r.rec.verified && r.rec.kind !== 'damaged' ? 'verified' : (r.rec.title || 'not verified').toLowerCase())).join(', ')
         + '. Do not format this card.';
     }
     // Dates left on the card say so, as the notification of one roll does.
     const left = (Array.isArray(p.leftOnCard) ? p.leftOnCard : []).some(d => typeof d === 'string' && DAY_RE.test(d));
-    if (left) tail += ' PARTIAL.';
+    const partial = left ? ' PARTIAL.' : '';
     if (typeof D.notify === 'function') {
-      try { out.notified = D.notify({ title, body: (project ? project + '. ' : '') + tail }) !== false; }
+      try { out.notified = D.notify({ title, body: (hurt ? tail + (project ? ' ' + project + '.' : '') : (project ? project + '. ' : '') + tail) + partial }) !== false; }
       catch (e) { out.errors.push('Notification: ' + msg(e)); }
     }
     // The eject, asked for and only after every copy of every roll was read back.
     if (p.eject === true) {
-      if (!verified) out.ejectError = 'Not every roll was verified; the card stays in.';
+      if (hurt) out.ejectError = staysIn(damaged);
+      else if (!verified) out.ejectError = 'Not every roll was verified; the card stays in.';
       else if (typeof D.eject === 'function') Object.assign(out, await ejectCard(cardIn(p.source), D));
     }
   } catch (e) { out.errors.push('Finishing the offload: ' + msg(e)); }
@@ -585,7 +611,7 @@ function inTurn(last, step) {
 }
 const writingLast = () => writing;
 
-// ctx: { userData() , lastRun() -> { dests, skipKeys, mode } | null, appVersion(),
+// ctx: { userData() , lastRun() -> { dests, skipKeys, mode, damage } | null, appVersion(),
 // openCards() -> the card of every open offload, one entry each }
 function register(ipcMain, ctx) {
   const electron = Object.assign({ printPdf: printPdfElectron, notify: notifyElectron, eject: ejectDiskutil }, ctx.deps || {});
@@ -597,7 +623,7 @@ function register(ipcMain, ctx) {
     const ud = ctx.userData();
     return inTurn(!(payload && payload.runId) || payload.last === true, () => finishRoll(payload, Object.assign({}, electron, {
       inUse: inUse(1),
-      userData: ud, runDests: run.dests || [], skipKeys: run.skipKeys || [], mode: run.mode,
+      userData: ud, runDests: run.dests || [], skipKeys: run.skipKeys || [], mode: run.mode, damage: run.damage || null,
       historyLocal: historyLocalOn(ud), mainRoots: ctx.mainRoots ? ctx.mainRoots() : [],
       appVersion: ctx.appVersion ? ctx.appVersion() : '',
     })));
