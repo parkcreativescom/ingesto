@@ -100,7 +100,7 @@ const file = path.join(userData, LH.FILE_NAME);
   console.log('\nthe window: which history is shown');
   {
     const c = vm.createContext({ S: { dests: [], historyView: 'drives' } });
-    vm.runInContext(['historyViewNow', 'localHistoryRows', 'historyPeriod', 'fmtDay'].map(n => extractFn(REND, n)).join('\n')
+    vm.runInContext(['historyViewNow', 'historyShownRec', 'localHistoryRows', 'historyPeriod', 'fmtDay'].map(n => extractFn(REND, n)).join('\n')
       + '\nglobalThis.T = { historyViewNow, localHistoryRows, historyPeriod, fmtDay };', c);
     const T = c.T;
     ok(T.historyViewNow() === 'computer', 'without a destination there is no drive to read: the computer');
@@ -151,6 +151,54 @@ const file = path.join(userData, LH.FILE_NAME);
     ok(/Nothing has been ingested on this computer yet\./.test(els['sess-list'].innerHTML), 'an empty history says so');
     c.S.historyLocal = false; c.renderSessionLog([]);
     ok(/The history is not kept on this computer\./.test(els['sess-list'].innerHTML), 'and says when it is switched off');
+  }
+
+  console.log('\nthe window: a roll of the panel with files that are damaged on the card');
+  {
+    // Real rolls through start-copy and finishRoll: one record goes to the drive's
+    // report, one to this computer's history. Both views have to say the same.
+    const F = require(path.join(H.ROOT, 'src', 'main', 'offload-finish.js'));
+    const project = 'PROJ', root = path.join(H.fresh('damaged-drive'), project), src = H.card(H.fresh('damaged-card'), { 'DCIM/P1.JPG': 5000, 'DCIM/P2.JPG': 6000, 'DCIM/P3.JPG': 7000 });
+    fs.mkdirSync(root, { recursive: true });
+    await call('history-local-clear');
+    const runDests = [{ path: root, name: project }], st = fs.statSync(path.join(src, 'DCIM/P3.JPG'));
+    const skipKeys = ['DCIM/P3.JPG|' + st.size + '|' + Math.floor(st.mtimeMs / 1000)];
+    const damage = (n) => ({ files: 2, damaged: ['DCIM/P1.JPG', 'DCIM/P2.JPG'].slice(0, n).map(p => ({ path: p, size: 5000, mtime: 1, kind: 'JPEG', what: 'end', card: 'same', copy: 'Main' })), known: [] });
+    const roll = async (no, o) => {
+      const name = 'A00' + no;
+      let R = await call('start-copy', { sources: [{ name: 'CARD', path: src, shootDate: '20261205', dayNo: 1, camLetter: 'A', rollNo: no }], destinations: runDests,
+        options: { mode: o.mode, proAlgo: 'xxh64', folderTemplate: '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}', writeSentinel: false, copyEmpty: true, skipKeys: o.skipKeys || [],
+          offload: { project, roll: name, media: 'camera', damageCheck: false } } });
+      if (o.fail) R = R.map(r => Object.assign({}, r, { success: false, errors: 1, failedFiles: ['DCIM/P1.JPG'], errorList: [{ file: 'DCIM/P1.JPG', error: 'stand-in failure' }] }));
+      return F.finishRoll({ results: R, summary: { kind: o.fail ? 'failed' : 'verified', title: 'x' }, project, roll: name, media: 'camera', dayNo: 1, shootDate: '2026-12-05', operator: 'x', source: { path: src, name: 'CARD' }, eject: false,
+        startedAt: Date.now() - 1000, endedAt: Date.now() + no * 1000 }, { userData, runDests, skipKeys: o.skipKeys || [], mode: o.mode, damage: o.n ? damage(o.n) : null, appVersion: '1', fontUrl: '', notify: () => true });
+    };
+    for (const [i, o] of [{ mode: 'pro', n: 2, skipKeys }, { mode: 'fast', n: 1 }, { mode: 'pro' }, { mode: 'fast' }, { mode: 'pro', n: 1, fail: true }].entries()) {
+      const f = await roll(i + 1, o); if (f.errors.length || !f.historyAdded) ok(false, 'roll ' + (i + 1) + ': ' + f.errors.join(' | '));
+    }
+    const entries = await call('history-local-read'), drive = (await call('report-read', root)).records;
+    ok(entries.length === 5 && drive.length === 5 && entries.map(e => e.rec.rclass + ' ' + e.rec.offload.damaged).join() === 'r-ok 2,r-ok 1,r-ok 0,r-ok 0,r-err 1', 'the computer keeps the copies as fine, with the number beside them: ' + entries.map(e => e.rec.rclass + ' ' + e.rec.offload.damaged).join());
+    const before = JSON.stringify(entries), els = {}, exported = [];
+    const c = vm.createContext({ S: { historyLocal: true, dests: [], historyView: 'computer' }, _sessOpen: new Set(), Date, Number, esc: x => String(x == null ? '' : x), fmtSize: () => '1 GB', fmtSpd: () => '1', fmtReportDur: () => '1 s', mdToHtml: x => x,
+      historyKey: r => r.n, tr: x => x, trf: x => x, showToast: () => {}, askHistoryExport: async (from, to) => ({ from, to: '2999-01-01', html: true, csv: true, json: true }),
+      buildReportHtml: async (a, b, l, r) => { exported.push(r); return ''; }, buildReportCsv: (r) => { exported.push(r); return ''; }, buildReportJson: (a, b, l, r) => { exported.push(r); return ''; },
+      window: { ingesto: { historyLocalRead: async () => entries, historyExport: async () => ({ ok: true, dir: 'x' }) } },
+      document: { getElementById: (id) => (els[id] = els[id] || { innerHTML: '', textContent: '', querySelector: () => null, querySelectorAll: () => [] }) } });
+    vm.runInContext((REND.match(/const isoDay = [^\n]*/) || [''])[0] + '\n' + ['historyViewNow', 'historyShownRec', 'localHistoryRows', 'fmtDay', 'sessKind', 'sessDetails', 'renderSessionLog', 'historyPeriod', 'exportLocalHistory'].map(n => extractFn(REND, n)).join('\n'), c);
+    const lines = (rows) => { c.renderSessionLog(rows); return els['sess-list'].innerHTML.split('<div class="sess-item').slice(1).map(h => [/sess-n">([^<]*)/.exec(h)[1], /data-kind="([^"]*)/.exec(h)[1], /sess-state">([^<]*)/.exec(h)[1],
+      (/>RESULT<\/div><div class="sd-v">([^<]*)/.exec(h) || ['', '-'])[1]].join(' | ')).sort(); };
+    const computer = lines(c.localHistoryRows(entries)), drives = lines(drive.map(r => ({ rec: r, drives: [project], destPath: root })));
+    ok(computer[0] === 'A001 | damaged | SUSPECT | 2 files damaged · 1 already on drive, not copied', 'verified copies of damaged files: ' + computer[0]);
+    ok(computer[1] === 'A002 | damaged | SUSPECT | 1 file damaged', 'copied without a check: ' + computer[1]);
+    ok(computer[2] === 'A003 | verified | VERIFIED | -' && computer[3] === 'A004 | copied | COPIED | -', 'a roll without damage is what it was: ' + computer.slice(2, 4).join(' / '));
+    ok(computer[4] === 'A005 | failed | FAILED | 1 error', 'a failed roll stays failed: ' + computer[4]);
+    ok(computer.join() === drives.join(), 'and the view "Drives" says the same, word for word');
+    await c.exportLocalHistory();
+    const said = (l) => l.map(r => r.n + ' ' + r.rclass + ' ' + r.result).join();
+    ok(exported.length === 3 && exported.every(l => said(l) === said(drive)), 'so do the three files of an export: ' + said(exported[0] || []));
+    ok(JSON.stringify(entries) === before, 'the kept records are not changed by it');
+    const odd = [rec('1'), rec('2', { offload: { roll: 'A001' } }), rec('3', { offload: { damaged: 0 } }), rec('4', { offload: { damaged: 'x' } }), rec('5', { offload: null }), rec('6', { rclass: 'r-suspect', result: '\u26a0 suspect card', offload: { damaged: 1 } })];
+    ok(odd.every(r => c.historyShownRec(r) === r), 'an old record, one of the full window, one without a number: untouched');
   }
 
   console.log('\nthe window: the settings');

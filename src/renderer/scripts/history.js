@@ -71,13 +71,24 @@ function setHistoryView(v){
   S.historyView = v;
   refreshSessionLog();
 }
+// Offload: a roll of the panel with files that are damaged on the card. This
+// computer's record says the copies are fine and keeps the number beside it
+// (rec.offload.damaged); the report on the drives calls the card suspect. The
+// record is shown and exported in the words of that report (buildRunRecords).
+// Any other record, a failed one too, is given back as it is.
+function historyShownRec(rec){
+  const n = rec && rec.offload && rec.offload.damaged;
+  if(!Number.isInteger(n) || n <= 0 || rec.rclass !== 'r-ok') return rec;
+  return Object.assign({}, rec, { rclass: 'r-suspect',
+    result: String(rec.result || 'OK').replace(/^OK/, `${n} file${n>1?'s':''} damaged`) });
+}
 // The entries of the computer's history, as rows of the list. A card whose
 // folder is still on one of its drives can be opened there; one whose drives
 // were erased or unplugged keeps its line and says so.
 function localHistoryRows(entries){
   return (Array.isArray(entries) ? entries : []).map(e => {
     const here = e.dests.filter(d => d.present);
-    return { rec: e.rec, ts: e.ts, local: true,
+    return { rec: historyShownRec(e.rec), ts: e.ts, local: true,
              drives: e.dests.map(d => d.name || d.path),
              gone: here.length === 0,
              destPath: here.length ? here[0].path : '' };
@@ -200,9 +211,11 @@ function renderHistoryChoice(view){
   }
 }
 // How an ingest of the history ended, for its look (data-kind on the line).
-// A copy that nothing read back is "copied", as in the summary.
-function sessKind(rclass, readBack){
-  return rclass==='r-err' ? 'failed' : rclass==='r-suspect' ? 'partial' : readBack ? 'verified' : 'copied';
+// A copy that nothing read back is "copied", as in the summary. Offload: a card
+// that is suspect because of damaged files has the panel's mark for them; both
+// views say so at the start of the result.
+function sessKind(rclass, readBack, result){
+  return rclass==='r-err' ? 'failed' : rclass==='r-suspect' ? (/^\d+ files? damaged/.test(result||'') ? 'damaged' : 'partial') : readBack ? 'verified' : 'copied';
 }
 function renderSessionLog(rows){
   const list=document.getElementById('sess-list');
@@ -255,7 +268,7 @@ function renderSessionLog(rows){
     // user's and never translated; the hint on the box around it is ours.
     const drives=row.drives.length>1?`${row.drives.length} drives`:`<span data-i18n-skip>${esc(row.drives[0]||'')}</span>`;
     const open = _sessOpen.has(historyKey(r));
-    return `<div class="sess-item${open?' open':''}" data-kind="${sessKind(cls, readBack)}"><div class="sess-row" role="button" tabindex="0" data-i="${idx}"
+    return `<div class="sess-item${open?' open':''}" data-kind="${sessKind(cls, readBack, r.result)}"><div class="sess-row" role="button" tabindex="0" data-i="${idx}"
       aria-expanded="${open?'true':'false'}" aria-label="Details of ${esc(r.card||'')}">
       <svg class="sess-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
       <span class="sess-n">${esc(r.n||'')}</span>
@@ -876,7 +889,7 @@ async function exportLocalHistory(){
   if(!choice) return;
   const picked = historyPeriod(entries, choice.from, choice.to);
   if(!picked.length){ showToast('No ingest in this period.', 'info', 5000); return; }
-  const records = picked.map(e => e.rec);
+  const records = picked.map(e => historyShownRec(e.rec));
   const created = new Date(picked[0].ts).toISOString(), now = new Date().toISOString();
   const label = trf('History of this computer, {from} to {to}', { from: fmtDay(new Date(choice.from+'T12:00:00').getTime()), to: fmtDay(new Date(choice.to+'T12:00:00').getTime()) });
   const stem = `INGESTO_history_${choice.from.replace(/-/g,'')}_${choice.to.replace(/-/g,'')}`;

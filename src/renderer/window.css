@@ -431,6 +431,7 @@ input[type="checkbox"]#pro-warn-chk{appearance:none;-webkit-appearance:none;flex
 [data-kind="verified"]{--fill:var(--ok);--on-fill:var(--night);--glyph:var(--g-check);}
 [data-kind="partial"]{--fill:var(--warn);--on-fill:var(--night);--glyph:var(--g-half);}
 [data-kind="copied"]{--fill:var(--warn);--on-fill:var(--night);--glyph:var(--g-open);}
+[data-kind="damaged"]{--fill:var(--warn);--on-fill:var(--night);--glyph:var(--g-bang);}
 [data-kind="failed"]{--fill:var(--bad);--on-fill:var(--night);--glyph:var(--g-cross);}
 [data-kind="stopped"]{--fill:var(--bad);--on-fill:var(--night);--glyph:var(--g-stop);}
 /* the head of a window that says how it ended, or that it did not start */
