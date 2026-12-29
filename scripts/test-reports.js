@@ -361,6 +361,52 @@ console.log('\na drive that goes away during the copy, and the other choice for 
   ok(PROJECT !== PROJECT.toLowerCase() && ['A005', 'A006', 'A007', 'C001'].every(x => spelt.includes('<b>' + x + '</b>')), 'the project in capitals on one drive and not on the other: one day, the rolls of both, the full window\'s too');
 }
 
+console.log('\nMD5 beside xxHash64');
+{
+  // Manifests as the engine writes them, with <md5> in front of <xxh64> (the schema's order).
+  const md5of = (rel) => crypto.createHash('md5').update(fs.readFileSync(path.join(card, rel))).digest('hex');
+  const addMd5 = (rollDir, which) => {
+    const dir = path.join(rollDir, 'ascmhl'), f = path.join(dir, fs.readdirSync(dir).filter(n => n.endsWith('.mhl')).sort().pop());
+    let n = 0;
+    const xml = fs.readFileSync(f, 'utf8').replace(/(<path\b[^>]*>)([^<]*)(<\/path>\s*)(<xxh64 )/g, (all, a, rel, b, c) => (which(rel) ? (n++, a + rel + b + `<md5 action="original" hashdate="2026-12-05T14:00:00Z">${md5of(rel)}</md5>\n      ` + c) : all));
+    fs.writeFileSync(f, xml); return n;
+  };
+  const ud = H.fresh('userdata-md5'), D = () => deps({ userData: ud });
+  const folder = (roll) => path.join(main, DAYF, 'Camera_Media', 'A_CAM', roll);
+  const row = (o) => (/<dt>Checksum<\/dt><dd>([^<]*)<\/dd>/.exec(fs.readFileSync(o.reports.rollHtml, 'utf8')) || [])[1];
+  const csvOf = (o) => parseCsv(fs.readFileSync(o.reports.rollCsv, 'utf8'));
+  const states = (rows, at) => rows.slice(1).every(c => c[at] === 'verified' && c[at + 1] === 'verified' && c[at + 2] === 'no');
+
+  const R7 = await start(7), old = await F.finishRoll(payloadOf(R7, 'A007'), D()), was = csvOf(old);
+  ok(was[0].join() === 'path,size,modified,xxHash64BE,Main state,Backup state,skipped' && row(old) === 'xxHash64BE' && states(was, 4), 'a roll with xxHash64 only: the CSV and the row Checksum as before (' + row(old) + ')');
+  ok([...RP.manifestHashes(folder('A007')).values()].every(x => x.algo === 'xxh64' && /^[0-9a-f]{16}$/.test(x.hash) && x.md5 === ''), 'and its manifest reads as before');
+
+  const st = fs.statSync(path.join(card, 'CLIPS/A001C002.MOV')), skipKeys = ['CLIPS/A001C002.MOV|' + st.size + '|' + Math.floor(st.mtimeMs / 1000)];
+  const R8 = await start(8, { skipKeys }), n = addMd5(folder('A008'), () => true);
+  const both = await F.finishRoll(payloadOf(R8, 'A008'), deps({ userData: ud, skipKeys })), rows = csvOf(both), done = rows.filter(c => c[7] === 'no');
+  ok(rows[0].join() === 'path,size,modified,xxHash64BE,MD5,Main state,Backup state,skipped', 'a roll with both: ' + rows[0].join());
+  const xx = await Promise.all(done.map(c => xxh64(path.join(card, c[0]))));
+  ok(n === 3 && done.length === 3 && done.every((c, i) => c[3] === xx[i] && c[4] === md5of(c[0])), 'each hash under its own name, both worked out here from the card');
+  ok(rows.every(c => c.length === 8) && done.every(c => c[5] === 'verified' && c[6] === 'verified') && rows.filter(c => c[7] === 'yes').map(c => c.slice(3).join()).join(';') === ',,already offloaded,already offloaded,yes', 'the states stay under their names, and a skipped file has neither hash');
+  ok(row(both) === 'xxHash64BE and MD5', 'the row Checksum: ' + row(both));
+
+  const R9 = await start(9); addMd5(folder('A009'), (rel) => rel !== 'CLIPS/A001C003.MOV');
+  const some = await F.finishRoll(payloadOf(R9, 'A009'), D()), part = csvOf(some);
+  ok(part.find(c => c[0] === 'CLIPS/A001C003.MOV')[4] === '' && part.slice(1).filter(c => c[4]).length === 3 && states(part, 5) && row(some) === 'xxHash64BE and MD5 (MD5 for 3 of 4 files)', 'one file without its MD5: an empty cell, and the report says it (' + row(some) + ')');
+
+  const day = fs.readFileSync(some.reports.dayHtml, 'utf8');
+  ok(!old.errors.concat(both.errors, some.errors).length && ['A007', 'A008', 'A009'].every(x => day.includes('<b>' + x + '</b>')) && !/not verified/.test(day), 'a Day with old and new rolls: the Day report lists them all as verified');
+  ok(!tree(main).split('\n').some(f => /\.md5:/.test(f)), 'no .md5 list anywhere');
+
+  // By name, in either order; a manifest with MD5 alone has it as its one hash.
+  const lone = H.fresh('md5-order'), hx = '0123456789abcdef', m5 = 'd41d8cd98f00b204e9800998ecf8427e';
+  fs.mkdirSync(path.join(lone, 'ascmhl'));
+  const file = (rel, inner) => `<hash><path size="5" lastmodificationdate="x">${rel}</path>${inner}</hash>`, X = `<xxh64 action="original">${hx}</xxh64>`, M = `<md5 action="original">${m5}</md5>`;
+  fs.writeFileSync(path.join(lone, 'ascmhl', '0001_a.mhl'), '<hashes>' + file('a &amp; b', M + X) + file('b', X + M) + file('c', M) + file('d', X) + '</hashes>');
+  const got = RP.manifestHashes(lone), say = (k) => { const x = got.get(k); return x && [x.algo, x.hash, x.md5, x.size].join(); };
+  ok(say('a & b') === ['xxh64', hx, m5, 5].join() && say('b') === say('a & b') && say('c') === ['md5', m5, '', 5].join() && say('d') === ['xxh64', hx, '', 5].join(), 'the hashes of a file are read by name, never by place');
+}
+
 console.log('\nthe CSV of a card with many files');
 {
   const N = 50000;

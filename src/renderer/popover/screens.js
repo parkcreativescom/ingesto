@@ -477,6 +477,7 @@ function renderSettings() {
     row.appendChild(t);
     box.appendChild(row);
   }
+  $('st-md5').checked = md5On(p);
   $('st-auto-open').checked = !!p.autoOpen;
   $('st-auto-start').checked = !!p.autoStart;
   $('st-eject').checked = !!p.ejectAfterVerified;

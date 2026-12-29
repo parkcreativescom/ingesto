@@ -116,6 +116,10 @@ console.log('\nthe start payload');
   const lv = (k) => L('startPayload')(setup(), Object.assign({}, PREFS, { verifyLevel: k }), {}).options;
   ok(lv('verify').mode === 'pro' && lv('verify').proDoubleRead === false && lv('verify').ascMhl === true, 'Verify copies: PRO without the re-read');
   ok(lv('size').mode === 'normal' && lv('size').ascMhl === false && lv('fast').mode === 'fast' && lv('fast').ascMhl === false, 'size check and copy only: no manifest');
+  const md5 = (o) => { const x = L('startPayload')(setup(), Object.assign({}, PREFS, o), {}).options; return x.extraHash + ' ' + x.proAlgo + ' ' + x.cksumList; };
+  ok(md5({ alsoMd5: true }) === 'md5 xxh64 false' && md5({}) === 'md5 xxh64 false', 'Also write MD5: asked for beside xxHash64, which stays the one compared, and no .md5 list');
+  ok(!('extraHash' in L('startPayload')(setup(), Object.assign({}, PREFS, { alsoMd5: false }), {}).options), 'switched off: not asked for');
+  ok(/id="st-verify"[^\n]*\n\s*<\/div>\s*<div class="field">\s*<label class="check"><input id="st-md5" type="checkbox" aria-describedby="st-md5-hint"><span>Also write MD5<\/span><\/label>\s*<div id="st-md5-hint" class="hint indent">[^<]*The two levels without verification write no MD5\.<\/div>\s*<\/div>/.test(html), 'in Settings a field of its own behind Verification, and its hint says where no MD5 is written');
   const one = L('startPayload')(setup(), Object.assign({}, PREFS, { backupRoot: '' }), {});
   ok(one.destinations.length === 1, 'no backup set: one destination');
 }

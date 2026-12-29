@@ -187,5 +187,19 @@ console.log('\nexport: only the categories switched on, and they come back the s
   ok(B.S.mode === 'fast' && B.S.counterWidth === 2, 'imported elsewhere, they give the same settings');
 }
 
+console.log('\nthe panel\'s own file (offload-prefs.json): Also write MD5');
+{
+  const os = require('os'), prefs = require('../src/main/offload-prefs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'offload-prefs-')), file = path.join(dir, 'offload-prefs.json');
+  const put = (o) => { fs.writeFileSync(file, JSON.stringify(o)); return prefs.load(dir).alsoMd5; };
+  ok(prefs.load(dir).alsoMd5 === true, 'no file yet: on');
+  ok(put({ verifyLevel: 'verify', autoOpen: false }) === true && prefs.load(dir).verifyLevel === 'verify' && prefs.load(dir).autoOpen === false, 'a file from before, without the key: on, and the rest of it is kept');
+  ok(put({ alsoMd5: 'no' }) === true && put({ alsoMd5: null }) === true, 'a value of another kind: on');
+  ok(put({ alsoMd5: false }) === false, 'switched off: off');
+  ok(prefs.save(dir, { operator: 'bp' }).alsoMd5 === false && JSON.parse(fs.readFileSync(file, 'utf8')).alsoMd5 === false, 'another setting saved: it stays off');
+  ok(prefs.save(dir, { alsoMd5: true }).alsoMd5 === true && prefs.load(dir).alsoMd5 === true, 'and on again');
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

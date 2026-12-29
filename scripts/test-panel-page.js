@@ -878,6 +878,23 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
     ok(fins.length === 4 && runs.length === 2 && fins.concat(runs).every(p => p.eject === false), 'the eject is never asked for');
   }
 
+  console.log('\nAlso write MD5: the switch in Settings');
+  {
+    // Main's answer from before the switch has no such key: on.
+    const page = await withSetup({ card: CAM, api: { startCopy: async () => [OK_RESULT(), OK_RESULT()], offloadFinish: async () => ANSWER() } });
+    const P = page.get('P'), box = page.el('st-md5'), asks = () => page.calledWith('startCopy').map(c => c.args[0].options.extraHash || 'none').join();
+    const press = async (on) => { page.fire('#btn-settings', 'click'); page.fire('#st-md5', 'change', { checked: on }); await page.settle(20); };
+    page.fire('#btn-settings', 'click'); ok(box.checked === true, 'on in Settings when nothing was set'); page.fire('#btn-back', 'click'); await page.settle(50);
+    await press(false);
+    ok(P.prefs.alsoMd5 === false && box.checked === false && JSON.stringify(page.calledWith('offloadPrefsSave').map(c => c.args[0])) === '[{"alsoMd5":false}]', 'switched off: kept as alsoMd5, alone');
+    page.fire('#btn-back', 'click'); await page.settle(50); page.fire('#su-go', 'click'); await page.settle(250);
+    ok(asks() === 'none', 'an offload now asks the engine for no MD5');
+    await press(true); page.fire('#btn-back', 'click'); await page.settle(50);
+    page.fire('#dn-done', 'click'); page.events.onCardGone(CAM.path); page.events.onCardInserted(CAM); await page.settle(250); await pickLast(page);
+    page.fire('#su-go', 'click'); await page.settle(250);
+    ok(asks() === 'none,md5', 'switched on again: the next one asks for it');
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

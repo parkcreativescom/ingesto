@@ -110,6 +110,8 @@ function mergeFinish(before, fin) {
   if ((before && before.ejected) || out.ejected) { out.ejected = true; out.ejectError = null; }
   return out;
 }
+// "Also write MD5" in Settings: on unless it was switched off.
+function md5On(prefs) { return !prefs || prefs.alsoMd5 !== false; }
 function levelLabel(prefs) { return (VERIFY_LEVELS.find(l => l.key === levelOf(prefs)) || VERIFY_LEVELS[0]).label; }
 
 // ── What the setup shows ────────────────────────────────────────────────────
@@ -422,6 +424,8 @@ function startPayload(su, prefs, extra) {
       appName: 'Offload', appVersion: x.appVersion || '', autoStarted: !!x.autoStarted,
     },
   };
+  // Beside xxHash64, never instead of it. The engine leaves it out at a level that does not read back.
+  if (md5On(prefs)) options.extraHash = 'md5';
   if (filtered) options.dayFilter = { days: su.ticked.slice(), rolloverHour: readHour(su, prefs) };
   if (su.onlyNew && Array.isArray(x.skipKeys) && x.skipKeys.length) options.skipKeys = x.skipKeys.slice();
   return { sources: [src], destinations, options };

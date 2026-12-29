@@ -841,6 +841,7 @@ bind('#st-backup-rm', 'click', () => { P.pickRefused = ''; savePrefs({ backupRoo
 bind('#st-verify', 'change', (e) => { if (e.target && e.target.name === 'verify') savePrefs({ verifyLevel: e.target.value }); });
 bind('#st-auto-open', 'change', function () { savePrefs({ autoOpen: this.checked }); });
 bind('#st-auto-start', 'change', function () { savePrefs({ autoStart: this.checked }); });
+bind('#st-md5', 'change', function () { savePrefs({ alsoMd5: this.checked }); });
 bind('#st-eject', 'change', function () { savePrefs({ ejectAfterVerified: this.checked }); });
 bind('#st-login', 'change', async function () { P.loginItem = await API.setLoginItem(this.checked).catch(() => P.loginItem); renderSettings(); });
 bind('#st-operator', 'change', function () { savePrefs({ operator: this.value.trim() }); });

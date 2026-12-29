@@ -10,8 +10,8 @@
 //                      each destination, skipped
 //   dayReportHtml(d)   every roll of the day from the history of this computer,
 //                      totals per camera and per destination, copies per roll
-//   manifestHashes(rollFolder) -> Map(rel -> { hash, size })   from the roll's
-//                      newest ASC MHL generation
+//   manifestHashes(rollFolder) -> Map(rel -> { hash, algo, md5, size })   from the
+//                      roll's newest ASC MHL generation
 //   names(roll, when) / dayNames(dayFolder)
 //   dayFolderOf(relFolder) -> '20261206_Day03' | ''
 //
@@ -59,7 +59,11 @@ function dayFolderOf(relFolder) {
 function names(roll, when) { const s = fileStamp(when); return { html: `${roll}_${s}.html`, pdf: `${roll}_${s}.pdf`, csv: `${roll}_${s}.csv` }; }
 function dayNames(dayFolder) { return { html: `${dayFolder}_report.html`, pdf: `${dayFolder}_report.pdf` }; }
 
-// The newest generation of the roll's ASC MHL history: rel -> { hash, size }.
+// The newest generation of the roll's ASC MHL history: rel -> { hash, algo, md5, size }.
+// A file can have two hashes there, MD5 in front of xxHash64 (the schema's order), so they
+// are read by name: hash is the one the copies were compared with, md5 the one written
+// beside it ('' when there is none).
+const COMPARED = ['xxh64', 'xxh128', 'xxh3', 'md5'];
 function manifestHashes(rollFolder) {
   const out = new Map();
   const dir = path.join(rollFolder, 'ascmhl');
@@ -69,13 +73,24 @@ function manifestHashes(rollFolder) {
   let xml;
   try { const fp = path.join(dir, files[files.length - 1]); if (fs.statSync(fp).size > 256 * 1024 * 1024) return out; xml = fs.readFileSync(fp, 'utf8'); } catch (_) { return out; }
   const un = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
-  const re = /<hash>\s*<path\b([^>]*)>([\s\S]*?)<\/path>\s*<(xxh64|xxh128|md5|xxh3)\b[^>]*>([\s\S]*?)<\/\3>/g;
+  const re = /<hash>\s*<path\b([^>]*)>([\s\S]*?)<\/path>([\s\S]*?)<\/hash>/g;
   let m;
   while ((m = re.exec(xml))) {
     const size = (/size="(\d+)"/.exec(m[1]) || [])[1];
-    out.set(un(m[2].trim()), { hash: m[4].trim(), size: size ? Number(size) : null, algo: m[3] });
+    const by = {};
+    for (const x of m[3].matchAll(/<(xxh64|xxh128|md5|xxh3)\b[^>]*>([^<]*)<\/\1>/g)) by[x[1]] = x[2].trim();
+    const algo = COMPARED.find(k => by[k]);
+    if (algo) out.set(un(m[2].trim()), { hash: by[algo], algo, md5: algo === 'md5' ? '' : by.md5 || '', size: size ? Number(size) : null });
   }
   return out;
+}
+
+// The files that have an MD5 beside the hash they were compared with.
+function md5Count(hashes) { let n = 0; for (const x of (hashes || new Map()).values()) if (x.md5) n++; return n; }
+// The row Checksum. A file whose MD5 could not be made is counted, never hidden.
+function checksumText(d) {
+  const name = ALGO[d.algo] || d.algo || '-', n = md5Count(d.hashes), all = n ? d.hashes.size : 0;
+  return !n ? name : name + ' and MD5' + (n < all ? ' (MD5 for ' + n + ' of ' + all + ' files)' : '');
 }
 
 // ── Shared page frame: print first (A4, 1 inch margins), readable on screen ──
@@ -148,7 +163,7 @@ function destState(r, d, i) {
 // after a read-back), verifies (the run's mode reads the copies back),
 // verdict: { kind, title, lead }, partial, partialDays, split ({ rolls: [{ day,
 // roll }], leftOnCard: [day] } for a sound card split by date), skipped,
-// skippedCount, autoStarted, note, manifest, csvName, fontUrl }
+// skippedCount, autoStarted, note, manifest, hashes (manifestHashes), csvName, fontUrl }
 function rollReportHtml(d) {
   const R = d.results || [];
   const r0 = R[0] || {};
@@ -196,7 +211,7 @@ ${notes.join('\n')}
 <dt>Started</dt><dd>${h(stamp(d.startedAt))}${d.autoStarted ? ' (started automatically)' : ''}</dd>
 <dt>Finished</dt><dd>${h(stamp(d.endedAt))}, ${h(dur((d.endedAt || 0) - (d.startedAt || 0)))}, ${h(bytes(size / secs))}/s on average</dd>
 <dt>Verification</dt><dd>${h(d.verifyLabel)}</dd>
-<dt>Checksum</dt><dd>${h(ALGO[d.algo] || d.algo || '-')}</dd>
+<dt>Checksum</dt><dd>${h(checksumText(d))}</dd>
 <dt>Manifest</dt><dd>${d.manifest ? 'ASC MHL, ascmhl folder at the root of the roll' : 'None (not verified)'}</dd>
 <dt>Operator</dt><dd>${h([d.operator, d.role].filter(Boolean).join(', '))}</dd>
 ${d.note ? `<dt>Note</dt><dd>${h(d.note)}</dd>` : ''}
@@ -210,7 +225,8 @@ ${fails.length ? `<h2>Failures</h2><table><thead><tr><th>Destination</th><th>Fil
   return page(`${d.roll} ${d.project} report`, body, d.fontUrl);
 }
 
-// One line per file. Hashes from the roll's manifest on the main destination.
+// One line per file. Hashes from the roll's manifest on the main destination; the column
+// MD5 is there only when the roll has one.
 function csvCell(v) { const s = String(v == null ? '' : v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 // A file is 'verified' on a destination only when the run's mode read the
 // copies back (d.verifies === true); otherwise 'copied'.
@@ -219,7 +235,8 @@ function rollCsv(d) {
   const roles = (d.destinations || []).map((x, i) => x.role || (i ? 'Backup' : 'Main'));
   const hashes = d.hashes || new Map();
   const algoName = ALGO[d.algo] || d.algo || 'hash';
-  const head = ['path', 'size', 'modified', algoName].concat(roles.map(r => r + ' state')).concat(['skipped']);
+  const md5 = md5Count(hashes) > 0;
+  const head = ['path', 'size', 'modified', algoName].concat(md5 ? ['MD5'] : []).concat(roles.map(r => r + ' state')).concat(['skipped']);
   const rows = [head.map(csvCell).join(',')];
   const failed = R.map(r => new Set((r.failedFiles || []).map(String)));
   const seen = new Set();
@@ -232,14 +249,14 @@ function rollCsv(d) {
   for (const f of all) {
     const hh = hashes.get(f.path);
     const mt = Number.isFinite(f.mtime) && f.mtime ? new Date(f.mtime * 1000).toISOString() : '';
-    rows.push([f.path, f.size, mt, hh ? hh.hash : ''].concat(R.map((r, i) => failed[i].has(f.path) ? 'failed'
+    rows.push([f.path, f.size, mt, hh ? hh.hash : ''].concat(md5 ? [hh ? hh.md5 : ''] : []).concat(R.map((r, i) => failed[i].has(f.path) ? 'failed'
       : listed[i].has(f.path) ? (verified ? 'verified' : 'copied') : 'missing')).concat(['no']).map(csvCell).join(','));
   }
   // A skipped file: a path, or { path, size, mtime (seconds) } from the run's skip keys.
   for (const x of (d.skipped || [])) {
     const f = typeof x === 'string' ? { path: x, size: '', mtime: null } : x;
     const mt = Number.isFinite(f.mtime) && f.mtime ? new Date(f.mtime * 1000).toISOString() : '';
-    rows.push([f.path, f.size, mt, ''].concat(R.map(() => 'already offloaded')).concat(['yes']).map(csvCell).join(','));
+    rows.push([f.path, f.size, mt, ''].concat(md5 ? [''] : []).concat(R.map(() => 'already offloaded')).concat(['yes']).map(csvCell).join(','));
   }
   return rows.join('\n') + '\n';
 }

@@ -345,17 +345,18 @@ async function finishRoll(payload, deps) {
 
       // 1. The roll report, HTML and CSV, the same bytes on every destination.
       let html = null, csv = null;
+      const hashes = report.manifestHashes(main.rollDir);
       try {
         html = report.rollReportHtml(Object.assign({}, common, {
           startedAt, endedAt, source, results: R, destinations, states, verifies,
           verdict,
           partial, partialDays: partialDays.length ? partialDays : null, split,
           skipped, skippedCount, autoStarted: !!p.autoStarted, note: str(p.note, 2000),
-          manifest: isDir(path.join(main.rollDir, 'ascmhl')), csvName: nm.csv,
+          manifest: isDir(path.join(main.rollDir, 'ascmhl')), hashes, csvName: nm.csv,
         }));
       } catch (e) { err('Roll report', e); }
       try {
-        csv = report.rollCsv({ results: R, destinations, algo, verifies, hashes: report.manifestHashes(main.rollDir), skipped });
+        csv = report.rollCsv({ results: R, destinations, algo, verifies, hashes, skipped });
       } catch (e) { err('Roll CSV', e); }
       for (const d of dests) {
         try { fs.mkdirSync(d.reportsDir, { recursive: true }); } catch (e) { err('Reports folder on ' + d.root, e); continue; }
