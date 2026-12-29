@@ -12,6 +12,7 @@
 //                    when the panel opens
 //   stop()           ends the poll
 //   current()        the cards mounted now
+//   ownDrives()      the volumes left out of them because `ours` said so
 //   isCard(volume)   the rule, exported for the tests
 //
 // Read-only: a card is looked at with readdir and stat, nothing else.
@@ -59,11 +60,15 @@ function isSlotCard(v) {
 // Whether a volume holds one of the destinations (the project drives of the
 // prefs): such a drive is never a card, whatever its folders look like while an
 // offload is being copied onto it. roots: the configured root folders.
+// Compared as samePath in main-drive.js does: macOS finds "Raid" on the drive "RAID", and
+// an accent in either of its two forms.
+const bare = (p) => String(p || '').replace(/\/+$/, '');
+const plain = (p) => bare(p).normalize('NFC').toLowerCase();
 function holdsDestination(volPath, roots) {
-  const v = String(volPath || '').replace(/\/+$/, '');
+  const v = plain(volPath);
   if (!v) return false;
   return (roots || []).some(r => {
-    const x = String(r || '').replace(/\/+$/, '');
+    const x = plain(r);
     return !!x && (x === v || x.startsWith(v + '/'));
   });
 }
@@ -94,19 +99,23 @@ function removableFrom(info) {
   return null;
 }
 // Puts `removable` on the volumes that need it: only those whose sound-only answer
-// is the unnamed "Audio recorder" and that are not on the SD protocol (the others
-// are cards or not by what they are). ask(path) -> Promise<true|false|null>,
+// is the unnamed "Audio recorder", and those with a camera at the place of a folder of
+// the settings (roots), where a drive with footage on it must be told from a card; also as
+// "RAID 1", the name macOS gives the drive beside a folder left behind at its place. Not on
+// the SD protocol: that is a card. ask(path) -> Promise<true|false|null>,
 // asynchronous with its own deadline: this runs while a copy may be running.
-async function markRemovable(vols, ask) {
+async function markRemovable(vols, ask, roots) {
   return Promise.all((vols || []).map(async (v) => {
-    if (!v || !unnamedRecorder(v.camera) || v.fsType === 'sdcard') return v;
+    if (!v || !v.camera || v.fsType === 'sdcard' || !(unnamedRecorder(v.camera) || holdsDestination(v.path, roots) || holdsDestination(bare(v.path).replace(/ 1$/, ''), roots))) return v;
     let r = null;
     try { r = await ask(v.path); } catch (_) { r = null; }
-    return typeof r === 'boolean' ? Object.assign({}, v, { removable: r }) : v;
+    if (typeof r === 'boolean') return Object.assign({}, v, { removable: r });
+    // No answer in time, as from a drive that is spinning up: null, so that nothing takes it
+    // for a card for sure (isSureCard). An unnamed recorder on USB is offered all the same.
+    return unnamedRecorder(v.camera) ? v : Object.assign({}, v, { removable: null });
   }));
 }
 
-const bare = (p) => String(p || '').replace(/\/+$/, '');
 // The sign that a volume whose top level is a configured folder is that drive, and not
 // a card mounted under its name: a project folder of this app on it. names: the
 // projects to look for.
@@ -147,7 +156,7 @@ function folderOnCard(root, o) {
 function dropDestinationSound(vols, roots, exists, projects) {
   const ex = exists || fs.existsSync;
   const list = (roots || []).filter(r => r);
-  const isThere = (r, vp) => (bare(r) === bare(vp) ? hasProject(r, projects, ex) : ex(r));
+  const isThere = (r, vp) => (plain(r) === plain(vp) ? hasProject(r, projects, ex) : ex(r));
   if (!list.length) return vols;
   // Only a volume that has the sound answer is asked (it was just read, so it
   // answers), and only for the folders under its path: a drive that has gone to
@@ -167,7 +176,7 @@ function dropDestinationSound(vols, roots, exists, projects) {
 // drives the offloads go to, and `removable` on the volumes that need it.
 async function watchedVolumes(o) {
   const vols = dropDestinationSound(await o.getVolumes(), o.roots, o.exists, o.projects);
-  return markRemovable(vols, o.ask);
+  return markRemovable(vols, o.ask, o.roots);
 }
 
 function isCard(v) {
@@ -179,19 +188,22 @@ function isCard(v) {
 }
 
 // A volume of the list that is a card whatever its folders are called: on the SD protocol,
-// or a camera or a recorder was recognised on it. The others only look like one.
-function isSureCard(v) { return v.fsType === 'sdcard' || (!!v.camera && !unnamedRecorder(v.camera)); }
+// or a camera or a recorder was recognised on one that can be a card. The others only look
+// like one: a drive with a roll folder or a DCIM copied onto it names a camera too. Nor is
+// one sure that was asked whether it is removable and gave no answer (null).
+function isSureCard(v) { return v.fsType === 'sdcard' || (!!v.camera && !unnamedRecorder(v.camera) && v.removable !== null && canBeCard(v)); }
 // One that only looks like a card and is a drive the offloads go to: a configured folder is
 // on it now, or is its top level with a project of this app on it. The panel does not open
 // for it.
 function isOurDrive(v, roots) {
-  return !isSureCard(v) && (roots || []).some(r => holdsDestination(v.path, [r]) && (bare(r) === bare(v.path) ? holdsOurProject(r) : fs.existsSync(r)));
+  return !isSureCard(v) && (roots || []).some(r => holdsDestination(v.path, [r]) && (plain(r) === plain(v.path) ? holdsOurProject(r) : fs.existsSync(r)));
 }
 
 const DEFAULTS = { getVolumes: async () => [], onCard: () => {}, onGone: () => {}, onScan: () => {}, enrich: null, ours: null,
   pollMs: POLL_MS, probeMs: PROBE_MS, listMounts: process.platform === 'darwin' ? volumesNames : null };
 let opts = Object.assign({}, DEFAULTS);
 let known = new Map();      // path -> volume, cards only
+let own = [];               // what `ours` left out at the last scan
 let baseline = false;
 let running = null, again = false;
 let pollTimer = null, polling = false, lastNames = null, pollGen = 0;
@@ -199,7 +211,7 @@ let pollTimer = null, polling = false, lastNames = null, pollGen = 0;
 async function start(o) {
   stop();
   opts = Object.assign({}, DEFAULTS, o || {});
-  known = new Map(); baseline = false; lastNames = null;
+  known = new Map(); own = []; baseline = false; lastNames = null;
   await refresh();
   lastNames = await mountNames();
   const ms = Number(opts.pollMs) > 0 ? Number(opts.pollMs) : POLL_MS;
@@ -252,18 +264,18 @@ async function poll() {
 async function scan() {
   let vols = [];
   try { vols = await opts.getVolumes(); } catch (_) { return; }
-  const next = new Map();
+  const next = new Map(), mine = [];
   for (const v of (Array.isArray(vols) ? vols : [])) {
     if (!isCard(v)) continue;
     // A card in the built-in slot skipped the camera detection (system
     // volumes do); the caller may fill it in.
     let card = v;
     if (opts.enrich) { try { card = opts.enrich(v) || v; } catch (_) {} }
-    if (opts.ours && opts.ours(card)) continue;
+    if (opts.ours && opts.ours(card)) { mine.push(card); continue; }
     next.set(card.path, card);
   }
   const prev = known;
-  known = next;
+  known = next; own = mine;
   if (!baseline) { baseline = true; return; }
   for (const [p, v] of next) if (!prev.has(p)) { try { opts.onCard(v); } catch (_) {} }
   for (const p of prev.keys()) if (!next.has(p)) { try { opts.onGone(p); } catch (_) {} }
@@ -281,5 +293,6 @@ async function refresh() {
 }
 
 function current() { return [...known.values()]; }
+function ownDrives() { return own.slice(); }
 
-module.exports = { start, stop, refresh, current, isCard, isSureCard, isOurDrive, isSlotCard, holdsDestination, hasProject, folderOnCard, dropDestinationSound, markRemovable, watchedVolumes, removableFrom, canBeCard, CARD_DIRS, POLL_MS, PROBE_MS };
+module.exports = { start, stop, refresh, current, ownDrives, isCard, isSureCard, isOurDrive, isSlotCard, holdsDestination, hasProject, folderOnCard, dropDestinationSound, markRemovable, watchedVolumes, removableFrom, canBeCard, CARD_DIRS, POLL_MS, PROBE_MS };

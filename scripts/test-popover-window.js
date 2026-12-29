@@ -202,7 +202,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
       ok(/^open settings, /.test(at(p)) && at(p).endsWith('NEW'), 'Settings over ' + name + ' on screen: ' + at(p));
     }
     {
-      const p = await load(OKS); p.fire('#btn-settings', 'click'); p.get('P').pickRefused = 'That is the backup folder. Choose another folder.'; await comes(p, 'NEW'); p.fire('#btn-settings', 'click');
+      const p = await load(OKS); p.fire('#btn-settings', 'click'); Object.assign(p.get('P'), { pickRefused: 'That is the backup folder. Choose another folder.', pickRow: 'projectsRoot2' }); await comes(p, 'NEW'); p.fire('#btn-settings', 'click');
       ok(p.get('P').screen === 'settings' && p.el('st-root2-hint').textContent === '', 'Settings left for the setup: a folder refused there is not said again');
     }
     {

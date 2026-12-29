@@ -151,6 +151,7 @@ const own = (p) => p.replace(/^\/Volumes\/([^/]+)/, '/Volumes/$1' + (++n));
     ok(second(await at(left)) && second(await at(Object.assign({ [ONE]: DIR(1) }, left))) && second(await at(Object.assign({ [ONE]: LINK }, left))), 'no RAID 1, or a plain folder or a link of that name: the second choice');
     ok(second(await at({ [ONE]: DIR(2) })), 'RAID 1 mounted and nothing at the place of RAID: another drive, the second choice');
     ok(second(await at(Object.assign({ [ONE]: DIR(2) }, left), { isCard: (f) => (f === ONE ? 'card' : '') })), 'RAID 1 is a card of that name: the second choice');
+    ok(none(await at(Object.assign({ [ONE]: DIR(2) }, left), { isCard: (f) => (f === ONE ? 'like' : '') })), 'RAID 1 only looks like a card: it can be the drive, nothing starts');
     const d = await on(Object.assign({ '/Volumes/SHUTTLE': DIR(1), '/Volumes/SHUTTLE 1': DIR(2) })).decide(settings());
     ok(d.refused === 'Neither RAID nor SHUTTLE is connected.', 'the second choice: as before');
   }

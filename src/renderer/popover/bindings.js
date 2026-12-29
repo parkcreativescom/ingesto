@@ -82,9 +82,9 @@ async function openSetup(card, auto) {
 // project starts empty: the field shows the pattern to type (bp 2026-12-07). One picked or
 // named meanwhile stays: the list can answer late, and it is read again when a drive comes
 // or goes. Returns whether the setup got another project.
-let listReads = 0;
+let listReads = 0, listMounts = 0;   // listMounts: mountChanges when the list was read last
 async function readProjects(su) {
-  const mine = ++listReads;
+  const mine = ++listReads; listMounts = mountChanges;
   let list = [];
   try { list = (await API.projectsList()) || []; } catch (_) {}
   // A read that began later answers for the drives as they are now.
@@ -143,14 +143,21 @@ async function drivesBack(su) {
     if (P.su !== su || !setupOpen()) return;
     const back = missingOf(su).filter(p => { const i = gone.indexOf(p); return i >= 0 && there && there[i] && there[i].ok; });
     if (back.length) readWithDrives(su, back);
+    // Nothing was missing, but the list is from before a drive came (the card was still read,
+    // or Settings were open), or the drive had not answered when it was read. Not before the
+    // setup is read: a card's own mount event would have its project read twice.
+    else if (su.loaded && (listMounts !== mountChanges || (last && !P.projects.length))) rereadList(su);
     if (!last) await new Promise(r => setTimeout(r, 2000));
   }
 }
 // The project once more, with the drives that are back. A press under way ends here
-// (awaitProject counts as a change): it says why.
+// (awaitProject counts as a change): it says why. That stays when the mount event of the
+// same drive comes while the project is read. What is over is that a folder was not there.
+const NOT_MADE = 'The project folder could not be made';
 function readWithDrives(su, back) {
   if (back.includes(su.destMissing)) su.destMissing = '';
-  su.refused = su.starting ? DRIVES_CHANGED : '';
+  if (su.starting) su.refused = DRIVES_CHANGED;
+  else if (!su.reading || su.refused.startsWith(NOT_MADE)) su.refused = '';
   loadProject(false);
   rereadList(su);
 }
@@ -254,7 +261,7 @@ async function loadProject(fresh) {
   if (!su.reading) su.slow = false;
   renderSetup();
   checkCollision();
-  if (mounts !== mountChanges) drivesBack(su);
+  if (mounts !== mountChanges || (su.loaded && listMounts !== mountChanges)) drivesBack(su);
 }
 
 let collisionTimer = null;
@@ -485,7 +492,12 @@ async function tryStart(su, spaceConfirmed, autoStarted) {
   if (changed()) return;
   // A folder that is on a card: said as main says it, with the setting to change.
   if (ens && ens.onCard) return fail(ens.error);
-  if (!ens || !ens.ok) return fail('The project folder could not be made' + (ens && ens.error ? ': ' + ens.error : '.'));
+  if (!ens || !ens.ok) {
+    // A folder that has gone since the project was read is missing from now on: when it is
+    // back, the project is read again (drivesBack).
+    if (su.state && ens && (ens.missing || []).length) su.state.missing = ens.missing;
+    return fail(NOT_MADE + (ens && ens.error ? ': ' + ens.error : '.'));
+  }
   // Every folder is there now. Numbers read while one was not are not copied under.
   if (su.state && (su.state.missing || []).length) return readWithDrives(su, []);
   const roots = ens.paths || [];
@@ -789,7 +801,7 @@ async function chooseFolder(key) {
   const p = await API.browseFolderHeld().catch(() => null);
   if (!p) return;
   const onCard = await API.pickedCard(p).catch(() => false);
-  P.pickRefused = pickRefusal(key, p, P.prefs, onCard);
+  P.pickRefused = pickRefusal(key, p, P.prefs, onCard); P.pickRow = key;
   if (P.pickRefused) { if (P.screen === 'settings') renderSettings(); return; }
   await savePrefs({ [key]: p });
 }

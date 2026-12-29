@@ -225,7 +225,8 @@
   <section id="scr-settings" class="screen" data-screen="settings">
     <div class="field">
       <div class="label">Projects folder (Main destination)</div>
-      <div class="path-row"><div id="st-root" class="path"></div><button id="st-root-btn" class="btn btn-quiet" type="button">Choose</button></div>
+      <div class="path-row"><div id="st-root" class="path"></div><button id="st-root-btn" class="btn btn-quiet" type="button" aria-describedby="st-root-hint">Choose</button></div>
+      <div id="st-root-hint" class="hint" role="status"></div>
     </div>
     <div class="field">
       <div class="label">If that drive is not connected (optional)</div>
@@ -234,7 +235,8 @@
     </div>
     <div class="field">
       <div class="label">Backup destination (optional)</div>
-      <div class="path-row"><div id="st-backup" class="path"></div><button id="st-backup-btn" class="btn btn-quiet" type="button">Choose</button><button id="st-backup-rm" class="btn btn-quiet" type="button">Remove</button></div>
+      <div class="path-row"><div id="st-backup" class="path"></div><button id="st-backup-btn" class="btn btn-quiet" type="button" aria-describedby="st-backup-hint">Choose</button><button id="st-backup-rm" class="btn btn-quiet" type="button">Remove</button></div>
+      <div id="st-backup-hint" class="hint" role="status"></div>
     </div>
     <div class="field">
       <div class="label">Verification</div>

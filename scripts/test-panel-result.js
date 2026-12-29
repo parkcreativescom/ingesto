@@ -111,6 +111,17 @@ const FAILED = (list) => OK_RESULT({ success: false, errors: list.length, errorL
     gate.release(); await page.settle(300);
     ok(n === at + (multi ? 2 : 1) && P.done.summary.kind === 'verified', 'allowed: it goes on');
   }
+  console.log('\n7c, R4: the engine refuses a Resume');
+  for (const multi of [false, true]) {
+    let n = 0; const NO = [1, 2].map(() => ({ refused: true, refusalCode: 'OF-E1', errorList: [{ error: 'The backup drive is not there.' }] }));
+    const page = await withSetup({ api: { startCopy: async () => (++n === 1 ? [STOPPED(), STOPPED()] : NO), offloadFinish: async () => ANSWER({ verified: false }), offloadFinishRun: async () => ({}), resumeRefusal: async () => '' } });
+    if (!multi) one(page);
+    await go(page); const was = above(page), buttons = row(page); page.fire('#dn-resume', 'click'); await page.settle(300);
+    const said = (id) => list(page, id).filter(t => /The backup drive is not there\./.test(t)).length;
+    if (multi) ok(n === 2 && said('dn-lines') === 1 && said('dn-after') === 0, 'several rolls: one of the lines of the result, as before');
+    else ok(n === 2 && above(page) === was && row(page) === buttons && said('dn-lines') === 0 && said('dn-after') === 1, 'one roll: what is above the buttons stays as it was, the reason is under them: "' + list(page, 'dn-after').join(' | ') + '"');
+  }
+
   {
     const gate = held(); let n = 0;
     const page = await withSetup({ api: { startCopy: async () => { n++; return [STOPPED(), STOPPED()]; }, offloadFinish: async () => ANSWER({ verified: false }), resumeRefusal: async () => { await gate.p; return ''; } } });

@@ -62,7 +62,8 @@ function init(c) {
   ipcMain.handle('offload-prefs-load', async () => prefs());
   ipcMain.handle('offload-prefs-save', async (_, p) => {
     const saved = withDefaults(offloadPrefs.save(userData(), p));
-    if (['projectsRoot', 'projectsRoot2', 'backupRoot'].some(k => p && k in p)) tellDrive();
+    // A drive with a folder on it is no card any more, or is one again: the scan says so, and tells the drive.
+    if (['projectsRoot', 'projectsRoot2', 'backupRoot'].some(k => p && k in p)) cardWatch.refresh();
     return saved;
   });
   // The folder the main copy goes to now, null when no second choice is set.
@@ -114,6 +115,8 @@ function init(c) {
     };
   };
   const isFolder = (p) => { try { return !!p && fs.statSync(p).isDirectory(); } catch (_) { return false; } };
+  // The folders of the settings that are not there.
+  const missingRoots = (p) => rootsOf(p).filter(f => !isFolder(f));
   const history = () => { try { return localHistory.readEntries(userData()); } catch (_) { return []; } };
   ipcMain.handle('projects-list', async () => {
     // Decided afresh: a drive that has gone to sleep since must not be read for this.
@@ -126,8 +129,8 @@ function init(c) {
   ipcMain.handle('project-state', async (_, name) => {
     const s = prefs(), d = await drive.decide(s), p = decided(s, d);
     const where = projectPaths(name, p, d);
-    // The folders of the settings that are not there: the numbers are read without them.
-    const missing = rootsOf(p).filter(f => !isFolder(f));
+    // The numbers are read without the folders that are not there.
+    const missing = missingRoots(p);
     // The numbers carry on across both choices: the one not used is read where it is
     // connected, else this Mac's history says what was offloaded there.
     let more;
@@ -172,7 +175,7 @@ function init(c) {
       pressed = { name, paths };
       return { ok: true, paths };
     }
-    catch (e) { return { ok: false, paths: [], error: (e && e.message) || String(e) }; }
+    catch (e) { return { ok: false, paths: [], missing: missingRoots(p), error: (e && e.message) || String(e) }; }
   });
   // Before a Resume: dests are the project folders of its request, made when the offload
   // began. The folders are named as the settings name them now, else by their place.
@@ -236,15 +239,16 @@ function prefs() { return withDefaults(offloadPrefs.load(userData())); }
 // ── The main drive ──────────────────────────────────────────────────────────
 // The first or the second choice (main-drive.js). A drive's top level may be the place
 // where a card of its name is mounted: the card watch's own rule says which. It is only
-// told of a card at that path, so that no other card is read for this question.
+// told of a card at that path, so that no other card is read for this question. A drive left
+// out of the list for the folder on it counts too: its top level still looks like a card.
 function cardAt(folder) {
   try {
-    const there = cardWatch.current().filter(c => mainDrive.samePath(c.path, folder));
+    const there = cardWatch.current().concat(cardWatch.ownDrives()).filter(c => mainDrive.samePath(c.path, folder));
     return !cardWatch.folderOnCard(folder, { cards: there }) ? '' : there.some(cardWatch.isSureCard) ? 'card' : 'like';
   } catch (_) { return ''; }
 }
 const drive = mainDrive.decider({ isCard: cardAt });
-// After every scan of the card watch, and after a folder was changed in the settings:
+// After every scan of the card watch (a folder changed in the settings asks for one):
 // decided again, and the panel is told when the answer is not the one it has. It also gets
 // one with a project it reads and with a press on Offload: those count (telling), or a
 // drive that comes back after them would never be announced.

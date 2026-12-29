@@ -12,6 +12,7 @@ const P = {
   prefs: null,         // offload-prefs (with operatorDefault)
   drive: null,         // main's last answer which folder the main copy goes to; null without a second choice
   pickRefused: '',     // Settings: why the folder just picked was not taken
+  pickRow: '',         // and for which setting it was picked: said in that row
   appVersion: '',
   projects: [],        // projects-list
   su: null,            // the setup of one card, see newSetup()

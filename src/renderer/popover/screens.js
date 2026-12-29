@@ -351,7 +351,6 @@ function renderDone() {
   for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial' : null, t));
   if (dn.resume && dn.resume.why) drawNoResume(ul, dn);
   { const note = resumeNote(dn, P.cards.some(c => c.path === dn.cardPath)); if (note) ul.appendChild(el('li', null, note)); }
-  if (dn.halt) ul.appendChild(el('li', 'partial', dn.halt));
   setText('dn-copies', s.copies);
   const wrote = dn.results.some(r => r && !r.refused && r.destPath);
   drawSecondUsed(ul, dn, wrote);
@@ -368,6 +367,8 @@ function drawAfter(dn) {
   if (!dn.multi) {
     for (const t of fin.errors || []) say(t, 'partial');
     for (const t of fin.notes || []) say(t);
+    // Of several rolls it is one of the result's own lines (summarizeRun).
+    if (dn.halt) say(dn.halt, 'partial');
   }
   if (fin.ejected) say('The card was ejected.');
   // Why main kept the card in, when it was asked to eject it.
@@ -439,12 +440,16 @@ function renderDoneRun(dn) {
 // ── Settings ────────────────────────────────────────────────────────────────
 function renderSettings() {
   const p = P.prefs; if (!p) return;
+  // Each row says why the folder picked for it was not taken.
+  const refused = (key) => (P.pickRow === key ? P.pickRefused : '');
   setText('st-root', p.projectsRoot || 'Not set');
+  setText('st-root-hint', refused('projectsRoot'));
   setText('st-root2', p.projectsRoot2 || 'None');
   show('st-root2-rm', !!p.projectsRoot2);
-  setText('st-root2-hint', secondHint(p, P.drive, P.pickRefused));
+  setText('st-root2-hint', secondHint(p, P.drive, refused('projectsRoot2')));
   setText('st-backup', p.backupRoot || 'None');
   show('st-backup-rm', !!p.backupRoot);
+  setText('st-backup-hint', refused('backupRoot'));
   const box = $('st-verify'); box.textContent = '';
   for (const l of VERIFY_LEVELS) {
     const row = el('label', 'radio');
