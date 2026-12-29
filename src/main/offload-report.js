@@ -25,6 +25,7 @@
 const fs = require('fs');
 const path = require('path');
 const { driveName, samePath } = require('./main-drive');
+const { nfc } = require('./util');
 const { isMediaFile, extOf, AUDIO_EXT } = require('../shared/days');
 
 const ALGO = { xxh64: 'xxHash64BE', xxh128: 'xxHash128', md5: 'MD5' };
@@ -140,6 +141,13 @@ function whatIsWrong(f) {
     + (f.what === 'open' || f.what === 'empty-sound' ? '. The ' + (AUDIO_EXT.has(extOf(f.path)) ? 'recorder' : 'camera') + ' may repair it.' : '');
 }
 const baseName = (p) => String(p).split('/').pop();
+// The name of a file in a line; two named files with the same name in two folders keep
+// their folders, as in the panel (popover/logic.js shortNames).
+function shortNames(paths) {
+  const n = {};
+  for (const p of new Set(paths)) n['/' + baseName(p)] = (n['/' + baseName(p)] || 0) + 1;
+  return (p) => (n['/' + baseName(p)] > 1 ? String(p) : baseName(p));
+}
 // "3 MOV files in H.265" of the kind "MOV in H.265".
 function kindFiles(kind, n) { const i = kind.indexOf(' in '), k = i < 0 ? kind : kind.slice(0, i); return n + ' ' + k + (n === 1 ? ' file' : ' files') + (i < 0 ? '' : kind.slice(i)); }
 // "an MTS file", "a WAV file": by the name of the first letter. FLAC is said as a word.
@@ -149,6 +157,7 @@ const HIDDEN_DAMAGE = 'The check looks for files that are empty, cut short or ne
 function damageLines(dmg, skippedN) {
   if (dmg.off) return ['off in Settings'];
   const out = [], one = (n, a, b) => (n === 1 ? a : b);
+  const name = shortNames(dmg.own.concat(dmg.known, dmg.copies).map(f => f.path).concat([...dmg.other], dmg.unknownFiles, ...dmg.sameContent));
   if (dmg.skipped) out.push('The damage check was skipped.');
   else if (dmg.failed || dmg.left) {
     const total = Math.max(dmg.files, dmg.left);
@@ -158,10 +167,10 @@ function damageLines(dmg, skippedN) {
   for (const p of dmg.unknownFiles) { const k = extOf(p).toUpperCase(); strange.set(k, (strange.get(k) || []).concat(p)); }
   for (const [k, n] of dmg.unknown) if (!strange.has(k)) out.push(kindFiles(k, n) + one(n, ' does', ' do') + ' not begin like ' + one(n, anOrA(k) + k + ' file. Look at it', k + ' files. Look at them') + ' before you format.');
   for (const [k, ps] of strange) {
-    out.push(baseName(ps[0]) + (ps.length === 1 ? ' does not begin like ' + anOrA(k) + k + ' file. Look at it before you format.'
+    out.push(name(ps[0]) + (ps.length === 1 ? ' does not begin like ' + anOrA(k) + k + ' file. Look at it before you format.'
       : ' and ' + (ps.length - 1) + ' more do not begin like ' + k + ' files. Look at them before you format.'));
   }
-  for (const [a, b] of dmg.sameContent) out.push(baseName(a) + ' and ' + baseName(b) + ' hold the same content. Look at both.');
+  for (const [a, b] of dmg.sameContent) out.push(name(a) + ' and ' + name(b) + ' hold the same content. Look at both.');
   for (const [k, n] of dmg.whole) out.push(kindFiles(k, n) + ': only checked for empty or cut short.');
   for (const [k, n] of dmg.noend) out.push(kindFiles(k, n) + one(n, ' does not say where it ends, so it was', ' do not say where they end, so they were') + ' only checked for empty.');
   for (const [k, n] of dmg.start) out.push('This app cannot check ' + k + ' files for damage (' + filesN(n) + ').');
@@ -193,18 +202,20 @@ ${dmg.n ? `<h2>What to do with this card</h2>
 function isJudged(rel) { return isMediaFile(rel) && !/(^|\/)THMBNL\//i.test(rel); }
 // path -> the last column of the CSV. Never "ok". The answer counts its files per kind, so
 // a kind of which some files were not checked is "not checked" as a whole, unless the
-// answer names those files (notChecked).
+// answer names those files (notChecked). Paths are compared in one form (nfc): a card can
+// hand out an accented name in two parts.
 function damageColumn(dmg, results) {
-  const wrong = new Map(), other = new Set(dmg ? dmg.other : []);
-  for (const r of results) for (const p of (r.unstableFiles || [])) other.add(String(p));
+  const wrong = new Map(), other = new Set(dmg ? [...dmg.other].map(nfc) : []);
+  for (const r of results) for (const p of (r.unstableFiles || [])) other.add(nfc(p));
   // Not read a second time: that is no other data, and what the check found counts first.
-  const unread = new Set(results.flatMap(r => r.errorList || []).filter(e => e && e.reread === 'failed').map(e => String(e.file)));
-  for (const f of (dmg ? dmg.own.concat(dmg.known, dmg.copies) : [])) wrong.set(f.path, 'damaged' + (WRONG[f.what] ? ': ' + wrongShort(f) : ''));
+  const unread = new Set(results.flatMap(r => r.errorList || []).filter(e => e && e.reread === 'failed').map(e => nfc(e.file)));
+  for (const f of (dmg ? dmg.own.concat(dmg.known, dmg.copies) : [])) wrong.set(nfc(f.path), 'damaged' + (WRONG[f.what] ? ': ' + wrongShort(f) : ''));
   const ends = (l) => new Set(l.map(e => e[0].split(' in ')[0]));
   const whole = ends(dmg ? dmg.whole : []), not = ends(dmg ? dmg.start.concat(dmg.noend, dmg.unknown) : []);
-  const partly = (rel) => { const k = extOf(rel).toUpperCase(); return whole.has(k) && (dmg.notChecked ? !dmg.notChecked.has(rel) : !dmg.left && !not.has(k)); };
-  return { other, of: (rel, copied) => (other.has(rel) && !unread.has(rel) ? 'the card gave other data' : wrong.get(rel)
-    || (unread.has(rel) ? 'the card could not read it a second time' : '')
+  const left = dmg && dmg.notChecked ? new Set([...dmg.notChecked].map(nfc)) : null;
+  const partly = (rel) => { const k = extOf(rel).toUpperCase(); return whole.has(k) && (left ? !left.has(nfc(rel)) : !dmg.left && !not.has(k)); };
+  return { other, of: (rel, copied) => (other.has(nfc(rel)) && !unread.has(nfc(rel)) ? 'the card gave other data' : wrong.get(nfc(rel))
+    || (unread.has(nfc(rel)) ? 'the card could not read it a second time' : '')
     || (!isJudged(rel) ? '' : copied && dmg && !dmg.off && partly(rel) ? 'only partly checked' : 'not checked')) };
 }
 
@@ -373,6 +384,11 @@ function csvCell(v) { const s = String(v == null ? '' : v); return /[",\n\r]/.te
 // A file is 'verified' on a destination only when the run's mode read the
 // copies back (d.verifies === true); otherwise 'copied'. The last column is there when the
 // roll has an answer of the damage check, or a file the card gave other data for.
+//
+// A copied file whose second read went wrong is in no file list and no failed file: the
+// engine names it in unstableFiles, or, once the card has gone silent, only in errorList
+// with the phase 'source'. It is 'copied' on a destination that names it itself, and
+// nowhere else. One file, one line, however its accents are written (nfc).
 function rollCsv(d) {
   const R = d.results || [];
   const roles = (d.destinations || []).map((x, i) => x.role || (i ? 'Backup' : 'Main'));
@@ -384,24 +400,29 @@ function rollCsv(d) {
   if (has) head.push('damage check');
   const last = (rel, copied) => (has ? [col.of(rel, copied)] : []);
   const rows = [head.map(csvCell).join(',')];
-  const failed = R.map(r => new Set((r.failedFiles || []).map(String)));
+  const setOf = (paths) => new Set(paths.map(nfc));
+  const failed = R.map(r => setOf(r.failedFiles || []));
+  const listed = R.map(r => setOf((r.fileList || []).map(f => f.path)));
+  const unproven = R.map(r => (r.unstableFiles || []).concat((r.errorList || []).filter(e => e && e.phase === 'source' && e.file).map(e => e.file)).map(String));
+  const named = unproven.map(setOf);
   const seen = new Set();
   const all = [];
-  for (const r of R) for (const f of (r.fileList || [])) if (!seen.has(f.path)) { seen.add(f.path); all.push(f); }
-  for (const r of R) for (const rel of (r.failedFiles || [])) if (!seen.has(rel)) { seen.add(rel); all.push({ path: rel, size: '', mtime: null }); }
-  for (const rel of col.other) if (!seen.has(rel)) { seen.add(rel); all.push({ path: rel, size: (hashes.get(rel) || {}).size, mtime: null }); }
+  const add = (f) => { const k = nfc(f.path); if (!seen.has(k)) { seen.add(k); all.push(f); } };
+  for (const r of R) for (const f of (r.fileList || [])) add(f);
+  for (const r of R) for (const rel of (r.failedFiles || [])) add({ path: rel, size: '', mtime: null });
+  for (const rel of unproven.flat().concat(dmg ? [...dmg.other] : [])) add({ path: rel, size: (hashes.get(nfc(rel)) || {}).size, mtime: null });
   all.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const verified = d.verifies === true;
-  const listed = R.map(r => new Set((r.fileList || []).map(x => x.path)));
   for (const f of all) {
-    const hh = hashes.get(f.path);
+    const k = nfc(f.path), hh = hashes.get(k);
     const mt = Number.isFinite(f.mtime) && f.mtime ? new Date(f.mtime * 1000).toISOString() : '';
-    rows.push([f.path, f.size, mt, hh ? hh.hash : ''].concat(md5 ? [hh ? hh.md5 : ''] : []).concat(R.map((r, i) => failed[i].has(f.path) ? 'failed'
-      : col.other.has(f.path) ? 'copied' : listed[i].has(f.path) ? (verified ? 'verified' : 'copied') : 'missing')).concat(['no'], last(f.path, listed.some(l => l.has(f.path)))).map(csvCell).join(','));
+    rows.push([f.path, f.size, mt, hh ? hh.hash : ''].concat(md5 ? [hh ? hh.md5 : ''] : []).concat(R.map((r, i) => failed[i].has(k) ? 'failed'
+      : named[i].has(k) ? 'copied' : listed[i].has(k) ? (verified ? 'verified' : 'copied') : 'missing')).concat(['no'], last(f.path, listed.concat(named).some(l => l.has(k)))).map(csvCell).join(','));
   }
   // A skipped file: a path, or { path, size, mtime (seconds) } from the run's skip keys.
   for (const x of (d.skipped || [])) {
     const f = typeof x === 'string' ? { path: x, size: '', mtime: null } : x;
+    if (seen.has(nfc(f.path))) continue;   // copied by this roll after all: it has its line
     const mt = Number.isFinite(f.mtime) && f.mtime ? new Date(f.mtime * 1000).toISOString() : '';
     rows.push([f.path, f.size, mt, ''].concat(md5 ? [''] : []).concat(R.map(() => 'already offloaded')).concat(['yes'], last(f.path, false)).map(csvCell).join(','));
   }

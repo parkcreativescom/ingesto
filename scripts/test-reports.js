@@ -14,8 +14,11 @@ const fs   = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const hw   = require('hash-wasm');
+process.env.INGESTO_STALL_MS = '3000';   // a silent card is given up after this
 const H    = require('./lib/harness');
 
+process.exitCode = 1;          // a test that ends before its last line has failed
+setInterval(() => {}, 1000);   // the deadlines of the app do not keep the test alive
 let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fail++; console.log('  FAIL ' + l); } };
 
@@ -500,6 +503,8 @@ console.log('\ndamaged files on the card');
   says({ unknown: { WAV: 1 }, unknownFiles: ['T.WAV'] }, 'T.WAV does not begin like a WAV file. Look at it before you format.');
   says({ whole: { JPG: 1 }, unknown: { MTS: 5 }, unknownFiles: ['A/00012.MTS', 'b.MTS', 'c.MTS', 'd.MTS', 'e.MTS'] }, '00012.MTS and 4 more do not begin like MTS files. Look at them before you format.|1 JPG file: only checked for empty or cut short.');
   says({ sameContent: [['A/P1000010.RW2', 'A/P1000011.RW2']] }, 'P1000010.RW2 and P1000011.RW2 hold the same content. Look at both.');
+  says({ sameContent: [['DCIM/100/P1.RW2', 'COPY/P1.RW2'], ['DCIM/100/P2.RW2', 'DCIM/100/P3.RW2']] }, 'DCIM/100/P1.RW2 and COPY/P1.RW2 hold the same content. Look at both.|P2.RW2 and P3.RW2 hold the same content. Look at both.');
+  says({ unknown: { MTS: 1 }, unknownFiles: ['A/1.MTS'], damaged: [bad('B/1.MTS', 'empty')] }, 'A/1.MTS does not begin like an MTS file. Look at it before you format.');
   const page = (damage, o) => RP.rollReportHtml(Object.assign({ project: 'P', roll: 'A001', results: [{ success: true, destPath: '/x/A001' }], destinations: [{ role: 'Main' }], states: ['Verified'], verdict: { kind: 'damaged', title: '1 file damaged' }, damage: check(damage) }, o || {}));
   const lumix = (doc) => /On a LUMIX S1 II: Playback, Video Repair, for MDT of MOV and Apple ProRes \(<a href="https:\/\/eww\.pavc\.panasonic\.co\.jp\/dscoi\/DC-S1M2\/html\/DC-S1M2_DVQP3227_eng\/0128\.html">manual<\/a>\)\./.test(doc);
   ok(lumix(page({ damaged: [bad('A/P1.MDT', 'open')] })) && lumix(page({ damaged: [bad('A/P1.RW2', 'end')], models: ['DC-S1M2'] })) && !lumix(page({ damaged: [bad('A/P1.RW2', 'end')], models: ['DC-GH5'] })), 'Video Repair of the S1 II, with its link: with an MDT or that camera, and only then');
@@ -559,6 +564,61 @@ console.log('\ndamaged files on the card');
   const both = { file: C3, error: 'stand-in failure', phase: 'copy' };
   x = await go(R.map(r => Object.assign({}, r, { success: false, errors: 1, errorList: [W, both] })), 'A017', null, { summary: { kind: 'failed', title: 'Failed' } });
   ok(text(x.html).includes('Do not format this card. 1 file failed; listed below.') && (x.html.match(/stand-in failure/g) || []).length === 2, 'one file that failed on both drives is one file, listed for each');
+}
+
+console.log('\nthe CSV when the second read, a drive or an accent gets in the way');
+{
+  // Real runs: photos of a card through start-copy with the damage check, then the finish step.
+  const M = require('./lib/media'), nocache = require('../src/main/nocache'), MC = require('../src/main/media-check'), realRead = nocache.createReadStream;
+  const { Readable } = require('stream');
+  const A = 'DCIM/P1.JPG', B = 'DCIM/P2.JPG', C = 'DCIM/P3.JPG', jpg = (n) => M.makeJpg({ seed: n });
+  const ud = H.fresh('userdata-csv'); let no = 0;
+  // o.files: name -> bytes; o.blocked: the day folder cannot be made on the Backup; o.read(rel, file, opts):
+  // what the card gives in its second read, nothing for "as it is".
+  const run = async (o) => {
+    const k = ++no, dir = H.fresh('csv-card' + k), roots = ['m', 'b'].map(x => path.join(H.fresh('csv-' + x + k), PROJECT));
+    H.card(dir, o.files); roots.forEach(x => fs.mkdirSync(x, { recursive: true }));
+    if (o.blocked) fs.writeFileSync(path.join(roots[1], DAYF), 'in the way');
+    const dests = roots.map((x, i) => ({ path: x, name: PROJECT + (i ? ' (Backup)' : '') })), stall = MC.limits.stall;
+    nocache.createReadStream = (f, opts) => (o.read && f.startsWith(dir + path.sep) && o.read(path.relative(dir, f), f, opts)) || realRead(f, opts);
+    MC.limits.stall = 3000;
+    let R;
+    try {
+      R = await call('start-copy', { sources: [{ name: 'A001', path: dir, camera: '', nameRule: 'ascii', shootDate: '20261205', dayNo: 1, camLetter: 'A', rollNo: 1 }], destinations: dests,
+        options: { mode: 'pro', proAlgo: 'xxh64', proDoubleRead: true, extraHash: 'md5', folderTemplate: TPL, writeChecksum: true, cksumList: false, cksumMhl: false, ascMhl: true, writeSentinel: false, copyEmpty: true,
+          offload: Object.assign({}, OFFLOAD, { roll: 'A001', damageCheck: true }) } });
+    } finally { nocache.createReadStream = realRead; MC.limits.stall = stall; }
+    const out = await F.finishRoll(payloadOf(R, 'A001', { summary: { kind: R.every(r => r.success) ? 'verified' : 'failed', title: '' } }), deps({ userData: ud, runDests: dests, damage: R[0].damage }));
+    const csv = parseCsv(fs.readFileSync(out.reports.rollCsv, 'utf8')), head = csv[0], at = head.indexOf('Main state');
+    return { R, dir, roots, csv, lines: csv.slice(1).map(c => c[0] + ' ' + c.slice(at).join()), has: (i, rel) => fs.existsSync(path.join(R[i].destPath, rel)) };
+  };
+  const is = (x, want, l) => ok(x.lines.join('|') === want.join('|'), l + ': ' + x.lines.join(' | '));
+  const silentFrom = (rel) => { let gone = false; return (at) => { if (at === rel) gone = true; return gone ? new Readable({ read() {} }) : null; }; };
+  const otherData = (rel) => (at) => (at === rel ? Readable.from([jpg(99)]) : null);
+  const three = () => ({ [A]: jpg(1), [B]: M.cut(jpg(2), 0.5), [C]: jpg(3) });
+
+  let x = await run({ files: three(), read: silentFrom(B) });
+  ok(x.R.every((r, i) => r.fileList.map(f => f.path).join() === A && !r.failedFiles.length && !r.unstableFiles.length && [B, C].every(f => x.has(i, f) && r.errorList.some(e => e.file === f && e.phase === 'source' && e.stalled)))
+    && x.R[0].damage.damaged.map(f => f.path).join() === B, 'the card goes silent from the second of three files: the engine names the rest in errorList alone, the copies are there');
+  is(x, [A + ' verified,verified,no,only partly checked', B + ' copied,copied,no,damaged: the end is missing', C + ' copied,copied,no,only partly checked'], 'each file has its line');
+
+  x = await run({ files: three(), blocked: true, read: otherData(C) });
+  ok(x.R[1].errorList.some(e => e.file === '(destination)') && !x.R[1].fileList.length && !x.R[1].failedFiles.length && !x.R[1].unstableFiles.length && x.R[0].unstableFiles.join() === C, 'a Backup whose folder could not be made, and a file the card gave other data for');
+  is(x, [A + ' verified,missing,no,only partly checked', B + ' verified,missing,no,damaged: the end is missing', C + ' copied,missing,no,the card gave other data'], 'nothing is "copied" to the Backup');
+  x = await run({ files: three(), blocked: true, read: silentFrom(B) });
+  is(x, [A + ' verified,missing,no,only partly checked', B + ' copied,missing,no,damaged: the end is missing', C + ' copied,missing,no,only partly checked'], 'nor when the card goes silent');
+
+  // An accent in two parts, as a card can hand it out; the manifest has it in one.
+  const two = 'DCIM/E\u0301te\u0301.JPG', one = two.normalize('NFC');
+  x = await run({ files: { [two]: jpg(5), [B]: jpg(2) } });
+  const row = x.csv.find(c => c[0] === two) || [], md5 = crypto.createHash('md5').update(jpg(5)).digest('hex');
+  ok(two !== one && x.R[0].fileList.some(f => f.path === two) && x.csv.length === 3 && x.csv[0].slice(3, 5).join() === 'xxHash64BE,MD5'
+    && row[3] === await xxh64(path.join(x.dir, two)) && row[4] === md5 && row.slice(5).join() === 'verified,verified,no,only partly checked', 'an accented name has both hashes: ' + row.slice(3).join());
+  x = await run({ files: { [two]: M.cut(jpg(5), 0.5), [B]: jpg(2) }, read: silentFrom(two) });
+  ok(x.lines.length === 2 && x.lines.includes(two + ' copied,copied,no,damaged: the end is missing'), 'and one line with what was found when the card is silent: ' + x.lines.join(' | '));
+  // Both spellings in the lists of one roll: made by hand, the engine takes every path from the card.
+  const mixed = parseCsv(RP.rollCsv({ results: [{ fileList: [{ path: two, size: 5, mtime: 1 }] }, { failedFiles: [one] }, { unstableFiles: [one] }], destinations: [{ role: 'Main' }, { role: 'Backup' }, { role: 'Third' }], skipped: [one], verifies: true }));
+  ok(mixed.length === 2 && mixed[1].slice(4, 8).join() === 'verified,failed,copied,no', 'two spellings of one name are one line: ' + mixed.slice(1).map(c => c.slice(4).join()).join(' | '));
 }
 
 console.log('\nthe CSV of a card with many files');
