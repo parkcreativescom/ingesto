@@ -251,7 +251,6 @@ input[type="checkbox"]:disabled{cursor:default;}
 #scr-done[data-kind="partial"]{--fill:var(--warn);--on-fill:var(--night);--glyph:var(--g-half);}
 #scr-done[data-kind="copied"]{--fill:var(--warn);--on-fill:var(--night);--glyph:var(--g-open);}
 /* The copies are complete, files on the card are damaged: yellow, with an exclamation mark. */
-:root{--g-bang:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6.25 1h3.5v9h-3.5zM6.25 11.75h3.5V15h-3.5z'/%3E%3C/svg%3E");}
 #scr-done[data-kind="damaged"]{--fill:var(--warn);--on-fill:var(--night);--glyph:var(--g-bang);}
 #scr-done[data-kind="failed"]{--fill:var(--bad);--on-fill:var(--night);--glyph:var(--g-cross);}
 #scr-done[data-kind="cancelled"]{--fill:var(--bad);--on-fill:var(--night);--glyph:var(--g-stop);}

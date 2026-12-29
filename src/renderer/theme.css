@@ -50,6 +50,7 @@ color-scheme:light dark;
 --g-stop:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 2h12v12H2z'/%3E%3C/svg%3E");
 --g-half:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 3h10v10H3z' fill='none' stroke='%23000' stroke-width='2'/%3E%3Cpath d='M3 3h5v10H3z'/%3E%3C/svg%3E");
 --g-open:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 3h10v10H3z' fill='none' stroke='%23000' stroke-width='2'/%3E%3C/svg%3E");
+--g-bang:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6.25 1h3.5v9h-3.5zM6.25 11.75h3.5V15h-3.5z'/%3E%3C/svg%3E");
 --g-none:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 6.5h12v3H2z'/%3E%3C/svg%3E");
 /* the names ingesto's sheet uses, each one only another name for a token above */
 --page:var(--bg); --card:var(--field); --ins:var(--bg);
