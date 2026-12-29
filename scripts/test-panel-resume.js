@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const H = require('./lib/harness');
 const WAV = require('./lib/wav');
-const { PP } = require('./lib/panel-card');
+const { PP, pickLast } = require('./lib/panel-card');
 
 let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fail++; console.log('  FAIL ' + l); } };
@@ -39,7 +39,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     for (const [k, ch] of Object.entries(N)) api[k] = async (...a) => call(ch, ...a);
     const page = await PP.load({ api: Object.assign(api, over || {}) });
     popover.webContents.send = (ch, ...a) => { const on = { 'card-gone': 'onCardGone', 'volumes-changed': 'onVolumesChanged' }[ch]; if (on) page.events[on](...a); };
-    page.events.onCardInserted(vol(card)); await until(page, () => P(page).su && P(page).su.loaded && !P(page).su.reading, 'the setup'); return page;
+    page.events.onCardInserted(vol(card)); await until(page, () => P(page).su && P(page).su.loaded && !P(page).su.reading, 'the setup'); await pickLast(page); await until(page, () => !P(page).su.reading, 'the project'); return page;
   };
   const P = (page) => page.get('P');
   const until = async (page, f, what) => { for (let i = 0; i < 800 && !f(); i++) await new Promise(r => setTimeout(r, 25)); if (!f()) throw new Error('waited in vain for ' + what); await new Promise(r => setTimeout(r, 40)); };

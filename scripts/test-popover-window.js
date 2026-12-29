@@ -182,7 +182,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
       panel.webContents.send = (ch, ...a) => { if (ch === 'card-inserted') page.events.onCardInserted(...a); if (ch === 'card-gone') page.events.onCardGone(...a); };
       panel.visible = false; return page;
     };
-    const comes = async (page, n) => { watch.onCard(vol(n)); await page.settle(100); };
+    const comes = async (page, n) => { watch.onCard(vol(n)); await page.settle(100); if (n === 'A') await C.pickLast(page); };
     const at = (page) => { const P = page.get('P'); return (panel.visible ? 'open' : 'closed') + ' ' + P.screen + (P.screen === 'setup' ? ' ' + P.su.card.name : '') + ', ' + P.cards.map(c => c.name).join('+'); };
     const OKS = () => [C.OK_RESULT(), C.OK_RESULT()], STOPS = () => [C.STOPPED(), C.STOPPED()];
     // The screens the panel can be left on, each hidden by a click elsewhere.

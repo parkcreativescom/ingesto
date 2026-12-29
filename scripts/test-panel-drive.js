@@ -11,7 +11,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const PP = require('./lib/panel-page'), { pickProject } = require('./lib/panel-card');
+const PP = require('./lib/panel-page'), { pickProject, pickLast, isNew } = require('./lib/panel-card');
 const M = require('../src/main/main-drive');
 
 let pass = 0, fail = 0;
@@ -54,6 +54,7 @@ async function open(w, o) {
   page.now = now;
   page.events.onCardInserted(o.card || SND);
   await page.settle(250);
+  if (o.pick !== false) await pickLast(page);
   return page;
 }
 const P = (page) => page.get('P');
@@ -138,17 +139,19 @@ const HINT = 'RAID is not connected. Plug it in and the offload goes there.';
   }
   {
     // The last project in another spelling, as the other drive has it.
-    const page = await open({ one: 'here', two: 'here' }, { prefs: { lastProject: 'Night_Market' } });
-    ok(P(page).su.projectName === 'NIGHT_MARKET', 'the last project is found in capitals too');
+    const page = await open({ one: 'here', two: 'here' }, { prefs: { lastProject: 'Night_Market', autoStart: true } });
+    ok(P(page).su.projectName === 'NIGHT_MARKET', 'auto-start on: the last project is found in capitals too');
+    const plain = await open({ one: 'here', two: 'here' }, { pick: false }), other = await open({ one: 'here', two: 'here' }, { pick: false, prefs: { lastProject: 'Night_Market' } });
+    ok(isNew(plain) && isNew(other) && dest(plain, 0)[0] === 'Main', 'off: a new project in any spelling, with a second choice too');
   }
-  {
+  for (const auto of [false, true]) {
     // Card A's project answer, with a new decision, comes when card B's setup is open and its list is still on its way.
     const state = held(), list = held(); let a = false, b = false;
-    const page = await open({ one: 'away', two: 'here' }, { card: CAM, api: () => ({ projectsList: async () => { if (b) await list.p; return [{ name: 'NIGHT_MARKET' }]; }, projectState: async (name) => { if (a) { a = false; await state.p; } return { name, exists: true, path: '/x', backupPath: '', days: {}, byLetter: {}, cameras: {}, drive: page.now() }; } }) });
+    const page = await open({ one: 'away', two: 'here' }, { card: CAM, prefs: { autoStart: auto }, api: () => ({ projectsList: async () => { if (b) await list.p; return [{ name: 'NIGHT_MARKET' }]; }, projectState: async (name) => { if (a) { a = false; await state.p; } return { name, exists: true, path: '/x', backupPath: '', days: {}, byLetter: {}, cameras: {}, drive: page.now() }; } }) });
     a = true; page.get('loadProject')(false); await page.settle(5);
     page.fire('#su-close', 'click'); b = true; page.get('openSetup')(SND, false); await page.settle(5);
     page.w.one = 'here'; state.release(); await page.settle(10); list.release(); await page.settle(100);
-    ok(P(page).su.card.path === SND.path && P(page).su.projectName === 'NIGHT_MARKET' && !page.el('su-go').disabled && dest(page, 0)[1].startsWith(ONE), 'a late answer for the card before: the next card keeps the last project');
+    ok(P(page).su.card.path === SND.path && (auto ? P(page).su.projectName === 'NIGHT_MARKET' && !page.el('su-go').disabled : isNew(page)) && dest(page, 0)[1].startsWith(ONE), 'a late answer for the card before: the next card ' + (auto ? 'keeps the last project (auto-start on)' : 'stays on New project'));
   }
   {
     const page = await open({ one: 'away', two: 'here' }, { prefs: { lastProject: '' } });
@@ -323,23 +326,23 @@ const HINT = 'RAID is not connected. Plug it in and the offload goes there.';
   }
 
   console.log('\n7c, R7: the list and the mount events, without a second choice');
-  {
+  for (const auto of [false, true]) {
     // The mount event of the card itself comes right after the card.
-    const page = await open({ one: 'here', two: 'here' }, { prefs: { projectsRoot2: '' }, api: () => ({ cardDays: async () => { await new Promise(r => setTimeout(r, 20)); return CARD_DAYS; } }) });
+    const page = await open({ one: 'here', two: 'here' }, { prefs: { projectsRoot2: '', autoStart: auto }, api: () => ({ cardDays: async () => { await new Promise(r => setTimeout(r, 20)); return CARD_DAYS; } }) });
     await page.settle(100); page.fire('#su-close', 'click'); const n = page.calledWith('projectCardCheck').length;
     page.events.onCardInserted(CAM); page.events.onVolumesChanged(); await page.settle(3000);
     const checks = page.calledWith('projectCardCheck').length - n;
-    ok(checks === 1 && P(page).su.card.path === CAM.path && P(page).su.projectName === 'NIGHT_MARKET' && !page.el('su-go').disabled, 'a card\'s own mount event: the project is compared with the card once (' + checks + ')');
+    ok(P(page).su.card.path === CAM.path && (auto ? checks === 1 && P(page).su.projectName === 'NIGHT_MARKET' && !page.el('su-go').disabled : checks === 0 && isNew(page)), 'a card\'s own mount event: ' + (auto ? 'the project proposed (auto-start on) is compared with the card once' : 'still New project, no project is compared with the card') + ' (' + checks + ')');
   }
-  for (const where of ['the card is read', 'Settings are open']) {
+  for (const auto of [false, true]) for (const where of ['the card is read', 'Settings are open']) {
     // The drive is mounted, and its folder answers a moment later.
     const slow = held(); let there = false;
-    const page = await open({ one: 'here', two: 'here' }, { prefs: { projectsRoot2: '' }, api: () => ({ cardDays: async () => { if (where === 'the card is read') await slow.p; return CARD_DAYS; }, projectsList: async () => (there ? [{ name: 'NIGHT_MARKET' }, { name: 'OTHER' }] : []) }) });
+    const page = await open({ one: 'here', two: 'here' }, { prefs: { projectsRoot2: '', autoStart: auto }, api: () => ({ cardDays: async () => { if (where === 'the card is read') await slow.p; return CARD_DAYS; }, projectsList: async () => (there ? [{ name: 'NIGHT_MARKET' }, { name: 'OTHER' }] : []) }) });
     if (where === 'Settings are open') page.fire('#btn-settings', 'click');
     page.events.onVolumesChanged(); await page.settle(300); there = true;
     if (where === 'the card is read') await page.settle(2600);   // longer than the second look waits
     slow.release(); if (where === 'Settings are open') page.fire('#btn-back', 'click'); await page.settle(3500);
-    ok(P(page).projects.length === 2 && P(page).su.projectName === 'NIGHT_MARKET', where + ', the folder answers after the event: the list is read once more (' + P(page).projects.map(p => p.name).join(', ') + ')');
+    ok(P(page).projects.length === 2 && (auto ? P(page).su.projectName === 'NIGHT_MARKET' : isNew(page)), (auto ? 'auto-start on, ' : '') + where + ', the folder answers after the event: the list is read once more (' + P(page).projects.map(p => p.name).join(', ') + ')');
   }
 
   await real();
@@ -378,14 +381,16 @@ async function real() {
   // What main sends to the panel's window reaches the page that is open.
   const popover = made.windows.find(w => /popover/.test(String(w.file || '')));
   popover.webContents.send = (ch, d) => { if (ch === 'main-drive' && pages.length) pages[pages.length - 1].events.onMainDrive(d); if (ch === 'volumes-changed' && pages.length) pages[pages.length - 1].events.onVolumesChanged(); };
-  const load = async (over) => {
+  // The first ready() after a load picks the last project used, as the operator does; not with pick: false.
+  const load = async (over, pick) => {
     const api = { cardFacts: async () => ({ files: 2, bytes: 9000 }), checkPaths: async (l) => l.map(x => ({ ok: fs.existsSync(x.path) })), diskFree: async () => ({ free: 1e15 }) };
     for (const [k, ch] of Object.entries(N)) api[k] = (...a) => call(ch, ...a);
-    const page = await PP.load({ api: Object.assign(api, over || {}) }); pages.push(page);
+    const page = await PP.load({ api: Object.assign(api, over || {}) }); pages.push(page); page.toPick = pick !== false;
     page.events.onCardInserted(cardVol); return page;
   };
   const until = async (page, f, what) => { for (let i = 0; i < 400 && !f(); i++) await new Promise(r => setTimeout(r, 25)); if (!f()) throw new Error('waited in vain for ' + what); await new Promise(r => setTimeout(r, 60)); };
-  const ready = (page) => until(page, () => P(page).su && P(page).su.days && !P(page).su.reading, 'the setup');
+  const read = (page) => until(page, () => P(page).su && P(page).su.days && !P(page).su.reading, 'the setup');
+  const ready = async (page) => { await read(page); if (!page.toPick) return; page.toPick = false; await pickLast(page); await read(page); };
   const done = (page) => until(page, () => P(page).screen === 'done' && P(page).done.finish, 'the result');
   const name = async (page) => { page.el('su-new-client').value = 'ACME'; page.el('su-new-client').setSelectionRange = () => {}; page.fire('#su-new-client', 'input'); await new Promise(r => setTimeout(r, 100)); await ready(page); };
   const roll = (root, r, day) => { const p = fs.readdirSync(root)[0]; return !!p && fs.existsSync(path.join(root, p, '20261222_' + day, 'Camera_Media', r[0] + '_CAM', r, 'CLIP', 'C0001.MP4')); };
@@ -396,6 +401,11 @@ async function real() {
   ok(P(page).done.summary.kind === 'verified' && roll(one, 'A001', 'Day01') && roll(back, 'A001', 'Day01'), 'both connected: A001 on RAID and on the backup, verified');
   ok(tree(two) === was, 'the second choice is as it was before: names, sizes and dates');
   const PROJ = fs.readdirSync(one)[0];
+
+  // 7e: the next card, with that project in the menu.
+  was = tree(VOL); page = await load({}, false); await ready(page); page.fire('#su-go', 'click'); await new Promise(r => setTimeout(r, 80));
+  ok(isNew(page) && P(page).prefs.lastProject === PROJ && P(page).projects.some(p => p.name === PROJ) && page.el('su-new-date-text').textContent === '2026-12-22' && P(page).su.dayNo === 1 && !page.calledWith('startCopy').length && tree(VOL) === was, 'the next card after it: New project, 2026-12-22, Day01, Offload off, nothing made on any drive; ' + PROJ + ' is in the menu');
+  page.fire('#su-close', 'click');
 
   // The first goes; its mount point stays behind as a plain folder, with something in it.
   mounted.delete('RAID'); was = tree(path.join(VOL, 'RAID'));
@@ -513,48 +523,50 @@ async function real() {
   await call('offload-prefs-save', { projectsRoot2: '', backupRoot: '' });
 
   console.log('\n7c, R7: the drive comes while the card is read, or behind Settings');
-  for (const how of ['the card is read', 'Settings are open']) {
+  for (const auto of [false, true]) for (const how of ['the card is read', 'Settings are open']) {
     const late = F('LATER'), gate = held(); for (const p of ['Far Film', 'Near Film']) fs.mkdirSync(path.join(late, p, '20261227_Day04/Camera_Media/A_CAM/A003'), { recursive: true });
     fs.writeFileSync(path.join(late, 'Far Film', '.offload.json'), '{"cameras":{"Sony FX3":"A"}}');
-    more = more.concat(vol('LATER')); await call('offload-prefs-save', { projectsRoot: late, lastProject: 'Far Film' }); away('LATER'); await call('cards-refresh');
-    page = await load(how === 'the card is read' ? { cardDays: async (...a) => { await gate.p; return call('card-days', ...a); } } : {});
+    more = more.concat(vol('LATER')); await call('offload-prefs-save', { projectsRoot: late, lastProject: 'Far Film', autoStart: auto }); away('LATER'); await call('cards-refresh');
+    page = await load(how === 'the card is read' ? { cardDays: async (...a) => { await gate.p; return call('card-days', ...a); } } : {}, false);
     if (how === 'the card is read') { await new Promise(r => setTimeout(r, 60)); back2('LATER'); await call('cards-refresh'); await new Promise(r => setTimeout(r, 60)); gate.release(); await ready(page); }
     else { await ready(page); page.fire('#btn-settings', 'click'); back2('LATER'); page.fire('#btn-back', 'click'); await ready(page); await call('cards-refresh'); }
     await new Promise(r => setTimeout(r, 300)); await ready(page);
-    ok(P(page).projects.map(p => p.name).sort().join() === 'Far Film,Near Film' && P(page).su.projectName === 'Far Film' && page.el('su-roll').textContent === 'A004' && !page.el('su-go').disabled, how + ': the menu has the projects of the drive, the last one is proposed (' + P(page).projects.map(p => p.name).join(', ') + ', "' + P(page).su.projectName + '" ' + page.el('su-roll').textContent + ')');
+    ok(P(page).projects.map(p => p.name).sort().join() === 'Far Film,Near Film' && (auto ? P(page).su.projectName === 'Far Film' && page.el('su-roll').textContent === 'A004' && !page.el('su-go').disabled : isNew(page)), how + ': the menu has the projects of the drive, ' + (auto ? 'the last one is proposed, auto-start on' : 'the setup stays on New project') + ' (' + P(page).projects.map(p => p.name).join(', ') + ', "' + P(page).su.projectName + '" ' + page.el('su-roll').textContent + ')');
     const lists = page.calledWith('projectsList').length; await call('cards-refresh'); await new Promise(r => setTimeout(r, 500));
     ok(page.calledWith('projectsList').length === lists, 'and it is not read again without a change');
     page.fire('#su-close', 'click'); more = more.filter(v => v.name !== 'LATER'); mounted.delete('LATER'); fs.rmSync(path.join(VOL, 'LATER'), { recursive: true });
   }
 
   console.log('\n7d, T1: another projects folder chosen while a setup is open');
-  for (const how of ['with a second choice', 'without one', 'the dialog answered after Back']) {
+  for (const auto of [false, true]) for (const how of ['with a second choice', 'without one', 'the dialog answered after Back']) {
     const was = F('OLDP'), now = F('NEWP'), two2 = how === 'with a second choice', gate = held(); mounted.add('OLDP').add('NEWP'); more = more.concat(vol('OLDP'), vol('NEWP'));
     fs.mkdirSync(path.join(was, 'Night Film')); for (const p of ['Day Film', 'Dusk Film']) fs.mkdirSync(path.join(now, p, '20261227_Day04/Camera_Media/A_CAM/A003'), { recursive: true });
     fs.writeFileSync(path.join(now, 'Day Film', '.offload.json'), '{"cameras":{"Sony FX3":"A"}}');
-    await call('offload-prefs-save', { projectsRoot: was, projectsRoot2: '', backupRoot: '', lastProject: 'Day Film' }); await call('cards-refresh');
-    let pick = now; page = await load({ browseFolderHeld: async () => { if (/after Back/.test(how)) await gate.p; return pick; } }); await ready(page); const had = P(page).projects.map(p => p.name).join();
+    await call('offload-prefs-save', { projectsRoot: was, projectsRoot2: '', backupRoot: '', lastProject: 'Day Film', autoStart: auto }); await call('cards-refresh');
+    let pick = now; page = await load({ browseFolderHeld: async () => { if (/after Back/.test(how)) await gate.p; return pick; } }, false); await ready(page); const had = P(page).projects.map(p => p.name).join();
     page.fire('#btn-settings', 'click'); page.fire('#st-root-btn', 'click'); await new Promise(r => setTimeout(r, 80));
     if (two2) { pick = was; page.fire('#st-root2-btn', 'click'); await new Promise(r => setTimeout(r, 80)); }
     page.fire('#btn-back', 'click'); await new Promise(r => setTimeout(r, 80)); gate.release(); await new Promise(r => setTimeout(r, 300)); await ready(page);
     const menu = P(page).projects.map(p => p.name).sort().join();
     ok(had === 'Night Film' && menu === (two2 ? 'Day Film,Dusk Film,Night Film' : 'Day Film,Dusk Film') && dest(page, 0)[1].startsWith(now), how + ': the menu has the projects of the new folder (' + menu + ')');
-    ok(P(page).su.projectName === 'Day Film' && page.el('su-roll').textContent === 'A004' && !page.el('su-go').disabled, 'and the last project is proposed, ' + page.el('su-roll').textContent);
+    ok(auto ? P(page).su.projectName === 'Day Film' && page.el('su-roll').textContent === 'A004' && !page.el('su-go').disabled : isNew(page), auto ? 'and the last project is proposed, auto-start on: ' + page.el('su-roll').textContent : 'and the setup stays on New project');
     page.fire('#su-close', 'click'); more = more.filter(v => !/^(OLDP|NEWP)$/.test(v.name)); for (const n of ['OLDP', 'NEWP']) { mounted.delete(n); fs.rmSync(path.join(VOL, n), { recursive: true }); }
   }
-  await call('offload-prefs-save', { projectsRoot: one, projectsRoot2: '' }); await call('cards-refresh');
+  await call('offload-prefs-save', { projectsRoot: one, projectsRoot2: '', autoStart: false }); await call('cards-refresh');
 
   // The card is in first, the drive with the projects second, and this Mac knows nothing of them.
-  for (const typed of [false, true]) {
+  for (const auto of [false, true]) for (const typed of [false, true]) {
     const late = F('LATE'); fs.mkdirSync(path.join(late, 'Late Film', '20261227_Day04/Camera_Media/A_CAM/A003'), { recursive: true }); fs.writeFileSync(path.join(late, 'Late Film', '.offload.json'), '{"cameras":{"Sony FX3":"A"}}'); more = more.concat(vol('LATE'));
-    await call('offload-prefs-save', { projectsRoot: late, backupRoot: '', lastProject: 'Late Film' }); away('LATE'); await call('cards-refresh');
-    page = await load(); await ready(page); const none = P(page).projects.length, mode = P(page).su.projectMode; if (typed) await name(page); const had = P(page).su.projectName;
+    await call('offload-prefs-save', { projectsRoot: late, backupRoot: '', lastProject: 'Late Film', autoStart: auto }); away('LATE'); await call('cards-refresh');
+    page = await load({}, false); await ready(page); const none = P(page).projects.length, mode = P(page).su.projectMode; if (typed) await name(page); const had = P(page).su.projectName;
     back2('LATE'); await call('cards-refresh'); await until(page, () => P(page).projects.length, 'the list'); await ready(page);
     ok(none === 0 && mode === 'new' && P(page).projects.map(p => p.name).join() === 'Late Film', 'the drive comes second' + (typed ? ', a name typed' : '') + ': the menu has its projects');
     if (typed) ok(P(page).su.projectName === had && P(page).su.projectMode === 'new', 'the name typed stays');
-    else ok(P(page).su.projectName === 'Late Film' && page.el('su-roll').textContent === 'A004' && !page.el('su-go').disabled, 'and the last project is proposed, ' + page.el('su-roll').textContent);
+    else ok(auto ? P(page).su.projectName === 'Late Film' && page.el('su-roll').textContent === 'A004' && !page.el('su-go').disabled : isNew(page), auto ? 'and the last project is proposed, auto-start on: ' + page.el('su-roll').textContent : 'and the setup stays on New project');
     page.fire('#su-close', 'click'); more = more.filter(v => v.name !== 'LATE'); mounted.delete('LATE'); fs.rmSync(path.join(VOL, 'LATE'), { recursive: true });
   }
+
+  await call('offload-prefs-save', { autoStart: false });
 
   console.log('\n7b, Q1: the first choice is a drive\'s top level, and looks like a card');
   {

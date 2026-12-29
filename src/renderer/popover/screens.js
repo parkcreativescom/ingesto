@@ -113,6 +113,7 @@ function renderSetup() {
 
   // Project
   const existing = su.projectMode === 'existing';
+  let pattern = '';   // what a new project's name looks like as far as it is typed
   setText('su-project-text', existing ? su.projectName : 'New project');
   show('su-new', !existing);
   if (!existing) {
@@ -127,6 +128,7 @@ function renderSetup() {
     const S = Object.assign({}, window.OffloadShared);
     const parts = [[su.newDate || 'YYYY-MM-DD', !su.newDate], [S.cleanProjectName(su.newClient).toUpperCase() || 'CLIENT', !S.cleanProjectName(su.newClient)],
       [S.cleanProjectName(su.newTitle).toUpperCase() || 'PROJECT', !S.cleanProjectName(su.newTitle)]];
+    pattern = parts.map(([t]) => t).join('_');
     parts.forEach(([t, dim], i) => { if (i) pv.appendChild(document.createTextNode('_')); pv.appendChild(el('span', dim ? 'dim' : null, t)); });
   }
   let hint = '';
@@ -210,7 +212,7 @@ function renderSetup() {
       const row = el('div', 'dest');
       row.appendChild(el('div', 'dest-role', d.role));
       const p = el('div', 'path');
-      p.appendChild(document.createTextNode(d.root.replace(/\/+$/, '') + '/' + d.project + '/'));
+      p.appendChild(document.createTextNode(d.root.replace(/\/+$/, '') + '/' + (d.project || pattern) + '/'));
       if (sp) {
         row.appendChild(p);
         const q = el('div', 'path');

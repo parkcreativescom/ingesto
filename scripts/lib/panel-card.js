@@ -15,7 +15,8 @@ const OK_RESULT = (o) => Object.assign({ success: true, canceled: false, errors:
 const prefsAnswer = (o) => async () => Object.assign({ projectsRoot: '/Volumes/RAID/Projects', backupRoot: '/Volumes/BACKUP/Projects', verifyLevel: 'verify', rolloverHour: 4, role: 'DIT',
   operator: '', operatorDefault: 'bp', autoOpen: true, lastProject: 'NIGHT_MARKET', cameraTemplate: '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}', soundTemplate: '{shootdate}_Day{day}/Sound_Media/{roll}' }, o || {});
 
-// A page with a sound card in its setup, over a project of three days.
+// A page with a sound card in its setup, over a project of three days, picked from the menu.
+// pick: false leaves the setup as a card finds it, with a new project.
 async function withSetup(over) {
   const o = over || {};
   const page = await PP.load({ api: Object.assign({
@@ -31,6 +32,7 @@ async function withSetup(over) {
   }, o.api || {}) });
   page.events.onCardInserted(o.card || SND);
   await page.settle(250);
+  if (o.pick !== false) await pickLast(page);
   return page;
 }
 const su = (page) => page.get('P').su;
@@ -60,6 +62,15 @@ const pickProject = (page, name) => {
   page.fire('#su-project-btn', 'click');
   page.el('su-project-list').children.find(li => li.children[0].textContent === name).listeners.click[0]({ stopPropagation() {} });
 };
+// Every card starts with a new project: the last one used is picked as the operator does it.
+// Nothing is done where it is not in the menu, or a project is on screen already.
+async function pickLast(page, ms) {
+  const P = page.get('P'), last = P.projects.find(p => p.name === P.prefs.lastProject);
+  if (!last || P.screen !== 'setup' || !P.su || P.su.projectMode !== 'new' || P.su.projectTouched) return;
+  pickProject(page, last.name); await page.settle(ms || 50);
+}
+// The setup as every card finds it: a new project without a name, and nothing to press.
+const isNew = (page) => { const s = page.get('P').su; return !!s && s.projectMode === 'new' && s.projectName === '' && page.el('su-project-text').textContent === 'New project' && page.el('su-go').disabled && page.el('su-reason').textContent === 'Name the project.'; };
 const REFUSED = () => ({ refused: true, refusalCode: 'OF-E2', errorList: [{ error: 'Fewer recordings than expected.' }] });
 
-module.exports = { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, su, dayClick, step, plan, pickDate, seg, held, lines, opened, ANSWER, STOPPED, stoppable, one, row, pickProject, REFUSED };
+module.exports = { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, su, dayClick, step, plan, pickDate, seg, held, lines, opened, ANSWER, STOPPED, stoppable, one, row, pickProject, pickLast, isNew, REFUSED };

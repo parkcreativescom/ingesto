@@ -72,16 +72,18 @@ async function openSetup(card, auto) {
   showScreen('setup');
   // The rollover the dates are read with: Resume compares the card again with it.
   su.rolloverRead = P.prefs.rolloverHour;
-  // The project proposed is on screen while the card is still read.
+  // The menu is there while the card is still read, and with auto-start the project proposed.
   if (await readProjects(su)) renderSetup();
   if (!(await readCard(su, true))) return;
   if (auto) maybeAutoStart();
 }
 
-// Reads the project list, and proposes the last project used when it still exists. A new
-// project starts empty: the field shows the pattern to type (bp 2026-12-07). One picked or
-// named meanwhile stays: the list can answer late, and it is read again when a drive comes
-// or goes. Returns whether the setup got another project.
+// Reads the project list for the menu. Every card starts with a new project (bp 2026-12-29),
+// and that starts empty: the field shows the pattern to type (bp 2026-12-07). Only with
+// auto-start on the last project used is proposed when it still exists: the countdown can
+// start into nothing else. One picked or named meanwhile stays then: the list can answer
+// late, and it is read again when a drive comes or goes. Returns whether the setup got
+// another project.
 let listReads = 0, listMounts = 0;   // listMounts: mountChanges when the list was read last
 async function readProjects(su) {
   const mine = ++listReads; listMounts = mountChanges;
@@ -90,6 +92,7 @@ async function readProjects(su) {
   // A read that began later answers for the drives as they are now.
   if (mine !== listReads) return false;
   P.projects = list;
+  if (!P.prefs.autoStart) return false;
   if (P.su !== su || su.projectTouched || su.projectMode === 'existing' || (P.run && P.run.setup === su)) return false;
   // Whatever its spelling: the two choices can hold it in capitals or not.
   const last = list.find(p => p.name === P.prefs.lastProject) || list.find(p => sameFolder(p.name, P.prefs.lastProject));
