@@ -8,7 +8,7 @@
 //   node scripts/test-panel-setup.js
 //
 'use strict';
-const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, su, dayClick, step, plan, pickDate, seg, held, opened, ANSWER, one, row, pickProject } = require('./lib/panel-card');
+const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, su, dayClick, step, plan, pickDate, seg, held, opened, ANSWER, one, row, pickProject, pickLast, isNew } = require('./lib/panel-card');
 
 let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fail++; console.log('  FAIL ' + l); } };
@@ -92,14 +92,14 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
   // Every control of the numbers, pressed whatever it looks like.
   const pressAll = (page) => { for (const w of ['roll', 'letter', 'day']) step(page, w, 1); page.fire('#su-date-btn', 'click'); row(page, '2026-12-22', 1); };
   const waits = (page) => page.sel('.slate .step').disabled === true && page.el('su-date-btn').disabled === true;
-  for (const phase of ['the card is read', 'the project is read']) {
+  for (const auto of [false, true]) for (const phase of ['the card is read', 'the project is read']) {
     const gate = held(), late = async (v) => { await gate.p; return v; };
-    const page = await PP.load({ api: { offloadPrefsLoad: prefsAnswer(), projectsList: async () => [{ name: 'NIGHT_MARKET' }], projectState: async () => (phase === 'the card is read' ? KNOWS_C : late(KNOWS_C)),
+    const page = await PP.load({ api: { offloadPrefsLoad: prefsAnswer({ autoStart: auto }), projectsList: async () => [{ name: 'NIGHT_MARKET' }], projectState: async () => (phase === 'the card is read' ? KNOWS_C : late(KNOWS_C)),
       projectCardCheck: async () => null, cardFacts: async () => ({ bytes: 600, files: 6 }), cardDays: async () => (phase === 'the card is read' ? late(CARD_DAYS) : CARD_DAYS), checkRollCollision: async () => null } });
-    page.events.onCardInserted(CAM); await page.settle(20);
+    page.events.onCardInserted(CAM); await page.settle(20); const first = page.el('su-project-text').textContent; await pickLast(page, 20);
     const days = () => page.el('su-days').children.map(c => c.textContent).join();
     ok(screen(page) === '- - - - -' && days() === 'Reading the card...' && waits(page), phase + ': "' + screen(page) + '", no dates, and no stepper takes a press');
-    ok(page.el('su-project-text').textContent === 'NIGHT_MARKET', 'the project proposed is on screen already');
+    ok(first === (auto ? 'NIGHT_MARKET' : 'New project') && page.el('su-project-text').textContent === 'NIGHT_MARKET', auto ? 'auto-start on: the last project is proposed, and on screen already' : '"New project" until one is picked, and that one is on screen already');
     ok(page.el('su-roll-src').textContent === '' && page.el('su-date-warn').hidden && page.el('su-go').textContent === 'Offload ' && !page.el('su-dests').children[0].children.map(c => c.children.map(x => x.textContent).join('')).join('').includes('Day'), 'nor is a placeholder anywhere else on the screen');
     pressAll(page); ok(page.el('su-date-list').children.length === 0, 'the Shooting Date list does not open');
     seg(page, 'sound'); pressAll(page);
@@ -144,6 +144,44 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     type(page, 'ACME'); step(page, 'roll', 1); step(page, 'day', 1); await page.settle(450);
     ok(!waits(page) && su(page).rollNo === 2 && su(page).dayNo === 2, 'a roll number and a day set right after a key: they count');
   }
+
+  console.log('\n7e, U1: every card starts a new project');
+  for (const [what, card] of [['a sound card', SND], ['a camera card', CAM]]) for (const auto of [false, true]) {
+    const page = await withSetup({ card, pick: false, api: Object.assign({ offloadPrefsLoad: prefsAnswer({ autoStart: auto }) }, COPY) }), P = page.get('P');
+    const inMenu = () => P.projects.map(p => p.name).join() === 'NIGHT_MARKET', used = () => su(page).projectName === 'NIGHT_MARKET' && su(page).projectMode === 'existing';
+    if (auto) { ok(used() && !page.el('su-go').disabled, what + ', auto-start on: the last project is proposed'); continue; }
+    ok(isNew(page) && inMenu() && page.el('su-new-date-text').textContent === '2026-12-22' && su(page).newClient === '' && su(page).newTitle === '' && plan(page).split(' ')[0].endsWith(':Day1'), what + ': New project, the card\'s date, Client and Project empty, Day01, Offload off, "' + reason(page) + '"');
+    page.fire('#su-go', 'click'); await page.settle(100);
+    ok(!starts(page).length && !page.calledWith('projectEnsure').length, 'a press makes nothing and starts nothing');
+    page.fire('#su-close', 'click'); page.fire('#idle-cards', 'click', { target: { closest: () => ({ dataset: { path: card.path } }) } }); await page.settle(100);
+    ok(P.screen === 'setup' && isNew(page), 'opened from the list: the same');
+    if (card === SND) one(page); pickProject(page, 'NIGHT_MARKET'); await page.settle(100); if (card === SND) one(page); page.fire('#su-go', 'click'); await page.settle(300);
+    const verified = P.screen === 'done' && P.done.summary.kind === 'verified' && P.prefs.lastProject === 'NIGHT_MARKET', next = card === SND ? CAM : SND;
+    page.events.onCardInserted(next); await page.settle(150);
+    ok(verified && P.screen === 'setup' && su(page).card.path === next.path && isNew(page), 'verified into the last project, the next card: a new one again');
+    page.fire('#su-close', 'click'); page.get('openSetup')(card, false); await page.settle(150);
+    ok(su(page).card.path === card.path && isNew(page) && inMenu(), 'and so for the same card again');
+  }
+
+  console.log('\n7e, U4: the destination of a project without a name');
+  {
+    const deep = (e) => e.textContent + e.children.map(deep).join(''), paths = (page) => page.el('su-dests').children.map(deep);
+    const type = async (page, id, t) => { const e = page.el(id); e.setSelectionRange = () => {}; e.value = t; page.fire('#' + id, 'input'); await page.settle(400); };
+    const away = { folder: '/Users/x/FOOTAGE', choice: 2, refused: '', key: 'k', first: { folder: '/Volumes/RAID/Projects', state: 'away', name: 'RAID', mac: false, answered: true }, second: { folder: '/Users/x/FOOTAGE', state: 'here', name: 'this Mac', mac: true, answered: true } };
+    for (const [what, card, second] of [['one roll', CAM, false], ['several rolls', SND, false], ['the second choice', CAM, true]]) {
+      const page = await withSetup({ card, pick: false, api: Object.assign({ mainDrive: async () => away }, second ? { offloadPrefsLoad: prefsAnswer({ projectsRoot2: '/Users/x/FOOTAGE' }), projectState: async () => Object.assign({}, NEW, { drive: away }) } : { projectState: async () => NEW }) });
+      const roots = [second ? 'Main, second choice/Users/x/FOOTAGE' : 'Main/Volumes/RAID/Projects', 'Backup/Volumes/BACKUP/Projects'], all = (name) => { const l = paths(page); return l.length === 2 && l.every((t, i) => t.startsWith(roots[i] + '/' + name + '/') && !t.includes('//')); };
+      ok(isNew(page) && all('2026-12-22_CLIENT_PROJECT') && page.get('destPreview')(su(page), page.get('usedPrefs')()).every(d => d.project === ''), what + ': main and backup show the pattern of the field above, on screen only: "' + paths(page)[0] + '"');
+      await type(page, 'su-new-title', 'Film');
+      ok(su(page).projectName === '2026-12-22_FILM' && all('2026-12-22_FILM'), 'Project typed, no Client: the folder it would be made as');
+      await type(page, 'su-new-client', 'Acme');
+      ok(su(page).projectName === '2026-12-22_ACME_FILM' && all('2026-12-22_ACME_FILM'), 'both typed: the name');
+      if (what !== 'one roll') continue;
+      su(page).projectName = su(page).newDate = su(page).newClient = su(page).newTitle = ''; page.get('renderSetup')(); ok(all('YYYY-MM-DD_CLIENT_PROJECT'), 'no date either: YYYY-MM-DD');
+    }
+  }
+
+  ok(/id="st-auto-start"[\s\S]*?<div class="hint indent">[^<]*you can cancel\. While this is on, every card starts with the last project instead of a new one\.<\/div>/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'renderer', 'popover.html'), 'utf8')), 'Settings say it under auto-start (U2)');
 
   console.log('\nM5: ticks set by hand belong to their date');
   {

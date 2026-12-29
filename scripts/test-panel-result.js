@@ -123,6 +123,15 @@ const FAILED = (list) => OK_RESULT({ success: false, errors: list.length, errorL
   }
 
   {
+    // 7d, T4: refused by the engine first, then by main for another reason.
+    let n = 0, why = ''; const NO = [1, 2].map(() => ({ refused: true, refusalCode: 'OF-E1', errorList: [{ error: 'The backup drive is not there.' }] }));
+    const page = await withSetup({ api: { startCopy: async () => (++n === 1 ? [STOPPED(), STOPPED()] : NO), offloadFinish: async () => ANSWER({ verified: false }), resumeRefusal: async () => why } });
+    one(page); await go(page); page.fire('#dn-resume', 'click'); await page.settle(300); const first = list(page, 'dn-after').join('|');
+    why = 'The projects folder looks like a card.'; page.fire('#dn-resume', 'click'); await page.settle(50);
+    ok(/The backup drive is not there\./.test(first) && list(page, 'dn-after').join('|') === why, 'a second Resume refused for another reason: only that one is said (' + list(page, 'dn-after').join(' | ') + ')');
+  }
+
+  {
     const gate = held(); let n = 0;
     const page = await withSetup({ api: { startCopy: async () => { n++; return [STOPPED(), STOPPED()]; }, offloadFinish: async () => ANSWER({ verified: false }), resumeRefusal: async () => { await gate.p; return ''; } } });
     one(page); await go(page); page.fire('#dn-resume', 'click'); page.fire('#dn-done', 'click'); gate.release(); await page.settle(50);

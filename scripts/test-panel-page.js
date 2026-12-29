@@ -14,7 +14,7 @@
 let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fail++; console.log('  FAIL ' + l); } };
 
-const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, su, dayClick, step, plan, pickDate, seg, held, lines, opened, ANSWER, STOPPED, stoppable, one, row, pickProject, REFUSED } = require('./lib/panel-card');
+const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, su, dayClick, step, plan, pickDate, seg, held, lines, opened, ANSWER, STOPPED, stoppable, one, row, pickProject, pickLast, REFUSED } = require('./lib/panel-card');
 
 (async () => {
   console.log('\nthe setup of a sound card, through the real handlers');
@@ -129,11 +129,12 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
       offloadFinish: async () => ({ verified: true, reports: {}, errors: [], notes: [] }),
       offloadFinishRun: async () => ({ notified: true }),
     } });
+    const before = page.calls.length;   // the menu the project was picked from
     page.fire('#su-go', 'click');
     await page.settle(300);
     ok(opened(page) === 'SND,-', 'main is told its card at the start, and that nothing is open at the end, once: ' + opened(page));
     ok(seen.length === 3 && seen.every(x => /^start\d:SND$/.test(x)), 'the card was on the list while each roll was started (' + seen.join(' ') + ')');
-    ok(!page.calledWith('popoverHold').some(c => c.args[0] === true), 'and the hold of a menu or dialog is not used for it');
+    ok(!page.calls.slice(before).some(c => c.name === 'popoverHold' && c.args[0] === true), 'and the hold of a menu or dialog is not used for it');
   }
 
   console.log('\nG2: after a Resume, the stop question is the ordinary one');
@@ -396,7 +397,7 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
     const gate = { A: held(), B: held() }; let n = 0;
     const page = await withSetup({ api: { startCopy: async () => { n++; return [OK_RESULT(), OK_RESULT()]; }, offloadFinish: async (p) => { await gate[p.source.path === CAM.path ? 'B' : 'A'].p; return ANSWER(); } } });
     one(page); page.fire('#su-go', 'click'); await page.settle(250);
-    page.events.onCardInserted(CAM); await page.settle(250);
+    page.events.onCardInserted(CAM); await page.settle(250); await pickLast(page, 250);
     page.fire('#su-go', 'click'); await page.settle(150);
     const last = first === 'A' ? 'B' : 'A', flags = () => opened(page), card = { A: 'SND', B: 'CAM' };
     ok(n === 2 && flags() === 'SND,SND+CAM', 'card A and card B are copied, the reports of both are written');
@@ -544,8 +545,8 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
   {
     // The collision answer of the project before comes late.
     const gate = held(); let n = 0;
-    const page = await withSetup({ api: { projectsList: async () => [{ name: 'NIGHT_MARKET' }, { name: 'OTHER' }], checkRollCollision: async () => { if (++n === 1) { await gate.p; return { letter: 'S', n: 3, folder: 'x' }; } return null; } } });
-    pickProject(page, 'OTHER'); await page.settle(200); gate.release(); await page.settle(20);
+    const page = await withSetup({ pick: false, api: { projectsList: async () => [{ name: 'NIGHT_MARKET' }, { name: 'OTHER' }], checkRollCollision: async () => { if (++n === 1) { await gate.p; return { letter: 'S', n: 3, folder: 'x' }; } return null; } } });
+    pickProject(page, 'NIGHT_MARKET'); await page.settle(200); pickProject(page, 'OTHER'); await page.settle(200); gate.release(); await page.settle(20);
     ok(n === 2 && page.el('su-go').disabled === false, 'a late collision answer about the project before is dropped');
   }
   {
@@ -734,7 +735,7 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
     }
     const gate = held();
     page = await PP.load({ api: { offloadPrefsLoad: prefsAnswer(), projectsList: async () => [{ name: 'NIGHT_MARKET' }], projectState: async () => PROJECT, projectCardCheck: async () => null, cardDays: async () => { await gate.p; return CARD_DAYS; }, checkPaths: async (l) => l.map(() => ({ ok: true })) } });
-    page.events.onCardInserted(CAM); await page.settle(20);
+    page.events.onCardInserted(CAM); await page.settle(20); await pickLast(page, 20);
     seg(page, 'sound');
     ok(su(page).media === 'sound', 'F12: Sound pressed while the card is read: the press counts');
     seg(page, 'camera'); seg(page, 'sound'); gate.release(); await page.settle(50);

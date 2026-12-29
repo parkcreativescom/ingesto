@@ -16,7 +16,8 @@
 //                'away' | 'nofolder' | 'like' (what is there only looks like a card);
 //                answered: false for a 'here' that did not answer in time; name: the
 //                drive for the words ("RAID", "this Mac"); as: "RAID 1" when it is
-//                mounted under that name beside a folder left behind
+//                mounted under that name beside a folder left behind, or beside a card
+//                of its name (byCard: true)
 //       refused  why nothing may start, ''
 //       key      the same for two answers that mean the same to the panel
 //   readable(answer) -> the choices whose folder may be read for lists and numbers: the
@@ -88,15 +89,18 @@ async function folderState(folder, ask, D) {
     out.name = THIS_MAC; out.mac = true;
     out.state = await inFolder(); return out;
   }
+  // macOS mounts a drive whose place is taken beside it, as "RAID 1". Not a plain folder, a
+  // link or a card of that name; one that does not answer is there.
+  const beside = async (root) => {
+    const as = at + ' 1', o = await ask('lstat', as);
+    if (!notThere(o) && !(o.v && (o.v.isSymbolicLink() || (root.v && o.v.dev === root.v.dev) || (D.isCard && D.isCard(as) === 'card')))) out.as = vol + ' 1';
+  };
   if (v.v) {
     // A plain folder left behind where a drive was mounted is on the Mac's own disk.
     const root = await ask('stat', '/');
     if (root.v && root.v.dev === v.v.dev) {
       out.state = 'away';
-      // macOS then mounts the drive beside it, as "RAID 1". Not a plain folder, a link or a
-      // card of that name; one that does not answer is there.
-      const as = at + ' 1', o = await ask('lstat', as);
-      if (!notThere(o) && !(o.v && (o.v.isSymbolicLink() || o.v.dev === root.v.dev || (D.isCard && D.isCard(as) === 'card')))) out.as = vol + ' 1';
+      await beside(root);
       return out;
     }
   }
@@ -105,6 +109,7 @@ async function folderState(folder, ask, D) {
     // What only looks like a card can be the drive: it is not away, and nothing goes there.
     const card = v.v && D.isCard ? D.isCard(folder) : '';
     if (card) out.state = card === 'like' ? 'like' : 'away';
+    if (out.state === 'away') { await beside(await ask('stat', '/')); out.byCard = !!out.as; }
     out.answered = !!v.v;
     return out;
   }
@@ -128,7 +133,7 @@ function pick(first, second) {
       + ' Choose the projects folder again in Settings.';
     return out;
   }
-  if (first.as) { out.refused = first.name + ' is connected as ' + first.as + ', so its folder is not where Settings has it. Restart the Mac, or choose the folder again in Settings.'; return out; }
+  if (first.as) { out.refused = first.name + ' is connected as ' + first.as + (first.byCard ? ', because a card has its name. Eject both, then plug in the drive first.' : ', so its folder is not where Settings has it. Restart the Mac.'); return out; }
   if (first.state === 'like') { out.refused = likeCard(PROJECTS, first.folder); return out; }
   if (second.state === 'here') return take(second, 2);
   if (second.state === 'nofolder') out.refused = first.name + ' is not connected, and the second choice ' + base(second) + ' was not found.';

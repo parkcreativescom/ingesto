@@ -41,7 +41,7 @@ function newSetup(card) {
     onlyNew: false, dayAnchor: '',
     collision: null, cardGone: false, destMissing: '',
     refused: '',       // what the last press on Offload was refused for, until the next change or press
-    projectTouched: false, // a project was picked or named: the last project is not put in its place
+    projectTouched: false, // a project was picked or named: with auto-start the last project is not put in its place
     countdown: 0, countdownTimer: null,
     touched: false,    // something on the setup was pressed: no countdown begins any more
     rolloverRead: 4,   // the rollover the card's dates were read with

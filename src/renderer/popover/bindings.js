@@ -72,16 +72,18 @@ async function openSetup(card, auto) {
   showScreen('setup');
   // The rollover the dates are read with: Resume compares the card again with it.
   su.rolloverRead = P.prefs.rolloverHour;
-  // The project proposed is on screen while the card is still read.
+  // The menu is there while the card is still read, and with auto-start the project proposed.
   if (await readProjects(su)) renderSetup();
   if (!(await readCard(su, true))) return;
   if (auto) maybeAutoStart();
 }
 
-// Reads the project list, and proposes the last project used when it still exists. A new
-// project starts empty: the field shows the pattern to type (bp 2026-12-07). One picked or
-// named meanwhile stays: the list can answer late, and it is read again when a drive comes
-// or goes. Returns whether the setup got another project.
+// Reads the project list for the menu. Every card starts with a new project (bp 2026-12-29),
+// and that starts empty: the field shows the pattern to type (bp 2026-12-07). Only with
+// auto-start on the last project used is proposed when it still exists: the countdown can
+// start into nothing else. One picked or named meanwhile stays then: the list can answer
+// late, and it is read again when a drive comes or goes. Returns whether the setup got
+// another project.
 let listReads = 0, listMounts = 0;   // listMounts: mountChanges when the list was read last
 async function readProjects(su) {
   const mine = ++listReads; listMounts = mountChanges;
@@ -90,6 +92,7 @@ async function readProjects(su) {
   // A read that began later answers for the drives as they are now.
   if (mine !== listReads) return false;
   P.projects = list;
+  if (!P.prefs.autoStart) return false;
   if (P.su !== su || su.projectTouched || su.projectMode === 'existing' || (P.run && P.run.setup === su)) return false;
   // Whatever its spelling: the two choices can hold it in capitals or not.
   const last = list.find(p => p.name === P.prefs.lastProject) || list.find(p => sameFolder(p.name, P.prefs.lastProject));
@@ -250,6 +253,8 @@ async function loadProject(fresh) {
   // A run works on what it was started with; its setup is not changed under it.
   if (P.su !== su || seq !== su.seq || (P.run && P.run.setup === su)) return;
   su.projectExists = !!(state && state.exists);
+  // A press was refused for a folder that was not there, and now none is missing.
+  if (state && !(state.missing || []).length && ((su.state && su.state.missing) || []).length && su.refused.startsWith(NOT_MADE)) su.refused = '';
   su.state = state || { days: {}, byLetter: {}, cameras: {}, missing };
   su.check = check;
   su.today = today();
@@ -751,7 +756,7 @@ bind('#dn-rolls', 'click', (e) => {
 bind('#dn-resume', 'click', async () => {
   const dn = P.done, ready = () => P.done === dn && P.screen === 'done' && !P.run && !resumeButton(dn, P.cards.some(c => c.path === dn.cardPath), P.busy).disabled;
   if (!dn || !holdsResume(dn) || !ready()) return;
-  dn.checking = true; dn.refusal = ''; renderDone();
+  dn.checking = true; dn.refusal = ''; dn.halt = ''; renderDone();
   const why = await API.resumeRefusal(dn.resume.payload.destinations.map(d => d.path), dn.cardPath).catch(() => 'The drives could not be checked, so nothing was started.');
   dn.checking = false; dn.refusal = why || '';
   if (!ready()) { if (P.done === dn) renderDone(); return; }
@@ -781,6 +786,8 @@ async function savePrefs(part) {
   const folder = FOLDERS.some(k => k in part);
   // What was said about the folder before is over.
   if (folder && P.su) { P.su.refused = ''; P.su.destMissing = ''; }
+  // So is the project list: the next reading of the project reads it again (loadProject).
+  if (folder) listMounts = -1;
   if (P.screen === 'settings') { renderSettings(); if (folder) askDrive(); }
   // The folder dialog answered after Back: the setup on screen shows the old folder.
   else if (P.screen === 'setup' && P.su && folder) loadProject(false);
