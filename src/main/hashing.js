@@ -19,6 +19,10 @@ async function newProHasher(algo) {
   if (algo === 'xxh64') return hw.createXXHash64();
   return hw.createXXHash128();               // default: xxHash128
 }
+// opts (Offload: the last two, for the damage check):
+//   stallMs   give up on a card that does not answer for this long
+//   signal    an AbortSignal: the read ends at once, with an error marked `aborted`
+//   onBytes   called with the size of each piece read
 async function hashPro(fp, hasher, opts) {
   hasher.init();
   // NOTE: no readFile() shortcut for small files. It would bypass the
@@ -26,6 +30,7 @@ async function hashPro(fp, hasher, opts) {
   // verified against the OS cache instead of the medium; on a mixed
   // photo/video card that is most of the files. Everything goes through the
   // (uncached on macOS) stream; the cost is negligible next to reading the media.
+  let unlisten = () => {};
   return new Promise((res, rej) => {
     // Read-back for verification: uncached on macOS so it hits the medium, not
     // the RAM copy of what we just wrote.
@@ -36,6 +41,7 @@ async function hashPro(fp, hasher, opts) {
       // perfectly healthy card. Surface the real error instead.
       try { hasher.update(d); }
       catch (e) { try { s.destroy(); } catch(_) {} rej(e instanceof Error ? e : new Error('hash update failed')); }
+      if (opts && opts.onBytes) opts.onBytes(d.length);
     });
     // digest() can throw (a hasher used by two readers at once, an internal
     // WASM failure). Thrown from a stream listener it would escape the promise
@@ -45,7 +51,12 @@ async function hashPro(fp, hasher, opts) {
     s.on('error', rej);
     // Reads of the CARD only (the card re-read): a destination is not watched.
     if (opts && opts.stallMs) stallWatch(s, opts.stallMs, () => { try { s.destroy(); } catch(_) {} rej(stallError('a file could not be read')); });
-  });
+    if (opts && opts.signal) {
+      const stop = () => { try { s.destroy(); } catch(_) {} rej(Object.assign(new Error('the read was ended'), { aborted: true })); };
+      if (opts.signal.aborted) stop();
+      else { opts.signal.addEventListener('abort', stop); unlisten = () => opts.signal.removeEventListener('abort', stop); }
+    }
+  }).finally(() => unlisten());
 }
 
 module.exports = { getHashWasm, PRO_EXT, newProHasher, hashPro };

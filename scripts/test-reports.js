@@ -55,7 +55,7 @@ function start(rollNo, extra) {
     destinations: runDests,
     options: Object.assign({ mode: 'pro', proAlgo: 'xxh64', proDoubleRead: false, folderTemplate: TPL,
       writeChecksum: true, cksumList: false, cksumMhl: false, ascMhl: true, writeSentinel: false, note: '', copyEmpty: true,
-      offload: Object.assign({}, OFFLOAD, { roll: 'A00' + rollNo }) }, extra || {}) });
+      offload: Object.assign({}, OFFLOAD, { roll: 'A00' + rollNo, damageCheck: false }) }, extra || {}) });   // made-up bytes under clip names
 }
 function payloadOf(R, roll, extra) {
   return Object.assign({
@@ -484,6 +484,8 @@ console.log('\ndamaged files on the card');
   ok(lines(x.html)[0] === 'The damage check did not finish: 1 of 3 files was not checked.' && column(x)[C1] === 'only partly checked' && column(x)[C2] === 'not checked', 'with the names of the files left out, the others keep their word');
   x = await go(R, 'A014', check({ skipped: true, left: 1, damaged: [bad(C1, 'end', { card: 'skipped' })] }));
   ok(lines(x.html)[0] === 'The damage check was skipped.' && text(x.html).includes('The card was not read again.') && verdict(x.html) === 'warn 1 file damaged', 'skipped: what was found stays');
+  x = await go(R, 'A014', check({ skipped: true, left: 0, damaged: [bad(C1, 'end', { card: 'skipped' })] }));
+  ok(!lines(x.html).some(t => /was skipped/.test(t)) && text(x.html).includes('The card was not read again.'), 'skipped when every file had its answer: only the card was not read again');
   x = await go(R, 'A014', check({ damaged: [bad(C1, 'end', { card: 'gone' })] }));
   ok(text(x.html).includes('The card is not in, so it was not read again.'), 'the card was gone');
 
@@ -522,6 +524,12 @@ console.log('\ndamaged files on the card');
     x = await go(Ru, 'A016', damage, { summary: { kind: 'failed', title: 'Failed' } });
     const row = x.csv.find(c => c[0] === C1) || [];
     ok(row.slice(4).join() === 'copied,copied,no,the card gave other data' && row[1] === '40000' && x.html.includes('source read unstable') && !x.html.includes('<h2>Damaged files</h2>') && x.hist.offload.damaged === 0, 'the card gave other data: ' + row.join());
+  }
+  // The second read failed: the copy is there, and nobody knows what the card holds.
+  const Rf = Ru.map(r => Object.assign({}, r, { errorList: [{ file: C1, error: 'could not be read a second time: EIO', phase: 'source', reread: 'failed' }] }));
+  for (const [damage, last] of [[null, 'the card could not read it a second time'], [check({ damaged: [bad(C1, 'end', { card: '' })] }), 'damaged: the end is missing']]) {
+    const row = (await go(Rf, 'A016', damage, { summary: { kind: 'failed', title: 'Failed' } })).csv.find(c => c[0] === C1) || [];
+    ok(row.slice(4).join() === 'copied,copied,no,' + last, 'the second read failed: ' + row.join());
   }
 
   // The project report: a card with damaged files is not "OK" and not "CLEAN".

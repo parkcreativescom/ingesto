@@ -25,6 +25,7 @@ const { isCardBookkeeping } = require('./sentinel');
 const { dayOf, isMediaFile } = require('../shared/days');
 const offloadEngine = require('./offload-engine');
 const { createSideHash } = require('./side-hash');
+const mediaCheck = require('./media-check');
 
 // A folder name the destination's filesystem accepts (Windows device names are
 // refused on Windows only).
@@ -180,6 +181,7 @@ async function startRun(source, destinations, options, onProgress) {
     // Offload: an MD5 of the card's bytes beside the hash that is compared
     // (side-hash.js), at the levels that read back. Started by the first file.
     side: options.extraHash === 'md5' && hasher && cksumAlgo !== 'md5' ? createSideHash({ canceled: () => ctl.cancelCopy }) : null,
+    links: new Set(),       // Offload: files of the card that are links (scanCard)
     nothingToCopy: false,   // set by scanCard: the card holds nothing to copy
   };
 }
@@ -468,6 +470,7 @@ async function scanCard(run) {
             // that justified the skip. See sweepPartFiles below.
             if (skipKeys.has(key)) { run.skippedAlready++; skippedRels.push(rel); continue; }
           }
+          if (e.isSymbolicLink()) run.links.add(rel);   // Offload: the damage check leaves links out
           // Offload: a media file from a date that was not ticked stays on the card.
           if (DF && isMediaFile(e.name) && !DF.days.has(dayOf(s.mtimeMs, DF.rollover))) { run.excludedByDay++; continue; }
           let cat = null;
@@ -1194,14 +1197,14 @@ async function rereadCard(run, pass) {
         // pass compares memory with itself (see purgeFileCache).
         // A card that stopped answering is not "unstable": it gave no
         // second answer at all. Said as such, and not asked again.
-        let silent = run.sourceStalled;
+        let silent = run.sourceStalled, unread = null;   // Offload: unread, why the second read failed
         if (!silent) { const pre = await statWithin(c.src, SOURCE_STALL_MS); if (pre.timeout) silent = run.sourceStalled = stallError('a file could not be opened'); }
         if (!silent) {
           let purged = false;
           try { purged = nocache.purgeFileCache(c.src); } catch(_) {}
           if (!purged) run.dblPurgeFails++;
           try { stable = (await hashPro(c.src, hasher, { stallMs: SOURCE_STALL_MS }) === c.srcHash); }
-          catch(e){ stable=false; if (e && e.stalled) silent = run.sourceStalled = e; }
+          catch(e){ stable=false; unread = e; if (e && e.stalled) silent = run.sourceStalled = e; }
         }
         for (const r of holders) {
           if (silent) {
@@ -1215,7 +1218,9 @@ async function rereadCard(run, pass) {
             r.cksumEntries.push({ rel:c.destRel||c.rel, hash:c.srcHash, size:c.size, mtimeMs:c.mtimeMs, ...(c.side?{side:c.side}:{}) });
           } else {
             r.errors++;
-            r.errorList.push({ file:c.rel, error:'source read unstable', phase:'source' });
+            // Offload: other data, or no second answer at all. `reread` says which.
+            r.errorList.push(unread ? { file:c.rel, error:`could not be read a second time: ${unread.message || unread}`, phase:'source', reread:'failed' }
+              : { file:c.rel, error:'source read unstable', phase:'source', reread:'other' });
             r.unstableFiles.push(c.rel);
           }
         }
@@ -1391,6 +1396,7 @@ async function verifyDestinations(run) {
     };
     Object.assign(pass, { srcByRel, srcPassTotal, emit, emitDest });
     await verifyEachDestination(run, pass);
+    try { mediaCheck.begin(run); } catch (_) {}   // Offload: the damage check, beside the second read of the card
     await rereadCard(run, pass);
     await writeManifests(run);
   } else if (!ctl.cancelCopy) {
@@ -1400,6 +1406,7 @@ async function verifyDestinations(run) {
     // file list.
     for (const r of R) for (const c of r.copied)
       r.copiedForSentinel.push({ p:c.rel.replace(/\\/g,'/'), s:c.size, m:Math.floor(c.mtimeMs/1000), ...(c.destRel&&c.destRel!==c.rel?{d:c.destRel}:{}) });
+    try { mediaCheck.begin(run); } catch (_) {}   // Offload: the damage check
   }
 }
 

@@ -124,6 +124,7 @@ Object.assign(ingestoAPI, {
   popoverHide:          ()              => ipcRenderer.send('popover-hide'),
   openFullWindow:       ()              => ipcRenderer.invoke('open-full-window'),
   ingestRunning:        ()              => ipcRenderer.invoke('ingest-running'),
+  skipDamageCheck:      ()              => ipcRenderer.invoke('skip-damage-check'),
   onPopoverShown:       (cb)            => subscribe('popover-shown', (_, d) => cb(d)),
   onIngestBusy:         (cb)            => subscribe('ingest-busy', (_, on) => cb(on)),
   cardsCurrent:         ()              => ipcRenderer.invoke('cards-current'),

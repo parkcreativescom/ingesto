@@ -181,6 +181,38 @@ console.log('\nthe camera letters a project remembers (.offload.json)');
      'and is replaced by the next write');
 }
 
+console.log('\nthe damaged files a project remembers (.offload.json)');
+{
+  const proj = path.join(MAIN, 'DAMAGED'); fs.mkdirSync(proj);
+  const file = path.join(proj, '.offload.json'), read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ v: 1, note: 'keep me', cameras: { 'Sony FX3': 'A' } }));
+  const entry = (i, more) => Object.assign({ path: 'DCIM/P' + i + '.JPG', size: 100 + i, mtime: 1000000 + i, kind: 'JPG', what: 'end', card: 'same', sample: 's' + i }, more);
+  const put = (roll, entries, more) => P.rememberDamage(proj, Object.assign({ roll, dayFolder: '20261206_Day03', entries, answered: entries.map(e => e.path), whole: [] }, more));
+  await put('A001', [entry(1), entry(2)]);
+  ok(JSON.stringify(Object.keys(read().damaged[0])) === '["roll","dayFolder","path","size","mtime","kind","what","card","sample"]' && read().note === 'keep me' && read().cameras['Sony FX3'] === 'A', 'the entries as the plan has them; the other keys are kept');
+  const before = fs.statSync(file).mtimeMs; await put('A002', []);
+  ok(fs.statSync(file).mtimeMs === before, 'nothing found, nothing ended: the file is not written');
+  await put('A001', [entry(1, { what: 'beginning' })]);
+  ok(read().damaged.map(x => x.path + x.what).join() === 'DCIM/P2.JPGend,DCIM/P1.JPGbeginning', 'the same roll checked again: its entry is replaced, the newest last');
+  const whole = (i, sample, more) => ({ entries: [], answered: [entry(i).path], whole: [Object.assign({ path: entry(i).path, size: 100 + i, mtime: 1000000 + i, sample: async () => sample }, more)] });
+  await put('A003', [], whole(1, 'x')); await put('A003', [], whole(1, 's1', { size: 1 })); await put('A003', [], whole(1, 's1', { mtime: 1000005 }));
+  ok(read().damaged.length === 2, 'another sample, size or date found whole: the entry stays');
+  await put('A003', [], whole(1, 's1', { mtime: 1000002 }));
+  ok(read().damaged.map(x => x.path).join() === 'DCIM/P2.JPG', 'the same file found whole in a later roll: it ends');
+  await put('A004', Array.from({ length: 2100 }, (_, i) => entry(i + 10)));
+  ok(read().damaged.length === 2000 && read().damaged[1999].path === 'DCIM/P2109.JPG' && read().damaged[0].path === 'DCIM/P110.JPG', 'the newest 2,000 are kept');
+  const deep = 'D/'.repeat(300);
+  await put('A005', Array.from({ length: 1500 }, (_, i) => entry(i, { path: deep + i + '.JPG' })));
+  const size = fs.statSync(file).size;
+  ok(size <= 1024 * 1024 && size > 900 * 1024 && read().damaged.at(-1).path === deep + '1499.JPG' && read().note === 'keep me', 'never above the 1 MB the app reads: the oldest make room (' + size + ' bytes, ' + read().damaged.length + ' entries)');
+  P.rememberCamera(proj, 'X'.repeat(200), 'B'); for (let i = 0; i < 26; i++) P.rememberCamera(proj, i + 'Y'.repeat(190), 'C');
+  ok(fs.statSync(file).size <= 1024 * 1024 && P.projectState(proj, '', [CAM]).cameras['Sony FX3'] === 'A', 'a camera letter written into a full file does not push it above that');
+  ok(!fs.readdirSync(proj).some(n => n !== '.offload.json'), 'no temp file left behind');
+  let e = null; try { await P.rememberDamage(path.join(MAIN, 'NOPE'), { roll: 'A001', dayFolder: '', entries: [entry(1)], answered: [], whole: [] }); } catch (x) { e = x; }
+  ok(e && /does not exist/.test(e.message) && !fs.existsSync(path.join(MAIN, 'NOPE')), 'a drive that is gone is refused, no folder is made');
+  ok(JSON.stringify(P.rollOf('20261206_Day03/Camera_Media/A_CAM/A001')) === '{"roll":"A001","dayFolder":"20261206_Day03"}', 'the roll and its day folder, from the folder of the copy');
+}
+
 console.log('\nensureProject: the folder on both drives, never a missing root');
 {
   const r1 = H.fresh('roots1'), r2 = H.fresh('roots2');
@@ -367,6 +399,32 @@ console.log('\ntwo look-alike transmitters: same name, size and date, other byte
   await call('start-copy', { sources: [{ name: 'S', path: tiny, shootDate: '20261206', dayNo: 1, camLetter: 'S', rollNo: 3 }],
     destinations: [{ name: 'Main', path: PX }, { name: 'Backup', path: PXB }], options: SND });
   ok((await P.cardVsProject([PX, PXB], tiny, 4)).totalIngested === 1 && (await P.cardVsProject([PX, PXB], tiny2, 4)).totalIngested === 0, 'a file under 48 KB is compared whole');
+}
+
+console.log('\na roll with damaged files, and whether it is a copy of this card');
+{
+  // Another reader gives the damaged file with other bytes in it: size and date the same.
+  const c = makeCard('card-hurt'), clip = 'CLIPS/A001C001.MOV', st = fs.statSync(path.join(c, clip)), day = path.join(MAIN, 'HURT');
+  fs.mkdirSync(day);
+  await call('start-copy', { sources: [{ name: 'A001', path: c, shootDate: '20261206', dayNo: 3, camLetter: 'A', rollNo: 1 }], destinations: [{ name: 'Main', path: day }], options: PRO });
+  const b = fs.readFileSync(path.join(c, clip)), was = b[10000]; b[10000] ^= 0xFF; fs.writeFileSync(path.join(c, clip), b); at(path.join(c, clip), st.mtime);
+  ok(fs.readFileSync(path.join(c, clip))[10000] !== was, 'the largest clip has other bytes now, where the sample looks');
+  ok((await P.cardVsProject([day], c, 4)).totalIngested === 0, 'without an entry the roll is of another card: everything is new');
+  const mark = (more) => fs.writeFileSync(path.join(day, '.offload.json'), JSON.stringify({ damaged: [].concat(more).map(m => Object.assign({ roll: 'A001', dayFolder: '20261206_Day03', path: clip, size: st.size, mtime: Math.floor(st.mtimeMs / 1000), kind: 'MOV', what: 'end', card: 'same', sample: 'x' }, m)) }));
+  mark({});
+  let r = await P.cardVsProject([day], c, 4);
+  ok(r.totalIngested === 4 && r.knownDamaged.length === 1 && r.knownDamaged[0].rel === clip && r.perDay[DAY1].damaged === 1 && r.perDay[DAY2].damaged === 0, 'with one, the other files decide: all four are offloaded, and one of them is damaged');
+  ok(JSON.stringify(r.knownDamaged[0]) === JSON.stringify({ rel: clip, size: st.size, mtimeSec: Math.floor(st.mtimeMs / 1000), kind: 'MOV', what: 'end', roll: 'A001', dayFolder: '20261206_Day03' }), 'named with its roll');
+  await call('start-copy', { sources: [{ name: 'A002', path: c, shootDate: '20261206', dayNo: 3, camLetter: 'A', rollNo: 2 }], destinations: [{ name: 'Main', path: day }], options: PRO });
+  r = await P.cardVsProject([day], c, 4);
+  ok(r.totalIngested === 4 && r.knownDamaged.length === 0 && r.perDay[DAY1].damaged === 0, 'a second roll holds it without an entry: no damaged file any more, though the first still has one');
+  fs.rmSync(path.join(day, '20261206_Day03', 'Camera_Media', 'A_CAM', 'A002'), { recursive: true });
+  mark({ roll: 'A009' }); ok((await P.cardVsProject([day], c, 4)).totalIngested === 0, 'an entry of another roll does not count for this one');
+  mark(['CLIPS/A001C001.MOV', 'CLIPS/A001C002.MOV', 'CLIPS/A001C003.MOV', 'AUDIO/T001.WAV'].map(p => { const s = fs.statSync(path.join(c, p)); return { path: p, size: s.size, mtime: Math.floor(s.mtimeMs / 1000) }; }));
+  ok((await P.cardVsProject([day], c, 4)).totalIngested === 0, 'every file has one: then they are compared after all');
+  mark({ what: undefined, readAgain: true });
+  r = await P.cardVsProject([day], c, 4);
+  ok(r.totalIngested === 3 && r.knownDamaged.length === 0 && !r.skipKeysByDay[DAY1].some(k => k.startsWith(clip)), 'the card gave other data for it: the roll does not count for this file, it is new');
 }
 
 console.log('\nmanifests: escaped paths, entries without a date');

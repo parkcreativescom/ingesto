@@ -115,7 +115,7 @@ function damageOf(x) {
   const again = new Set(paths(x.readAgain)), all = list(x.damaged);
   for (const f of all) if (f.card === 'other') again.add(f.path);
   const mine = all.filter(f => !again.has(f.path)), own = mine.filter(f => f.card !== 'whole'), known = list(x.known);
-  return { off: x.off === true, failed: x.failed === true, skipped: x.skipped === true, files: num(x.files), left: num(x.left),
+  return { off: x.off === true, failed: x.failed === true, skipped: x.skipped === true && x.left !== 0, files: num(x.files), left: num(x.left),
     whole: counts(x.whole), start: counts(x.start), noend: counts(x.noend), unknown: counts(x.unknown), unknownFiles: paths(x.unknownFiles),
     sameContent: (Array.isArray(x.sameContent) ? x.sameContent : []).filter(p => paths(p).length === 2), models: paths(x.models),
     notChecked: Array.isArray(x.notChecked) ? new Set(paths(x.notChecked)) : null,
@@ -197,11 +197,14 @@ function isJudged(rel) { return isMediaFile(rel) && !/(^|\/)THMBNL\//i.test(rel)
 function damageColumn(dmg, results) {
   const wrong = new Map(), other = new Set(dmg ? dmg.other : []);
   for (const r of results) for (const p of (r.unstableFiles || [])) other.add(String(p));
+  // Not read a second time: that is no other data, and what the check found counts first.
+  const unread = new Set(results.flatMap(r => r.errorList || []).filter(e => e && e.reread === 'failed').map(e => String(e.file)));
   for (const f of (dmg ? dmg.own.concat(dmg.known, dmg.copies) : [])) wrong.set(f.path, 'damaged' + (WRONG[f.what] ? ': ' + wrongShort(f) : ''));
   const ends = (l) => new Set(l.map(e => e[0].split(' in ')[0]));
   const whole = ends(dmg ? dmg.whole : []), not = ends(dmg ? dmg.start.concat(dmg.noend, dmg.unknown) : []);
   const partly = (rel) => { const k = extOf(rel).toUpperCase(); return whole.has(k) && (dmg.notChecked ? !dmg.notChecked.has(rel) : !dmg.left && !not.has(k)); };
-  return { other, of: (rel, copied) => (other.has(rel) ? 'the card gave other data' : wrong.get(rel)
+  return { other, of: (rel, copied) => (other.has(rel) && !unread.has(rel) ? 'the card gave other data' : wrong.get(rel)
+    || (unread.has(rel) ? 'the card could not read it a second time' : '')
     || (!isJudged(rel) ? '' : copied && dmg && !dmg.off && partly(rel) ? 'only partly checked' : 'not checked')) };
 }
 

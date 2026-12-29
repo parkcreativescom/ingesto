@@ -3,7 +3,7 @@
 // Projects: the folders under the projects root (and the same name under the
 // backup root) that the panel offloads into. Main process only. Reads the
 // drives; writes nothing but the project folder itself (ensureProject) and
-// its .offload.json (rememberCamera). Never touches a card: the card is only
+// its .offload.json (rememberCamera, rememberDamage). Never touches a card: the card is only
 // listed (card-days.js), read-only.
 //
 //   listProjects(root, historyEntries, away) -> [{ name, path, mtime }]   newest first,
@@ -15,13 +15,19 @@
 //       more: { name, disk: [project folders], away: [project folders], history }, the
 //       same project on the choice that is not used: read there, or from the history
 //   rememberCamera(projectPath, label, letter) -> true
+//   rememberDamage(projectPath, { roll, dayFolder, entries, answered, whole })   async
+//       what the damage check of a roll found, into the project's .offload.json;
+//       rollOf(relFolder) -> { roll, dayFolder } of a roll's folder in the project
+//   damagedOnCard(projects, fileList, cardPath) -> [{ project, roll, n }]   async, one per
+//       roll with damaged files that are on this card now. projects: [{ name, paths }]
 //   knownByHistory(name, roots, historyEntries) -> bool   a plain name offloaded there before
 //   ensureProject(roots, name, known, nameOk) -> [paths]   known: more roots whose folders name a
 //       project; nameOk: the name was looked up in the history; throws with a message on refusal
 //   cardVsProject(projectPaths, cardPath, rolloverHour)   async
-//       -> { perDay: { day: { media, ingested, onSomeDrives, rolls: [{ roll, dayFolder }] } },
+//       -> { perDay: { day: { media, ingested, onSomeDrives, damaged, rolls: [{ roll, dayFolder }] } },
 //            totalMedia, totalIngested, totalOnSomeDrives,
-//            skipKeysByDay: { day: ['rel|size|mtimeSec'] } }
+//            skipKeysByDay: { day: ['rel|size|mtimeSec'] },
+//            knownDamaged: [{ rel, size, mtimeSec, kind, what, roll, dayFolder }] }
 //
 // Name rules, the roll from a volume name, the next Shooting Day and the free
 // camera letter live in src/shared/offload-projects.js, shared with the panel.
@@ -213,9 +219,78 @@ function rememberCamera(projectPath, label, letter) {
   if (!isDir(projectPath)) throw new Error('The project folder does not exist: ' + projectPath);
   const mem = readMemory(projectPath) || {};
   const cameras = (mem.cameras && typeof mem.cameras === 'object' && !Array.isArray(mem.cameras)) ? mem.cameras : {};
-  const out = Object.assign({}, mem, { v: 1, cameras: Object.assign({}, cameras, { [name]: l }) });
-  writeFileAtomic(path.join(projectPath, MEMORY_FILE), JSON.stringify(out, null, 2) + '\n');
+  writeMemory(projectPath, Object.assign({}, mem, { v: 1, cameras: Object.assign({}, cameras, { [name]: l }) }));
   return true;
+}
+// A file above MEMORY_MAX_BYTES is not read again, and the camera letters in it would be
+// lost: the oldest damaged files make room.
+function writeMemory(projectPath, mem) {
+  const text = (m) => JSON.stringify(m, null, 2) + '\n';
+  let out = text(mem);
+  while (Buffer.byteLength(out) > MEMORY_MAX_BYTES && Array.isArray(mem.damaged) && mem.damaged.length) {
+    mem = Object.assign({}, mem, { damaged: mem.damaged.slice(Math.ceil(mem.damaged.length / 20)) });
+    out = text(mem);
+  }
+  if (Buffer.byteLength(out) > MEMORY_MAX_BYTES) throw new Error(MEMORY_FILE + ' would grow too large');
+  writeFileAtomic(path.join(projectPath, MEMORY_FILE), out);
+}
+
+// ── Damaged files (docs/plans/damage-check.md, section 4) ───────────────────
+// .offload.json, `damaged`: [{ roll, dayFolder, path, size, mtime, kind, what, card, sample }],
+// the newest last. A file the card gave other data for when it was read again has
+// `readAgain: true` in place of `what`: the roll does not count as holding it.
+const DAMAGED_MAX = 2000;
+const nfc = (s) => String(s).normalize('NFC');
+function damagedOf(memory) {
+  return (memory && Array.isArray(memory.damaged) ? memory.damaged : []).filter(x => x && typeof x === 'object' && typeof x.path === 'string' && Number.isFinite(x.size) && Number.isFinite(x.mtime));
+}
+// The roll as rollFolders names it, from its folder in the project.
+function rollOf(relFolder) {
+  const segs = String(relFolder || '').split(/[\\/]/).filter(Boolean);
+  return { roll: segs[segs.length - 1] || '', dayFolder: segs.find(s => DAY_FOLDER.test(s)) || '' };
+}
+// entries: the damaged files of the roll, without roll and dayFolder. answered: the paths
+// the check has an answer for; what this roll had about them before is replaced. whole:
+// the files it found whole and this drive has a good copy of, [{ path, size, mtime,
+// sample() }]: an entry about the same file ends, whatever roll it is of.
+async function rememberDamage(projectPath, o) {
+  const same = (x, f) => nfc(x.path) === nfc(f.path) && x.size === f.size && Math.abs(x.mtime - f.mtime) <= MTIME_SLACK_SEC;
+  const whole = new Map(o.whole.map(f => [nfc(f.path), f])), ended = new Map();   // path -> { file, sample }
+  for (const x of damagedOf(readMemory(projectPath))) {
+    const f = whole.get(nfc(x.path));
+    if (f && same(x, f) && !ended.has(nfc(x.path))) ended.set(nfc(x.path), { f, sample: await f.sample() });
+  }
+  // Read again: a camera letter may have been written meanwhile. No wait from here on.
+  if (!isDir(projectPath)) { if (!o.entries.length) return; throw new Error('The project folder does not exist: ' + projectPath); }
+  const mem = readMemory(projectPath) || {}, old = damagedOf(mem), answered = new Set(o.answered.map(nfc));
+  const kept = old.filter(x => {
+    if (x.roll === o.roll && x.dayFolder === o.dayFolder && answered.has(nfc(x.path))) return false;
+    const e = ended.get(nfc(x.path));
+    return !(e && e.sample && e.sample === x.sample && same(x, e.f));
+  });
+  if (kept.length === old.length && !o.entries.length) return;
+  const damaged = kept.concat(o.entries.map(e => Object.assign({ roll: o.roll, dayFolder: o.dayFolder }, e))).slice(-DAMAGED_MAX);
+  writeMemory(projectPath, Object.assign({}, mem, { v: 1, damaged }));
+}
+
+// Every card starts with a new project, so this is asked over all of them, by path, size,
+// date and sample, whatever is on the screen. A project's drives are read together: an
+// entry can have ended on one of them only.
+async function damagedOnCard(list, fileList, cardPath) {
+  const card = new Map(fileList.map(f => [nfc(f.rel) + '|' + f.size, f])), samples = new Map(), out = [];
+  for (const p of list) {
+    const rolls = new Map();   // day folder + roll -> its files on this card
+    for (const x of p.paths.flatMap(dir => damagedOf(readMemory(dir)))) {
+      const f = x.readAgain ? null : card.get(nfc(x.path) + '|' + x.size);
+      if (!f || !x.sample || Math.abs(f.mtimeSec - x.mtime) > MTIME_SLACK_SEC) continue;
+      if (!samples.has(f.rel)) samples.set(f.rel, await fileSample(path.join(cardPath, f.rel)));
+      if (samples.get(f.rel) !== x.sample) continue;
+      const k = x.dayFolder + '|' + x.roll;
+      if (!rolls.has(k)) { rolls.set(k, new Set()); out.push({ project: p.name, roll: String(x.roll), files: rolls.get(k) }); }
+      rolls.get(k).add(f.rel);
+    }
+  }
+  return out.map(r => ({ project: r.project, roll: r.roll, n: r.files.size }));
 }
 
 // The project folder on every root. A root that is not there is refused, not
@@ -344,6 +419,12 @@ async function rollFolders(root) {
 // their bytes (card-days.js fileSample), since name, size and date alone do
 // not tell two Rode transmitters apart (review C1).
 //
+// Damaged files (.offload.json): a roll whose file the card gave other data for later does
+// not count for that file. A damaged file is no proof that a roll is of another card, since
+// a reader can give it whole: it is left out of the samples while the roll has others. A
+// file counts as known to be damaged when on one of the drives every roll that holds it
+// has an entry for it; by the sample such a copy would be passed over in silence.
+//
 // skipKeys are the engine's own keys (engine.js scanCard), for "Copy only
 // what is new". Media files only: sidecars are small and copied again with
 // the new roll. Reads only; async, so the main process stays responsive
@@ -354,6 +435,13 @@ async function cardVsProject(projectPaths, cardPath, rolloverHour) {
   for (const p of (Array.isArray(projectPaths) ? projectPaths : [projectPaths])) {
     if (typeof p === 'string' && p && path.isAbsolute(p) && !roots.some(r => samePath(r, p))) roots.push(p);
   }
+  // Per root: roll + 'rel|size' -> the entry of a damaged file
+  const rollKey = (r) => r.dayFolder + '|' + r.roll + '|';
+  const hurt = roots.map(root => new Map(damagedOf(readMemory(root)).map(x => [rollKey(x) + nfc(x.path) + '|' + x.size, x])));
+  const entryOf = (i, r, f) => {
+    const x = hurt[i].size ? hurt[i].get(rollKey(r) + nfc(f.rel) + '|' + f.size) : null;
+    return x && Math.abs(x.mtime - f.mtimeSec) <= MTIME_SLACK_SEC ? x : null;
+  };
   // Per root: 'rel|size' -> [{ mtimeSec, roll }]
   const known = [];
   for (const root of roots) {
@@ -386,13 +474,14 @@ async function cardVsProject(projectPaths, cardPath, rolloverHour) {
   const mediaFiles = cardFileList(cardPath, rolloverHour).filter(f => f.media && f.day);
   const matched = [];
   const byRoll = new Map();   // drive index + roll folder -> [card file]
+  const damagedIn = new Map();   // the same -> the ones of them that have an entry
   for (const f of mediaFiles) {
     const relNfc = f.rel.normalize('NFC');
     const found = [];
     for (let i = 0; i < known.length; i++) {
-      const h = roots.length ? await holders(known[i], f, relNfc) : [];
+      const h = (roots.length ? await holders(known[i], f, relNfc) : []).filter(r => !(entryOf(i, r, f) || {}).readAgain);
       found.push(h);
-      for (const r of h) { const k = i + '|' + r.path; if (!byRoll.has(k)) byRoll.set(k, []); byRoll.get(k).push(f); }
+      for (const r of h) { const k = i + '|' + r.path; const m = entryOf(i, r, f) ? damagedIn : byRoll; if (!m.has(k)) m.set(k, []); m.get(k).push(f); }
     }
     matched.push({ f, found });
   }
@@ -401,6 +490,7 @@ async function cardVsProject(projectPaths, cardPath, rolloverHour) {
   // second, so the bytes are looked at: up to three of the matched files of a
   // roll (the largest) against their samples on the card. One that differs or
   // cannot be read: none of the roll's matches count, on that drive.
+  for (const [k, files] of damagedIn) if (!byRoll.has(k)) byRoll.set(k, files);
   const bad = new Set();
   const cardSample = new Map();
   for (const [k, files] of byRoll) {
@@ -411,10 +501,10 @@ async function cardVsProject(projectPaths, cardPath, rolloverHour) {
       if (a !== b || a.startsWith('err:') || b.startsWith('err:')) { bad.add(k); break; }
     }
   }
-  const perDay = {}, skipKeysByDay = {}, rollsSeen = {};
+  const perDay = {}, skipKeysByDay = {}, rollsSeen = {}, knownDamaged = [];
   let totalMedia = 0, totalIngested = 0, totalOnSomeDrives = 0;
   for (const { f, found: all } of matched) {
-    const d = perDay[f.day] || (perDay[f.day] = { media: 0, ingested: 0, onSomeDrives: 0, rolls: [] });
+    const d = perDay[f.day] || (perDay[f.day] = { media: 0, ingested: 0, onSomeDrives: 0, damaged: 0, rolls: [] });
     if (!skipKeysByDay[f.day]) { skipKeysByDay[f.day] = []; rollsSeen[f.day] = new Set(); }
     d.media++; totalMedia++;
     if (!roots.length) continue;
@@ -424,6 +514,8 @@ async function cardVsProject(projectPaths, cardPath, rolloverHour) {
     if (onDrives < roots.length) { d.onSomeDrives++; totalOnSomeDrives++; continue; }
     d.ingested++; totalIngested++;
     skipKeysByDay[f.day].push(`${f.rel}|${f.size}|${f.mtimeSec}`);
+    const x = found.map((h, i) => h.map(r => entryOf(i, r, f))).filter(l => l.every(Boolean)).map(l => l[0])[0];
+    if (x) { d.damaged++; knownDamaged.push({ rel: f.rel, size: f.size, mtimeSec: f.mtimeSec, kind: x.kind, what: x.what, roll: x.roll, dayFolder: x.dayFolder }); }
     for (const h of found) for (const r of h) {
       const k = r.roll + '|' + r.dayFolder;
       if (!rollsSeen[f.day].has(k)) { rollsSeen[f.day].add(k); d.rolls.push({ roll: r.roll, dayFolder: r.dayFolder }); }
@@ -432,8 +524,8 @@ async function cardVsProject(projectPaths, cardPath, rolloverHour) {
   for (const d of Object.values(perDay)) {
     d.rolls.sort((a, b) => (a.roll < b.roll ? -1 : a.roll > b.roll ? 1 : 0));
   }
-  return { perDay, totalMedia, totalIngested, totalOnSomeDrives, skipKeysByDay };
+  return { perDay, totalMedia, totalIngested, totalOnSomeDrives, skipKeysByDay, knownDamaged };
 }
 
-module.exports = { listProjects, projectNameOk, knownByHistory, projectState, rememberCamera, ensureProject, cardVsProject,
+module.exports = { listProjects, projectNameOk, knownByHistory, projectState, rememberCamera, rememberDamage, rollOf, damagedOnCard, ensureProject, cardVsProject,
   readAscMhlEntries, rollFolders, DAY_FOLDER, MAX_PROJECTS };

@@ -14,6 +14,10 @@
 //   runStarted(event, options, destinations, sources) / relay(event, channel, data) / runEnded()
 //   offloadOn()     an offload of the panel is open, from its first roll to its last
 //                   report (the quit guard asks it: between two rolls nothing copies)
+//   checkDamage(event, source, destinations, results, options)   the damage check of the
+//                   roll just copied: waits for it and puts its answer on every result, as
+//                   `damage`, and into lastRun for the finish step. Never throws
+//   copyStopped()   the copy was cancelled: its damage check ends too
 //   sendPopover(channel, ...data)
 'use strict';
 
@@ -32,11 +36,13 @@ const { MODE, modeVerifiesContents } = require('../shared/modes');
 const { overallProgress } = require('../shared/offload-run');
 const { cardDays, cardPrint, cardFileList } = require('./card-days');
 const finish = require('./offload-finish');
+const mediaCheck = require('./media-check');
 
 let ctx = { createWindow: () => {}, getMainWindow: () => null, sendUI: () => {} };
 let run = null;   // the ingest in progress: { plan, state, pct, source }
 // The last ingest started, kept after it ends: the reports are written for
-// its destinations only. { dests: [{ path, name }], skipKeys, mode }
+// its destinations only. { dests: [{ path, name }], skipKeys, mode, damage, lastRoll }
+// damage: the answer of the damage check; lastRoll: no other roll of its offload follows.
 let lastRun = null;
 
 const isMac = process.platform === 'darwin';
@@ -54,6 +60,9 @@ function init(c) {
   ipcMain.on('popover-hide', () => tray.hidePopover());
   ipcMain.handle('open-full-window', async () => { openFull(); return true; });
   ipcMain.handle('ingest-running', async () => !!run);
+  ipcMain.handle('skip-damage-check', async () => mediaCheck.skip());
+  // A process that hangs in a read would outlive the app and keep the drive in use.
+  app.on('will-quit', () => mediaCheck.endAll());
   // Cards and settings.
   ipcMain.handle('cards-current', async () => cardWatch.current());
   // The panel opens: look again (a mount event missed, a card pulled while it
@@ -74,7 +83,9 @@ function init(c) {
   ipcMain.handle('card-days', async (_, p, rollover) => {
     // One walk of the card, for the dates and for the print.
     const hour = Number(rollover) || 0, list = cardFileList(String(p), hour);
-    const r = cardDays(String(p), hour, list); r.print = await cardPrint(String(p), hour, list); return r;
+    const r = cardDays(String(p), hour, list); r.print = await cardPrint(String(p), hour, list);
+    r.damagedBefore = await damagedBefore(list, String(p)).catch(() => []);
+    return r;
   });
 
 
@@ -118,14 +129,24 @@ function init(c) {
   // The folders of the settings that are not there.
   const missingRoots = (p) => rootsOf(p).filter(f => !isFolder(f));
   const history = () => { try { return localHistory.readEntries(userData()); } catch (_) { return []; } };
-  ipcMain.handle('projects-list', async () => {
-    // Decided afresh: a drive that has gone to sleep since must not be read for this.
-    const p = prefs(), d = await drive.decide(p);
+  const listOf = (p, d) => {
     if (!d) return p.projectsRoot ? projects.listProjects(p.projectsRoot, history()) : [];
     // The projects of both choices, the one in use first.
     const all = choices(d).map(x => x.folder).sort((a, b) => (b === d.folder) - (a === d.folder));
     return projects.listProjects(all, history(), unread(d));
+  };
+  ipcMain.handle('projects-list', async () => {
+    // Decided afresh: a drive that has gone to sleep since must not be read for this.
+    const p = prefs();
+    return listOf(p, await drive.decide(p));
   });
+  // What earlier offloads found on this card, over the projects of that list and all their
+  // folders that are read: the backup drive alone knows it too.
+  async function damagedBefore(list, cardPath) {
+    const p = prefs(), d = await drive.last(p);
+    const roots = (d ? readable(d) : [p.projectsRoot]).concat(p.backupRoot).filter(Boolean);
+    return projects.damagedOnCard(listOf(p, d).map(x => ({ name: x.name, paths: roots.map(r => path.join(r, x.name)) })), list, cardPath);
+  }
   ipcMain.handle('project-state', async (_, name) => {
     const s = prefs(), d = await drive.decide(s), p = decided(s, d);
     const where = projectPaths(name, p, d);
@@ -151,8 +172,10 @@ function init(c) {
     const where = projectPaths(name, p, d);
     const h = Number(rollover);
     const hour = Number.isInteger(h) && h >= 0 && h <= 11 ? h : p.rolloverHour;
-    if (typeof cardPath !== 'string' || !cardPath) return { perDay: {}, totalMedia: 0, totalIngested: 0, totalOnSomeDrives: 0, skipKeysByDay: {} };
-    return projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour);
+    if (typeof cardPath !== 'string' || !cardPath) return { perDay: {}, totalMedia: 0, totalIngested: 0, totalOnSomeDrives: 0, skipKeysByDay: {}, knownDamaged: [] };
+    const r = await projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour);
+    keepKnown(cardPath, name, r.knownDamaged);
+    return r;
   });
   // Not on a card, whatever the settings say (cardRefusal). Asked before anything is made.
   // shown: the folder on the panel's screen, told when a second choice is set. The drives
@@ -394,6 +417,7 @@ function runStarted(event, options, destinations, sources) {
     dests: (Array.isArray(destinations) ? destinations : []).filter(d => d && typeof d.path === 'string').map(d => ({ path: d.path, name: String(d.name || '') })),
     skipKeys: Array.isArray(o.skipKeys) ? o.skipKeys.slice() : [],
     mode: typeof o.mode === 'string' ? o.mode : null,
+    damage: null, lastRoll: isLastRoll(o.offload),
   };
   run = {
     plan: {
@@ -425,17 +449,55 @@ function relay(event, channel, data) {
 }
 function runEnded() {
   run = null;
+  mediaCheck.drop();   // nothing is left of it, unless the engine itself threw
   tray.setBusy(false);
   sendPopover('ingest-busy', false);
 }
 
+// ── The damage check ────────────────────────────────────────────────────────
+// The damaged files of earlier rolls that a check of a card against its project named, as
+// main found them: a run that passes over them says so, and not on the panel's word.
+const knownOf = new Map();   // card and project -> knownDamaged of cardVsProject, the last few
+const knownKey = (card, project) => card + '\n' + project;
+function keepKnown(card, project, list) {
+  const k = knownKey(card, project);
+  knownOf.delete(k); knownOf.set(k, list);
+  while (knownOf.size > 20) knownOf.delete(knownOf.keys().next().value);
+}
+function passedOver(source, options) {
+  const o = options || {}, skipped = new Set(Array.isArray(o.skipKeys) ? o.skipKeys : []);
+  return (knownOf.get(knownKey(source.path, o.offload && o.offload.project)) || []).filter(f => skipped.has(f.rel + '|' + f.size + '|' + f.mtimeSec))
+    .map(f => ({ path: f.rel, kind: f.kind, what: f.what, roll: f.roll, dayFolder: f.dayFolder }));
+}
+function isLastRoll(offload) {
+  const rolls = offload && offload.split && Array.isArray(offload.split.rolls) ? offload.split.rolls : [];
+  return !rolls.length || (rolls[rolls.length - 1] || {}).roll === offload.roll;
+}
+async function checkDamage(event, source, destinations, results, options) {
+  let known = [], damage = null;
+  try {
+    if (!options || !options.offload) { mediaCheck.drop(); return; }
+    known = passedOver(source, options);
+    if (run) run.checking = results.some(r => r && (r.errors || !r.success)) ? 'errors' : 'good';
+    damage = await mediaCheck.answer({ source, destinations, results, options, known, tell: (d) => relay(event, 'copy-progress', d) });
+  } catch (_) { try { mediaCheck.drop(); damage = mediaCheck.broken(results, known); } catch (e) { damage = { files: 0, left: 0, damaged: [], known, failed: true }; } }
+  if (run) run.checking = '';
+  if (lastRun) lastRun.damage = damage;
+  for (const r of results) if (r) r.damage = damage;
+}
+function copyStopped() { mediaCheck.stop(); }
+
 // The words of the quit question when nothing copies any more and every open offload is in
-// its last finish step; '' otherwise, and main.js says that an ingest runs.
+// its last finish step; '' otherwise, and main.js says that an ingest runs. The damage check
+// comes before that step: the copies are made, but not between two rolls of one offload.
 function quitText(what) {
+  if (run && run.checking && lastRun && lastRun.lastRoll) return what === 'message' ? 'The damage check of the last offload is still running.'
+    : (run.checking === 'errors' ? 'The offload has errors. Do not format this card.' : modeVerifiesContents(lastRun.mode) ? 'The copies are verified.' : 'The copies are finished.')
+      + ' Quitting now ends the check, and the reports are not written.';
   if (run || !open.length || finish.writingLast() < open.length) return '';
   return what === 'message' ? 'The reports of the last offload are still being written.'
     : 'Nothing is being copied any more. Quitting now can leave the reports, the history line or the notification out.';
 }
 
-module.exports = { init, ready, showPanel, sendPopover, openFull, fullWindowClosed, runStarted, relay, runEnded,
+module.exports = { init, ready, showPanel, sendPopover, openFull, fullWindowClosed, runStarted, relay, runEnded, checkDamage, copyStopped,
   volumesChanged, isRunning: () => !!run, offloadOn: () => open.length > 0, quitText };

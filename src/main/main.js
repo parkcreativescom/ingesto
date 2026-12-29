@@ -584,6 +584,8 @@ ipcMain.handle('start-copy', async (event, { sources, destinations, options }) =
     const sourceResults = await performCopyMulti(source, destinations, options,
       prog => offload.relay(event, 'copy-progress', prog)   // Offload: to the window that started the run
     );
+    // Offload: the damage check ends before anything is said about this roll. Never throws.
+    await offload.checkDamage(event, source, destinations, sourceResults, options);
     allResults.push(...sourceResults);
 
     // ── Write sentinel on the source card after successful ingest ────────
@@ -645,7 +647,7 @@ ipcMain.handle('start-copy', async (event, { sources, destinations, options }) =
   return cleaned;
   } finally { ctl.activeCopyCount--; lockedHere.forEach(unlockSource); offload.runEnded(); }
 });
-ipcMain.handle('cancel-copy', async () => { ctl.cancelCopy = true; ctl.pauseCopy = false; pauseEnd(); return true; });
+ipcMain.handle('cancel-copy', async () => { ctl.cancelCopy = true; ctl.pauseCopy = false; pauseEnd(); offload.copyStopped(); return true; });   // Offload: its damage check ends too
 ipcMain.handle('pause-copy',  async () => { ctl.pauseCopy = true;  return true; });
 ipcMain.handle('resume-copy', async () => { ctl.pauseCopy = false; pauseEnd(); return true; });
 // ─── Re-copy only the files that failed verification, into the SAME folder ───
