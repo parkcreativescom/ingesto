@@ -17,7 +17,7 @@ document.addEventListener('mouseover', e => {
   const r = t.getBoundingClientRect();
   const tw = _tipEl.offsetWidth, th = _tipEl.offsetHeight;
   let left = r.left + r.width/2 - tw/2;
-  left = Math.max(6, Math.min(left, window.innerWidth - tw - 6));
+  left = Math.max(24, Math.min(left, window.innerWidth - tw - 24));
   let top = r.bottom + 8;
   if (top + th > window.innerHeight - 6) top = r.top - th - 8; // flip above if no room below
   _tipEl.style.left = left + 'px';

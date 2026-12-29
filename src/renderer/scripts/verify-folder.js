@@ -48,6 +48,7 @@ function showVerifyResult(res, folder){
   const ICO_CHECK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.801 10A10 10 0 1 1 17 3.335"/><path d="m9 11 3 3L22 4"/></svg>';
   const ICO_X='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>';
   const ICO_WARN='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
+  const ov=document.getElementById('verify-result-ov');
   const ico=document.getElementById('vf-r-ico');
   const grid=document.getElementById('vf-r-grid');
   const lists=document.getElementById('vf-r-lists');
@@ -56,6 +57,7 @@ function showVerifyResult(res, folder){
   const folderName = folder.replace(/[\\/]+$/,'').split(/[\\/]/).pop();
 
   if(!res || !res.ok){
+    ov.dataset.kind='none';
     ico.className='sum-ico cancel'; ico.innerHTML=ICO_WARN;
     title.className='sum-h1 vf-o';
     title.textContent='NOTHING TO VERIFY HERE';
@@ -94,6 +96,8 @@ function showVerifyResult(res, folder){
   const emptyManifest = res.total === 0;
   const state = foundBad ? 'red' : res.canceled ? 'stopped'
               : emptyManifest ? 'stopped' : ok ? 'green' : 'amber';
+  // The band of the window (window.css).
+  ov.dataset.kind = state==='green' ? 'verified' : state==='red' ? 'failed' : res.canceled ? 'stopped' : 'partial';
   ico.className='sum-ico '+({green:'ok',amber:'cancel',stopped:'cancel',red:'err'})[state];
   ico.innerHTML = state==='green'?ICO_CHECK:state==='red'?ICO_X:ICO_WARN;
   title.className='sum-h1 '+({green:'vf-g',amber:'vf-o',stopped:'vf-o',red:'vf-r'})[state];

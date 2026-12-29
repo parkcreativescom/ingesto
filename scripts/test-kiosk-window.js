@@ -38,7 +38,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
 // ── DOM ─────────────────────────────────────────────────────────────────────
 let els = {}, ejected = [];
 function makeEl() {
-  const el = { className:'', innerHTML:'', textContent:'', _cl:new Set(),
+  const el = { className:'', innerHTML:'', textContent:'', dataset:{}, _cl:new Set(),
                classList:{ add:c=>el._cl.add(c), remove:c=>el._cl.delete(c),
                            toggle:(c,v)=>{ v?el._cl.add(c):el._cl.delete(c); },
                            contains:c=>el._cl.has(c) } };
@@ -94,6 +94,7 @@ const run = (R, sources) => {
   return { title:(els['kr-title']||makeEl()).textContent,
            sub, answer: m ? m[1] : null,
            cls:(els['kr-card']||makeEl()).className,
+           kind:(els['kr-card']||makeEl()).dataset.kind,
            btn:(els['kr-btn']||makeEl()).textContent,
            ejected: ejected.slice() };
 };
@@ -284,6 +285,23 @@ console.log('\nkiosk mode cannot be entered over a running ingest');
   kctx.S._starting = false;
   kctx.enterKiosk();
   ok(kctx.S.kioskMode === true, 'and once the station is idle it works');
+}
+
+console.log('\nthe band says the same as the words (data-kind)');
+{
+  for (const [want, what, o] of [
+    ['verified', 'verified', {}],
+    ['verified', 'nothing new on the card', { totalFiles:0, copiedFiles:0, skippedFiles:186 }],
+    ['copied',   'FAST', { mode:'fast' }],
+    ['copied',   'SIZE CHECK', { mode:'normal' }],
+    ['partial',  'a check that may have read from memory', { doubleReadCached:true }],
+    ['partial',  'no checksum list', { mode:'pro', sidecarFailed:['checksum list'] }],
+    ['none',     'an empty card', { success:false, errors:1, totalFiles:0, copiedFiles:0, emptyReason:'no-files' }],
+    ['none',     'not started', { success:false, refused:true, errors:1, totalFiles:0 }],
+    ['stopped',  'stopped', { success:false, canceled:true, copiedFiles:12 }],
+    ['failed',   'a file lost', { success:false, errors:1, failedFiles:['A.MOV'] }],
+    ['failed',   'a card that reads differently twice', { success:false, unstableFiles:['A.MOV'] }],
+  ]) { const v = run([card(o)]); ok(v.kind === want, `${what}: ${v.kind}`); }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

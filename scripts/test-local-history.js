@@ -131,9 +131,9 @@ const file = path.join(userData, LH.FILE_NAME);
     const els = {};
     const c = vm.createContext({ S: { historyHidden: ['x', 'y'], historyLocal: true, dests: [], historyView: 'computer' }, _sessOpen: new Set(),
       historyKey: r => r.n, esc: x => String(x == null ? '' : x).replace(/[&<>"]/g, ''), fmtSize: () => '1 GB', sessDetails: () => '',
-      SESS_ICON: { 'r-ok': '', 'r-err': '', 'r-suspect': '' }, Number, String, Array, Set, Math, Date, isNaN,
+      Number, String, Array, Set, Math, Date, isNaN,
       document: { getElementById: (id) => (els[id] = els[id] || { innerHTML: '', textContent: '', disabled: false, querySelector: () => null, querySelectorAll: () => [] }) } });
-    vm.runInContext(['historyViewNow', 'fmtDay', 'renderSessionLog'].map(n => extractFn(REND, n)).join('\n'), c);
+    vm.runInContext(['historyViewNow', 'fmtDay', 'sessKind', 'renderSessionLog'].map(n => extractFn(REND, n)).join('\n'), c);
     const t0 = new Date(2026, 10, 2, 9, 0).getTime();
     c.renderSessionLog([
       { rec: rec('002'), ts: t0 + DAY, local: true, drives: ['RAID'], gone: false, destPath: '/R' },

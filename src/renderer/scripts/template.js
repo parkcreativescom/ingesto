@@ -90,7 +90,7 @@ function askText(title, sub, placeholder){
     if(askTextClose) askTextClose(null);
     const ov=document.createElement('div');
     ov.id='asktext-ov';
-    ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:6000;display:flex;align-items:center;justify-content:center;padding:16px;';
+    ov.style.cssText='position:fixed;inset:0;background:var(--veil);z-index:6000;display:flex;align-items:center;justify-content:center;padding:16px;';
     ov.innerHTML=`<div class="mi-card" style="max-width:460px;">`+
       `<div class="mi-h">${esc(title)}</div>`+
       (sub?`<div class="mi-sub">${esc(sub)}</div>`:'')+

@@ -78,7 +78,7 @@ async function redoDoubleRead(){
   if(!job) return;
   const btn = document.getElementById('dr-redo');
   const out = document.getElementById('dr-result');
-  if(btn){ btn.disabled = true; btn.textContent = '⟳ Unmounting and re-reading…'; btn.style.opacity = '.6'; }
+  if(btn){ btn.disabled = true; btn.textContent = '⟳ Unmounting and re-reading…'; }
   let res = null;
   try{ res = await window.ingesto.redoDoubleRead(job); }
   catch(e){ res = { ok:false, error: e && e.message }; }
@@ -88,7 +88,7 @@ async function redoDoubleRead(){
     out.innerHTML = `<div style="color:var(--orange);">The card couldn't be checked (${why}). `+
       `This is usually another app using the card. Close Finder windows or photo apps and try again. `+
       `Your copied files are not affected.</div>`;
-    if(btn){ btn.disabled=false; btn.style.opacity=''; btn.textContent='⟳ Check card'; }
+    if(btn){ btn.disabled=false; btn.textContent='⟳ Check card'; }
     return;
   }
   if(btn) btn.style.display='none';

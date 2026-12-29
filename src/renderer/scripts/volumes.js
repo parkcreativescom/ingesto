@@ -75,7 +75,7 @@ function proposeNewVolumes(vols){
     `<div class="mi-card">`+
     `<div class="mi-h">${n} new drive${n>1?'s':''} detected</div>`+
     `<div class="mi-sub">Add ${n>1?'them':'it'} as ingest source${n>1?'s':''}?</div>`+
-    `<div class="mi-row" style="border-top:none;"><div class="mi-body vp-names">${esc(names)}</div></div>`+
+    `<div class="mi-row"><div class="mi-body vp-names">${esc(names)}</div></div>`+
     `<div class="vp-actions">`+
     `<button class="vp-use">Add card${n>1?'s':''}</button>`+
     `<button class="vp-ign">Ignore</button></div>`+
@@ -109,7 +109,7 @@ function renderVolumes(){
     hiddenBadge.textContent = hiddenCount>0 ? (hiddenCount+' hidden') : '';
   }
   if(!shown.length){
-    grid.innerHTML=`<div class="empty"><div class="empty-ico" style="opacity:1;color:var(--red);"><svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 2 20 20"/><path d="M8.35 2.69A10 10 0 0 1 21.3 15.65"/><path d="M19.08 19.08A10 10 0 1 1 4.92 4.92"/></svg></div><div class="empty-txt">No volumes found</div></div>`;
+    grid.innerHTML=`<div class="empty"><div class="empty-ico" style="opacity:1;"><svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 2 20 20"/><path d="M8.35 2.69A10 10 0 0 1 21.3 15.65"/><path d="M19.08 19.08A10 10 0 1 1 4.92 4.92"/></svg></div><div class="empty-txt">No volumes found</div></div>`;
     return;
   }
   grid.innerHTML=shown.map((v,i)=>{

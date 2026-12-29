@@ -39,7 +39,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
 // Every node the function touches, and nothing else. classList is a real set,
 // so "did the overlay open" is a fact and not a string match.
 function makeEl() {
-  return { className: '', innerHTML: '', textContent: '',
+  return { className: '', innerHTML: '', textContent: '', dataset: {},
            _cl: new Set(),
            get classList() { const s = this._cl; return { add: c => s.add(c), remove: c => s.delete(c),
                                                          contains: c => s.has(c) }; } };
@@ -66,6 +66,7 @@ const show = (res) => { for (const id in els) { els[id].className=''; els[id].in
                                  icls: els['vf-r-ico'].className,
                                  ico: els['vf-r-ico'].innerHTML,
                                  lists: els['vf-r-lists'].innerHTML,
+                                 kind: els['verify-result-ov'].dataset.kind,
                                  sub: els['vf-r-sub'].textContent,
                                  open: els['verify-result-ov'].classList.contains('open') }; };
 
@@ -157,6 +158,17 @@ console.log('\na folder that was never ingested with a manifest');
   ok(/Nothing is wrong with the folder/.test(v.lists), 'and the text says so outright');
   ok(v.open === true, 'the window still opens');
 }
+
+console.log('\nthe band says the same as the words (data-kind)');
+for (const [want, what, res] of [
+  ['verified', 'everything matches', R()],
+  ['partial',  'a file the manifest does not know', R({ extra: ['A.MOV'] })],
+  ['partial',  'a manifest that lists nothing', R({ total: 0, matched: 0 })],
+  ['stopped',  'stopped', R({ canceled: true, matched: 1 })],
+  ['failed',   'a corrupted file', R({ matched: 1, corrupted: ['A.MOV'] })],
+  ['failed',   'corruption found before it was stopped', R({ canceled: true, corrupted: ['A.MOV'] })],
+  ['none',     'no manifest at all', { ok: false, reason: 'no-manifest' }],
+]) { const k = show(res).kind; ok(k === want, `${what}: ${k}`); }
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

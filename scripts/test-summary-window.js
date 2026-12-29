@@ -36,7 +36,7 @@ const IDS = ['s-ico','s-title','s-sub','s-grid','s-grid2','s-cards','s-coldverif
 // is written both ways depending on whether it needs a line break. Without this
 // link the suite would read an empty title and pass on nothing.
 function makeEl() {
-  const el = { className:'', disabled:false, style:{}, _cl:new Set(), onclick:null,
+  const el = { className:'', disabled:false, style:{}, dataset:{}, _cl:new Set(), onclick:null,
                // The handlers are bound on the live page (no DOM here): see the
                // checks on the code of showSummary below.
                querySelector:()=>null, querySelectorAll:()=>[],
@@ -118,6 +118,7 @@ const show = (R) => {
            errs:g('s-errlist').innerHTML, errsShown:(g('s-errs').style||{}).display==='block',
            cold:g('s-coldverify').innerHTML,
            lead:g('s-lead').textContent, leadCls:g('s-lead').className,
+           kind:g('sum-ov').dataset.kind,
            notesShown:(g('s-notes').style||{}).display!=='none', S:ctx.S };
 };
 const tiles = (html) => [...html.matchAll(/class="sr-lbl">([^<]*)</g)].map(m => m[1]);
@@ -139,7 +140,7 @@ console.log('\nSECURE, one card, nothing skipped');
   ok(!/Re-read/.test(v.grid2), 'no second-read tile: SECURE never reads the card twice');
   ok(!/color:var\(--green\)/.test(v.grid2) && !/color:var\(--blue\)/.test(v.grid2),
      'the tempos carry no colour: they are measurements, not verdicts');
-  ok(/color:var\(--orange\)/.test(v.grid), 'only the MODE tile is coloured');
+  ok(/<span class="mbadge bs">SECURE</.test(v.grid) && !/color:/.test(v.grid + v.grid2), 'the MODE tile wears the badge of the mode, and no tile a colour');
 }
 
 console.log('\nFAST says what it did not do, in red');
@@ -163,8 +164,8 @@ console.log('\nPRO with the double read on');
   const v = show([card({ mode:'pro', proAlgo:'xxh128', proDoubleRead:true, verify2Ms:150000 })]);
   ok(v.title === 'ALL FILES COPIED & VERIFIED', 'same promise as SECURE');
   ok(/xxHash128/.test(v.sub), 'the algorithm the operator picked is named');
-  ok(/PRO<span class="sr-opt"> \+ CARD RE-READ<\/span>/.test(v.grid),
-     'the option rides on the SAME line as the mode, smaller');
+  ok(/PRO<\/span><span class="sr-opt"> \+ CARD RE-READ<\/span>/.test(v.grid),
+     'the option rides in the tile of the mode, smaller');
   ok(JSON.stringify(tiles(v.grid2)) === '["Copy","Verify","Re-read","Total","Avg speed"]',
      'five tempo tiles: ' + JSON.stringify(tiles(v.grid2)));
   ok(/n5/.test(v.g2class), 'and the row switches to its tighter type size');
