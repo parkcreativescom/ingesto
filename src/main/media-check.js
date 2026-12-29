@@ -90,13 +90,17 @@ function startChild() {
   kid.on('error', () => { if (!kid.pid) children.delete(kid); c.kill(); });
   kid.on('message', (m) => { if (m && m.id === id) { c.worked = true; give(m); } });
   c.kill = () => { try { kid.kill('SIGKILL'); } catch (_) {} over(); };
-  c.ask = (file) => new Promise((res) => {
-    if (!c.alive) { res({ died: true }); return; }
-    const t = setTimeout(() => { give({ silent: true }); c.kill(); }, limits.stall);
-    settle = (r) => { clearTimeout(t); res(r); };
-    id++;
-    try { kid.send({ id, file }, (e) => { if (e) c.kill(); }); } catch (_) { c.kill(); }
-  });
+  c.ask = async (file) => {
+    const r = await settleWithin(null, () => new Promise((res) => {
+      if (!c.alive) { res({ died: true }); return; }
+      settle = res;
+      id++;
+      try { kid.send({ id, file }, (e) => { if (e) c.kill(); }); } catch (_) { c.kill(); }
+    }), limits.stall);
+    if (!r.timeout) return r.v;
+    c.kill();
+    return { silent: true };
+  };
   return c;
 }
 function endAll() {

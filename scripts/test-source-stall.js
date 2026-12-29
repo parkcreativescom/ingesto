@@ -50,6 +50,21 @@ function silentAfter(chunks) {
   return new Readable({ read() { if (n < chunks) { n++; this.push(Buffer.alloc(1024, 7)); } } });
 }
 
+// The Mac sleeps: nothing runs in this process, and the clock and the timers
+// have moved on when it wakes.
+const asleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// A source with an answer on its way when the Mac falls asleep: it comes `after`
+// ms after waking, as from a reader that has to wake up too.
+function sleepsDuringRead(ms, after) {
+  let n = 0;
+  return new Readable({ read() {
+    n++;
+    if (n === 1) this.push(Buffer.alloc(1024, 7));
+    else if (n === 2) setTimeout(() => { asleep(ms); setTimeout(() => this.push(Buffer.alloc(1024, 8)), after); }, 20);
+    else this.push(null);
+  } });
+}
+
 // What the fake fs answers: the real one, except for the paths listed here.
 const hung = new Set();
 let statCalls = 0;
@@ -57,7 +72,8 @@ const fakeFs = Object.assign({}, fs, {
   promises: Object.assign({}, fs.promises, {
     stat: (p) => { statCalls++; return hung.has(p) ? new Promise(() => {}) : fs.promises.stat(p); },
   }),
-  createReadStream: (p, o) => (p.startsWith('SILENT:') ? silentAfter(+p.slice(7)) : fs.createReadStream(p, o)),
+  createReadStream: (p, o) => (p.startsWith('SILENT:') ? silentAfter(+p.slice(7))
+    : p === 'ASLEEP' ? sleepsDuringRead(1500, 150) : fs.createReadStream(p, o)),
 });
 
 const ctx = vm.createContext({
@@ -219,6 +235,51 @@ const keepAlive = setInterval(() => {}, 1000);
     ctx.stallWatch(s3, 150, () => fired3++);
     await sleep(450);
     ok(fired3 === 0, 'a stream that ends normally is not reported');
+  }
+
+  console.log('\nthe Mac sleeps for longer than the deadline while an answer is on its way');
+  {
+    const MS = 1000;
+    const p = ctx.settleWithin('z1', () => new Promise(r => setTimeout(() => { asleep(1500); setTimeout(() => r('here'), 150); }, 20)), MS);
+    const r = await orHang(p, 5000);
+    ok(r.v === 'here', 'settleWithin: the answer after waking counts');
+    let fired = 0, got = 0;
+    const s = sleepsDuringRead(1500, 150); s.on('data', b => { got += b.length; });
+    const ended = new Promise(res => { s.once('end', () => res('end')); });
+    ctx.stallWatch(s, MS, () => { fired++; s.destroy(); });
+    const how = await Promise.race([ended, sleep(4000).then(() => 'no end')]);
+    ok(fired === 0 && how === 'end' && got === 2048, 'stallWatch: the stream goes on to its end');
+    const out = path.join(tmp, 'asleep.copy');
+    let err = null;
+    try { await orHang(ctx.copyFanOut('ASLEEP', [out], () => {}, null, MS), 5000); } catch (e) { err = e; }
+    ok(!err && fs.statSync(out).size === 2048, 'copyFanOut: the file is copied' + (err ? ' (' + err.message + ')' : ''));
+
+    // Silent before the sleep and after it: given up all the same, one tick
+    // (a quarter of the deadline here) for the sleep, the rest awake.
+    let t0 = Date.now(), at = 0;
+    const p2 = ctx.settleWithin('z2', () => { setTimeout(() => asleep(1500), 20); return new Promise(() => {}); }, MS);
+    const r2 = await orHang(p2, 5000), ms = Date.now() - t0;
+    ok(r2.timeout === true && ms < 1500 + 2 * MS, 'settleWithin: a call that never comes back is still given up (' + ms + ' ms)');
+    t0 = Date.now();
+    const s2 = silentAfter(1); s2.on('data', () => {});
+    ctx.stallWatch(s2, MS, () => { at = Date.now() - t0; });
+    setTimeout(() => asleep(1500), 20);
+    for (let i = 0; i < 50 && !at; i++) await sleep(100);
+    ok(at > 0 && at < 1500 + 2 * MS, 'stallWatch: a stream that stays silent is still given up (' + at + ' ms)');
+  }
+
+  console.log('\nthe deadline keeps its length when nobody sleeps');
+  {
+    for (const ms of [5, 150, 400, 1500]) {
+      let t0 = Date.now(), at = 0;
+      await ctx.settleWithin(null, () => new Promise(() => {}), ms);
+      const a = Date.now() - t0;
+      t0 = Date.now();
+      const s = silentAfter(1); s.on('data', () => {});
+      ctx.stallWatch(s, ms, () => { at = Date.now() - t0; });
+      for (let i = 0; i < 400 && !at; i++) await sleep(10);
+      ok(a >= ms - 2 && a < ms + 700 && at >= ms * 0.7 && at < ms + 700, ms + ' ms: a call after ' + a + ', a stream after ' + at);
+    }
   }
 
   console.log('\ncopyFanOut: the card goes silent in the middle of a file');

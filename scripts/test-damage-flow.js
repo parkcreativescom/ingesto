@@ -260,6 +260,16 @@ const reset = () => { onFork = null; Object.assign(MC.limits, LIMITS); };
     ok(names(r.d.damaged).join() === 'P3.JPG' && r.d.damaged[0].copy === 'Backup' && r.d.left === 0 && kids.at(-1).asked.every(f => f.startsWith(rootB) || f.startsWith(c)), 'every file comes from the Backup');
     onFork = { then: (k) => k.kill('SIGSTOP') }; MC.limits.stall = 300;
     r = await roll(c, 'KILLED', 'A007'); reset(); ok(r.every(x => x.success) && r.d.left === 4 && !r.d.damaged.length, 'neither drive answers: no file is called damaged');
+    // The Mac sleeps for longer than the limit while the process has a question: nothing
+    // runs here, and its answer comes a moment after waking.
+    MC.limits.stall = 1200; n = kids.length;
+    onFork = { then: (k) => { const send = k.send; k.send = function () {
+      if (k.asked.length !== 1) return send.apply(k, arguments);
+      k.kill('SIGSTOP'); const s = send.apply(k, arguments);
+      setTimeout(() => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1700); setTimeout(() => k.kill('SIGCONT'), 100); }, 20);
+      return s; }; } };
+    r = await roll(c, 'KILLED', 'A008'); reset(); same(r, 'the Mac sleeps during the check');
+    ok(kids.length === n + 1 && r.d.left === 0 && r.d.damaged.length === 1 && r.d.damaged[0].copy === 'Main', 'the drive is not given up: every file is checked, by the one process');
     ok(await until(() => alive() === 0), 'no process is left');
   }
 
