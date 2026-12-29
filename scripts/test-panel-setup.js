@@ -365,6 +365,14 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     answer = { ok: true }; page.fire('#su-eject', 'click'); await page.settle(10); ok(page.get('P').screen === 'idle' && su(page) === null, 'ejected: the first screen');
   }
 
+  console.log('\nA path on the setup');
+  {
+    const page = await withSetup({}), parts = [];
+    page.ctx.addPath({ appendChild: (n) => parts.push(n.textContent) }, '/Volumes/RAID/2026-12-22_NIKE_SPOT/20261222_Day01/Camera_Media/A_CAM/A003');
+    ok(parts.join('') === '/Volumes/RAID/2026-12-22_NIKE_SPOT/20261222_Day01/Camera_Media/A_CAM/A003' && parts[parts.length - 1] === 'A003' && parts.includes('2026-12-22_NIKE_SPOT/'), 'whole, and a roll or a project in one piece: ' + parts.join(' '));
+    ok(/\.dest \.path \.part\{[^}]*display:inline-block;max-width:100%/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'renderer', 'popover', 'popover.css'), 'utf8')), 'a piece breaks only when it is longer than the line');
+  }
+
   console.log('\nThe look of a result');
   {
     const page = await withSetup({}), kind = (k, lines) => { page.ctx.drawVerdict({ title: 'x', kind: k, lines: lines || [] }); return page.el('scr-done').dataset.kind; };

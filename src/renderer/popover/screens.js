@@ -14,6 +14,11 @@ function el(tag, cls, text) {
   return e;
 }
 function setText(id, t) { const e = $(id); if (e) e.textContent = t == null ? '' : String(t); }
+// A path that breaks between its folders and never inside a name, unless one is longer than
+// the line: a roll name cut in two ("A0" and "03") reads as another one.
+function addPath(e, path, tag) {
+  for (const part of String(path || '').match(/[^/]*\/|[^/]+$/g) || []) e.appendChild(el(tag || 'span', 'part', part));
+}
 function show(id, on) { const e = $(id); if (e) e.hidden = !on; }
 
 // The settings with the folder main decided on (logic.js withDrive). P.prefs stays what
@@ -212,17 +217,17 @@ function renderSetup() {
       const row = el('div', 'dest');
       row.appendChild(el('div', 'dest-role', d.role));
       const p = el('div', 'path');
-      p.appendChild(document.createTextNode(d.root.replace(/\/+$/, '') + '/' + (d.project || pattern) + '/'));
+      addPath(p, d.root.replace(/\/+$/, '') + '/' + (d.project || pattern) + '/');
       if (sp) {
         row.appendChild(p);
         const q = el('div', 'path');
         q.appendChild(document.createTextNode(sp.count + ' rolls: '));
-        q.appendChild(el('b', null, sp.first));
+        addPath(q, sp.first, 'b');
         q.appendChild(document.createTextNode(' to '));
-        q.appendChild(el('b', null, sp.last));
+        addPath(q, sp.last, 'b');
         row.appendChild(q);
       } else {
-        p.appendChild(el('b', null, known ? d.rel : ''));
+        addPath(p, known ? d.rel : '', 'b');
         row.appendChild(p);
       }
       if (d.hint) row.appendChild(el('div', 'hint', d.hint));

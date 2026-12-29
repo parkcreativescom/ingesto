@@ -260,6 +260,7 @@ input[type="checkbox"]:disabled{cursor:default;}
 /* destination preview */
 .dest{padding:0 0 var(--s2);}
 .dest-role{font-weight:700;}
+.dest .path .part{display:inline-block;max-width:100%;vertical-align:top;}
 .dest .path b{color:var(--text);font-weight:700;}
 
 /* running. Which pass it is: the word, and the bar's color. */
