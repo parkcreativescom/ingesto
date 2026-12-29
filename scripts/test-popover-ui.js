@@ -917,7 +917,7 @@ console.log('\nreview 9, 11, 13: eject on the result of several rolls, one file,
   ok(L('summarize')([g()], su, PREFS).lines.includes('1 file was already offloaded and was not copied again.'), 'one roll: singular');
   const css = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'popover.css'), 'utf8');
   const foot = (css.match(/#scr-setup \.actions\{[^}]*\}/) || [''])[0];
-  ok(/margin-left:calc\(-1 \* var\(--s4\)\)/.test(foot) && /margin-right:calc\(-1 \* var\(--s4\)\)/.test(foot) && /padding-left:var\(--s4\)/.test(foot) && /padding-right:var\(--s4\)/.test(foot) && /--s4:\s*16px/.test(css) && /\.screen\{[^}]*padding:var\(--s4\)/.test(css), 'the setup\'s footer reaches the window\'s edges (the screen\'s padding, taken back and put in again)');
+  ok(/margin-left:calc\(-1 \* var\(--edge\)\)/.test(foot) && /margin-right:calc\(-1 \* var\(--edge\)\)/.test(foot) && /padding-left:var\(--edge\)/.test(foot) && /padding-right:var\(--edge\)/.test(foot) && /--edge:\s*24px/.test(css) && /\.screen\{[^}]*padding:var\(--edge\)/.test(css), 'the setup\'s footer reaches the window\'s edges (the screen\'s padding, taken back and put in again)');
   const lead = L('summarizeRun')(rolls, { 0: [g({ skippedFiles: 0 })], 1: [g({ skippedFiles: 0 })], 2: [g({ skippedFiles: 0 })] }, su, PREFS).lead;
   ok(/^3 rolls on 3 recording dates, /.test(lead), 'the lead counts recording dates: "' + lead + '"');
 }

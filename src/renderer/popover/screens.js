@@ -334,6 +334,14 @@ function renderRunning(d) {
 function drawButton(id, b) { show(id, b.shown); $(id).disabled = b.disabled; $(id).title = b.title; }
 
 // ── Done ────────────────────────────────────────────────────────────────────
+// The verdict, and what the band around it is drawn as (popover.css). A result that left
+// media on the card has a look of its own: its band never looks like the band of a card
+// that is safe to format.
+function drawVerdict(s) {
+  const v = $('dn-verdict'); v.textContent = s.title; v.className = 'verdict ' + s.kind;
+  const left = (s.kind === 'verified' || s.kind === 'copied') && s.lines.some(t => /^PARTIAL/.test(t));
+  $('scr-done').dataset.kind = left ? 'partial' : s.kind;
+}
 function renderDone() {
   const dn = P.done; if (!dn) return;
   const s = dn.summary;
@@ -347,10 +355,10 @@ function renderDone() {
   drawAfter(dn);
   if (dn.multi) { renderDoneRun(dn); return; }
   show('dn-rolls', false);
-  const v = $('dn-verdict'); v.textContent = s.title; v.className = 'verdict ' + s.kind;
+  drawVerdict(s);
   setText('dn-lead', s.lead);
   const ul = $('dn-lines'); ul.textContent = '';
-  for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial' : null, t));
+  for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial left' : null, t));
   if (dn.resume && dn.resume.why) drawNoResume(ul, dn);
   { const note = resumeNote(dn, P.cards.some(c => c.path === dn.cardPath)); if (note) ul.appendChild(el('li', null, note)); }
   setText('dn-copies', s.copies);
@@ -396,7 +404,7 @@ function drawSecondUsed(ul, dn, wrote) {
 function renderDoneRun(dn) {
   const s = dn.summary;
   const S = window.OffloadShared;
-  const v = $('dn-verdict'); v.textContent = s.title; v.className = 'verdict ' + s.kind;
+  drawVerdict(s);
   setText('dn-lead', s.lead);
   const ol = $('dn-rolls'); ol.textContent = '';
   s.rows.forEach((r, i) => {
@@ -423,7 +431,7 @@ function renderDoneRun(dn) {
   });
   show('dn-rolls', true);
   const ul = $('dn-lines'); ul.textContent = '';
-  for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial' : null, t));
+  for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial left' : null, t));
   if (dn.resume && dn.resume.why) drawNoResume(ul, dn);
   { const note = resumeNote(dn, P.cards.some(c => c.path === dn.cardPath)); if (note) ul.appendChild(el('li', null, note)); }
   const notes = new Set();

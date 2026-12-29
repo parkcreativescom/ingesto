@@ -55,7 +55,7 @@ const { settleWithin } = require('./io-deadline');
 const { cardPrint } = require('./card-days');
 const { sameName } = require('./main-drive');
 
-const FONT = path.join(__dirname, '..', 'renderer', 'fonts', 'Poppins-Bold.ttf');
+const FONT = path.join(__dirname, '..', 'renderer', 'fonts', 'BebasNeue-Regular.ttf');
 const ROLL_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const DAY_RE = /^\d{4}-?\d{2}-?\d{2}$/;
 

@@ -183,6 +183,11 @@ console.log('\nsecond roll: copy only what is new, the Day report');
   ok(html.includes('1 already offloaded') && !html.includes('PARTIAL'), 'the roll report says 1 already offloaded, not PARTIAL');
   const day = fs.readFileSync(out2.reports.dayHtml, 'utf8');
   ok((day.match(/<td><b>A00[12]<\/b>/g) || []).length === 2 && day.indexOf('A001') < day.indexOf('A002'), 'the Day report lists two rolls, in order');
+  {
+    const rep = (o) => /class="verdict ([a-z]*)"/.exec(RP.rollReportHtml(Object.assign({ project: 'P', roll: 'A001', results: [], verdict: { kind: 'verified', title: 'Verified' } }, o)))[1];
+    ok(rep({}) === 'ok' && rep({ partial: true }) === 'warn' && rep({ partialDays: ['2026-12-06'] }) === 'warn', 'a verdict with media left on the card does not look like one that is safe to format');
+    ok(rep({ partial: true, split: { rolls: [{ day: '2026-12-06', roll: 'A001' }, { day: '2026-12-07', roll: 'A002' }], leftOnCard: [] } }) === 'ok' && rep({ split: { rolls: [{ day: '2026-12-06', roll: 'A001' }], leftOnCard: ['2026-12-07'] } }) === 'warn', 'every date in a roll: verified; one left: not');
+  }
   ok(day.includes('<dt>Rolls</dt><dd>2</dd>') && day.includes('PARTIAL'), 'with the count and the PARTIAL roll marked');
   ok(fs.readFileSync(path.join(repb, DAYF + '_report.html'), 'utf8') === day, 'the same Day report on the backup');
   ok(UR.readExisting(main).records.map(x => x.n).join() === 'A001,A002', 'INGESTO_report.html holds both rolls');
