@@ -2,11 +2,12 @@
 //
 // Which mounted volumes are camera cards, and when one arrives or goes.
 //
-//   start({ getVolumes, onCard, onGone, onScan, enrich, pollMs, probeMs, listMounts })
+//   start({ getVolumes, onCard, onGone, onScan, enrich, ours, pollMs, probeMs, listMounts })
 //                    the first refresh fills the baseline: cards already
 //                    there at launch are listed, not announced. Then a poll
 //                    every pollMs (3 s) catches a mount event that was missed.
-//                    onScan: after every scan, once the list is up to date
+//                    onScan: after every scan, once the list is up to date;
+//                    ours(volume): a drive of the offloads, never listed
 //   refresh()        after every mount event (main.js startVolumeWatch) and
 //                    when the panel opens
 //   stop()           ends the poll
@@ -177,7 +178,17 @@ function isCard(v) {
   return v.fsType === 'sdcard' || seen || hasAnyDir(v.path, CARD_DIRS);
 }
 
-const DEFAULTS = { getVolumes: async () => [], onCard: () => {}, onGone: () => {}, onScan: () => {}, enrich: null,
+// A volume of the list that is a card whatever its folders are called: on the SD protocol,
+// or a camera or a recorder was recognised on it. The others only look like one.
+function isSureCard(v) { return v.fsType === 'sdcard' || (!!v.camera && !unnamedRecorder(v.camera)); }
+// One that only looks like a card and is a drive the offloads go to: a configured folder is
+// on it now, or is its top level with a project of this app on it. The panel does not open
+// for it.
+function isOurDrive(v, roots) {
+  return !isSureCard(v) && (roots || []).some(r => holdsDestination(v.path, [r]) && (bare(r) === bare(v.path) ? holdsOurProject(r) : fs.existsSync(r)));
+}
+
+const DEFAULTS = { getVolumes: async () => [], onCard: () => {}, onGone: () => {}, onScan: () => {}, enrich: null, ours: null,
   pollMs: POLL_MS, probeMs: PROBE_MS, listMounts: process.platform === 'darwin' ? volumesNames : null };
 let opts = Object.assign({}, DEFAULTS);
 let known = new Map();      // path -> volume, cards only
@@ -248,6 +259,7 @@ async function scan() {
     // volumes do); the caller may fill it in.
     let card = v;
     if (opts.enrich) { try { card = opts.enrich(v) || v; } catch (_) {} }
+    if (opts.ours && opts.ours(card)) continue;
     next.set(card.path, card);
   }
   const prev = known;
@@ -270,4 +282,4 @@ async function refresh() {
 
 function current() { return [...known.values()]; }
 
-module.exports = { start, stop, refresh, current, isCard, isSlotCard, holdsDestination, hasProject, folderOnCard, dropDestinationSound, markRemovable, watchedVolumes, removableFrom, canBeCard, CARD_DIRS, POLL_MS, PROBE_MS };
+module.exports = { start, stop, refresh, current, isCard, isSureCard, isOurDrive, isSlotCard, holdsDestination, hasProject, folderOnCard, dropDestinationSound, markRemovable, watchedVolumes, removableFrom, canBeCard, CARD_DIRS, POLL_MS, PROBE_MS };

@@ -108,8 +108,12 @@ async function load(opts) {
       const target = sel(selector);
       const ev = Object.assign({ type, target, preventDefault() {}, stopPropagation() {}, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false }, props || {});
       if (props && 'checked' in props) target.checked = props.checked;
-      // The setup hears every press on anything in it before that thing does.
-      if (/^(#su-|\.step|\.seg-btn)/.test(selector)) for (const f of el('scr-setup').listeners[type] || []) f.call(el('scr-setup'), ev);
+      // The setup hears every press on anything in it before that thing does. A press is a
+      // pointerdown and then a click; of one on a control that is off Chromium sends the first only.
+      if (/^(#su-|\.step|\.seg-btn)/.test(selector)) {
+        const off = selector === '.step' ? sel('.slate .step').disabled : selector[0] === '#' && el(selector.slice(1)).disabled;
+        for (const t of (type === 'click' ? ['pointerdown'] : []).concat(off ? [] : type)) for (const f of el('scr-setup').listeners[t] || []) f.call(el('scr-setup'), Object.assign({}, ev, { type: t }));
+      }
       for (const f of target.listeners[type] || []) f.call(target, ev);
     },
     // Lets pending promises and the short timers of the page run.

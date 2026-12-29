@@ -166,6 +166,7 @@ Object.assign(ingestoAPI, {
 
   // -- end of the panel's calls --
   browseFolderHeld:     ()              => ipcRenderer.invoke('offload-browse-folder'),
+  pickedCard:           (p)             => ipcRenderer.invoke('picked-card', p),
   getLoginItem:         ()              => ipcRenderer.invoke('offload-login-item'),
   setLoginItem:         (on)            => ipcRenderer.invoke('offload-login-item', !!on),
 });

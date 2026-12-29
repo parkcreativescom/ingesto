@@ -59,6 +59,41 @@ const FAILED = (list) => OK_RESULT({ success: false, errors: list.length, errorL
     ok(row(page) === buttons && above(page) === was && list(page, 'dn-after').join() === 'The card was ejected.' && page.el('dn-eject').disabled, 'and after it');
   }
 
+  console.log('\n7b, Q4: Resume and Eject keep their place');
+  for (const multi of [false, true]) for (const stop of [false, true]) {
+    let ejected = false; const what = (multi ? 'several rolls' : 'one roll') + (stop ? ', stopped: ' : ': ');
+    const page = await withSetup({ api: { startCopy: async () => (stop ? [STOPPED(), STOPPED()] : [OK_RESULT(), OK_RESULT()]), offloadFinish: async () => ANSWER({ verified: !stop, reports: { rollPdf: '/r.pdf' } }), offloadFinishRun: async () => ({}), resumeRefusal: async () => 'no',
+      offloadEject: async () => { ejected = true; return { ejected: true, ejectError: null }; } } });
+    if (!multi) one(page);
+    await go(page); const buttons = row(page), P = page.get('P');
+    const state = () => ['dn-eject', 'dn-resume'].map(id => (page.el(id).disabled ? 'off, ' + page.el(id).title : 'on' + page.el(id).title)).slice(0, stop ? 2 : 1).join(' | ') + ' | ' + page.el('dn-done').className;
+    const done = stop ? 'btn btn-quiet' : 'btn btn-primary', want = (e, r) => [e].concat(stop ? [r] : [], done).join(' | ');
+    const is = (e, r, l) => ok(row(page) === buttons && state() === want(e, r), what + l + ': ' + state());
+    ok(buttons.includes('dn-eject') && buttons.includes('dn-resume') === stop, what + 'the row is ' + buttons); is('on', 'on', 'the card in');
+    const asked = () => page.calledWith('offloadEject').length + page.calledWith('resumeRefusal').length;
+    const press = async () => { page.fire('#dn-eject', 'click'); page.fire('#dn-resume', 'click'); await page.settle(20); };
+    page.events.onCardGone(SND.path); is('off, The card is not in.', 'off, Put the card back to resume.', 'pulled by hand');
+    await press(); ok(asked() === 0 && P.screen === 'done' && !!P.done.resume === stop, what + 'a press at either place does nothing, the result stays');
+    page.events.onCardInserted(SND, true); await page.settle(20);
+    if (!stop) { ok(P.screen === 'setup', what + 'the card put back: its setup, as before'); continue; }
+    is('on', 'on', 'put back');
+    page.fire('#dn-eject', 'click'); await page.settle(20); page.events.onCardGone(SND.path);
+    ok(ejected, what + 'the button ejects'); is('off, The card was ejected.', 'off, Put the card back to resume.', 'ejected by main');
+    const n = asked(); await press(); ok(asked() === n && P.screen === 'done' && !!P.done.resume, what + 'a second press does nothing, the offer to resume is still held');
+  }
+
+  console.log('\n7b, Q9: no promise of a Resume with "Copy only what is new"');
+  for (const multi of [false, true]) for (const skip of [true, false]) {
+    const st = stoppable(), what = (multi ? 'several rolls' : 'one roll') + (skip ? ', files left out: ' : ', nothing left out: '), RETRY = 'To try again, set up the card once more: dates already offloaded come up unticked.';
+    const page = await withSetup({ check: { perDay: {}, skipKeysByDay: skip ? { '2026-12-19': ['a|1|1'], '2026-12-21': ['a|1|1'], '2026-12-22': ['a|1|1'] } : {}, totalIngested: 1 }, api: { startCopy: async () => (await st.copy()).map(r => Object.assign(r, { resumable: !skip })), cancelCopy: st.cancelCopy, offloadFinish: async () => ANSWER({ verified: false }), offloadFinishRun: async () => ({}) } });
+    if (!multi) one(page);
+    page.fire('#su-only-new', 'change', { checked: true }); await go(page);
+    page.fire('#rn-cancel', 'click'); const said = page.el('rn-stop-text').textContent.replace('Stop this offload? The card is untouched. ', '');
+    ok(said === (multi ? 'S003 stays unfinished' + (skip ? '' : ' and can be resumed') + '; S004, S005 are not started yet.' : 'The roll folder stays unfinished' + (skip ? '.' : ' and can be resumed here.')), what + '"' + said + '"');
+    page.fire('#rn-stop-yes', 'click'); await page.settle(100);
+    ok(list(page, 'dn-lines').filter(t => t === RETRY).length === (skip ? 1 : 0) && page.el('dn-resume').hidden === skip, what + 'the result says ' + (skip ? 'how to try again' : 'nothing of it, and offers Resume'));
+  }
+
   console.log('\nM3: main refuses a Resume');
   for (const multi of [false, true]) {
     const why = 'The projects folder /Volumes/RAID looks like a card, so nothing is written there.'; let answer = why; const gate = held(); let n = 0;
@@ -101,6 +136,7 @@ const FAILED = (list) => OK_RESULT({ success: false, errors: list.length, errorL
     page.fire('#rn-stop-yes', 'click'); page.fire('#rn-cancel', 'click');
     ok(said() === (multi ? 'Stopping. The card is untouched. S004 stays unfinished and can be resumed; S005 will not be started.' : 'Stopping. The card is untouched. The roll folder stays unfinished and can be resumed here.') && page.el('rn-stop-yes').hidden, 'after: "' + said() + '"');
     end.release(); await page.settle(100);
+    ok(page.calledWith('offloadFinish').map(c => c.args[0].last).join() === (multi ? 'false,true' : 'true'), 'the reports of the stopped roll are the last step');
   }
 
   console.log('\nM9, M11: the reasons of a roll');

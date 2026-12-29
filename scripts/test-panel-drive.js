@@ -11,7 +11,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const PP = require('./lib/panel-page');
+const PP = require('./lib/panel-page'), { pickProject } = require('./lib/panel-card');
 const M = require('../src/main/main-drive');
 
 let pass = 0, fail = 0;
@@ -131,6 +131,12 @@ const HINT = 'RAID is not connected. Plug it in and the offload goes there.';
     ok(P(page).su.projectName === 'OTHER' && page.el('su-project-text').textContent === 'OTHER', 'a project picked before the list has answered is not replaced by the last one');
   }
   {
+    // Two reads of the list, the first answers last.
+    const late = held(); let n = 0; const page = await open({ one: 'here', two: 'here' }, { api: () => ({ projectsList: async () => { const k = ++n; if (k === 2) await late.p; return [{ name: 'NIGHT_MARKET' }, { name: 'READ_' + k }]; } }) });
+    page.get('rereadList')(P(page).su); page.get('rereadList')(P(page).su); await page.settle(5); late.release(); await page.settle(20);
+    ok(n === 3 && P(page).projects.some(p => p.name === 'READ_3'), 'an older answer does not replace the newer list (' + P(page).projects.map(p => p.name).join(', ') + ')');
+  }
+  {
     // The last project in another spelling, as the other drive has it.
     const page = await open({ one: 'here', two: 'here' }, { prefs: { lastProject: 'Night_Market' } });
     ok(P(page).su.projectName === 'NIGHT_MARKET', 'the last project is found in capitals too');
@@ -164,6 +170,9 @@ const HINT = 'RAID is not connected. Plug it in and the offload goes there.';
       ok(reason(page) === line, 'the project read once more: still there');
       const again = await open({ one: from, two: 'here' }); again.w.one = to; await go(again); step(again, 'roll', 1);
       ok(reason(again) === '', 'a change takes it away');
+      const other = await open({ one: from, two: 'here' }); other.w.one = to; await go(other); const had = reason(other); pickProject(other, 'OTHER'); await other.settle(20); ok(had === line && reason(other) === '', 'so does another project');
+      const typed = await open({ one: from, two: 'here' }, { prefs: { lastProject: '' } }), key = async (t) => { typed.el('su-new-client').value = t; typed.el('su-new-client').setSelectionRange = () => {}; typed.fire('#su-new-client', 'input'); await typed.settle(400); };
+      await key('ACME'); typed.w.one = to; await go(typed); const said = reason(typed); await key('ACMES'); ok(said === line && reason(typed) === '', 'and a typed name');
       await go(page);
       ok(starts(page).length === 3 && starts(page).every(p => p === then + '/NIGHT_MARKET') && lines(page).includes(WAS) === (then === TWO), 'the second press copies there');
     }
@@ -275,6 +284,7 @@ const HINT = 'RAID is not connected. Plug it in and the offload goes there.';
     ok(hint() === 'RAID is not connected: offloads go here now.', '"' + hint() + '"');
     await page.plug({ one: 'here' }); ok(hint() === '', 'the first plugged in while Settings are open: gone');
     await choose('#st-root-btn', '/Users/x/FOOTAGE'); ok(hint() === 'Not used now: the projects folder is on this Mac, which is always connected.', '"' + hint() + '"');
+    { const HD = '/Volumes/Macintosh HD/F', two = pf().projectsRoot2; ok(page.get('secondHint')({ projectsRoot: HD, projectsRoot2: two }, { first: { folder: HD, mac: true }, second: { folder: two } }, '') === hint(), 'the same through the link of the Mac\'s own disk'); }
     page.fire('#st-root2-rm', 'click'); await page.settle(20);
     ok(pf().projectsRoot2 === '' && page.el('st-root2').textContent === 'None' && page.el('st-root2-rm').hidden && hint() === '', 'removed: None');
     page.fire('#btn-back', 'click'); await page.settle(20);
@@ -301,12 +311,14 @@ const HINT = 'RAID is not connected. Plug it in and the offload goes there.';
 async function real() {
   console.log('\nthe real main process, temporary folders for the drives');
   const H = require('./lib/harness');
-  const VOL = H.fresh('Volumes'), mounted = new Set(['RAID', 'SHUTTLE', 'BACKUP']);
+  let more = [];     // other volumes beside the card
+  // Its real path, as /Volumes is: the temporary folder is behind a link on a Mac.
+  const VOL = fs.realpathSync.native(H.fresh('Volumes')), mounted = new Set(['RAID', 'SHUTTLE', 'BACKUP']);
   // A mounted volume is on a device of its own; a folder not in the set is a leftover.
   M.disk.volumes = VOL;
   M.disk.lstat = async (p) => { const st = await fs.promises.lstat(p); if (path.dirname(p) === VOL && mounted.has(path.basename(p))) st.dev = -1; return st; };
   const cardVol = { name: 'CARD', label: 'CARD', path: '', isSystem: false, isNetwork: false, fsType: 'sdcard', totalSize: 64e9, camera: { brand: 'Sony', model: 'FX3' } };
-  require('../src/main/volumes').getMountedVolumes = async () => [cardVol];
+  require('../src/main/volumes').getMountedVolumes = async () => [cardVol].concat(more);
   const { call, made } = H.loadMain({ ready: true });
   await new Promise(r => setTimeout(r, 30));
   const F = (n) => { const d = path.join(VOL, n, 'FOOTAGE'); fs.mkdirSync(d, { recursive: true }); return d; };
@@ -318,11 +330,11 @@ async function real() {
   // Names, sizes and dates of everything under a folder, the folder itself included.
   const tree = (d) => [d].concat(fs.readdirSync(d, { recursive: true }).sort().map(x => path.join(d, x))).map(p => { const s = fs.lstatSync(p); return path.relative(VOL, p) + '|' + s.size + '|' + s.mtimeMs; }).join('\n');
   const N = { offloadPrefsLoad: 'offload-prefs-load', offloadPrefsSave: 'offload-prefs-save', mainDrive: 'main-drive-now', projectsList: 'projects-list', projectState: 'project-state', projectCardCheck: 'project-card-check',
-    projectEnsure: 'project-ensure', projectRememberCamera: 'project-remember-camera', cardDays: 'card-days', checkRollCollision: 'check-roll-collision', startCopy: 'start-copy', offloadFinish: 'offload-finish', offloadFinishRun: 'offload-finish-run' };
+    projectEnsure: 'project-ensure', pickedCard: 'picked-card', projectRememberCamera: 'project-remember-camera', cardDays: 'card-days', checkRollCollision: 'check-roll-collision', startCopy: 'start-copy', offloadFinish: 'offload-finish', offloadFinishRun: 'offload-finish-run' };
   const pages = [];
   // What main sends to the panel's window reaches the page that is open.
   const popover = made.windows.find(w => /popover/.test(String(w.file || '')));
-  popover.webContents.send = (ch, d) => { if (ch === 'main-drive' && pages.length) pages[pages.length - 1].events.onMainDrive(d); };
+  popover.webContents.send = (ch, d) => { if (ch === 'main-drive' && pages.length) pages[pages.length - 1].events.onMainDrive(d); if (ch === 'volumes-changed' && pages.length) pages[pages.length - 1].events.onVolumesChanged(); };
   const load = async (over) => {
     const api = { cardFacts: async () => ({ files: 2, bytes: 9000 }), checkPaths: async (l) => l.map(x => ({ ok: fs.existsSync(x.path) })), diskFree: async () => ({ free: 1e15 }) };
     for (const [k, ch] of Object.entries(N)) api[k] = (...a) => call(ch, ...a);
@@ -346,6 +358,8 @@ async function real() {
   mounted.delete('RAID'); was = tree(path.join(VOL, 'RAID'));
   page = await load(); await ready(page);
   ok(page.el('su-roll').textContent === 'A002' && P(page).su.dayNo === 1 && P(page).su.letterSource === 'memory' && dest(page, 0)[0] === 'Main, second choice' && P(page).su.ticked.length === 1 && P(page).su.check.totalIngested === 0, 'RAID away, the second empty: A002, Day01, letter A, from this Mac\'s history and the backup; a copy on RAID does not count as offloaded');
+  // A full window ingest of that day on the choice not used: the Day report has it too.
+  await call('history-local-append', [{ ts: Date.now(), rec: { n: 'B009', card: 'B009', folder: '20261222_Day01/Camera_Media/B_CAM/B009', rclass: 'r-ok', modeClass: 'm-pro', result: 'OK', files: 7, bytes: 7000, cam: 'Sony VENICE', date: '22.12.2026 15:00', fileList: [] }, dests: [{ name: 'RAID', path: path.join(one, PROJ) }] }]);
   // It comes back between the press and the camera memory.
   const orig = N.projectRememberCamera; let remembered;
   page.fire('#su-close', 'click');
@@ -355,6 +369,7 @@ async function real() {
   ok(remembered === true && fs.existsSync(path.join(two, PROJ, '.offload.json')) && tree(path.join(VOL, 'RAID')) === was, 'the camera memory went there too, with RAID back meanwhile: RAID is as it was');
   const day = fs.readFileSync(path.join(two, PROJ, '20261222_Day01', 'Reports', '20261222_Day01_report.html'), 'utf8');
   ok(day.includes('Main (RAID): ') && day.includes('Main (SHUTTLE): '), 'the Day report says which drive each roll is on');
+  ok(day.includes('B009'), 'and lists the full window ingest on RAID');
 
   // Both are there: the numbers go on, and what was offloaded to SHUTTLE is not "offloaded".
   was = tree(two); page = await load(); await ready(page);
@@ -409,5 +424,69 @@ async function real() {
   await call('offload-prefs-save', { projectsRoot2: '' }); await call('cards-refresh'); await new Promise(r => setTimeout(r, 30));
   const plain = await call('project-state', PROJ);
   ok(await call('main-drive-now') === null && n === 0 && !('drive' in plain), 'the second choice removed: main answers and sends nothing about it');
+
+  console.log('\n7b, Q2: the drive is away when the setup opens, no second choice');
+  const vol = (n, o) => Object.assign({ name: n, label: n, path: path.join(VOL, n), isSystem: false, isNetwork: false, fsType: 'usb', totalSize: 4e12, camera: null }, o || {});
+  const away = (n) => { fs.renameSync(path.join(VOL, n), path.join(H.TMP, n + '-away')); mounted.delete(n); more = more.filter(v => v.name !== n); };
+  const back2 = (n) => { fs.renameSync(path.join(H.TMP, n + '-away'), path.join(VOL, n)); mounted.add(n); more = more.concat(vol(n)); };
+  cardVol.camera = { brand: 'Sony', model: 'FX3' }; shoot(28);
+  more = [vol('RAID'), vol('BACKUP')]; await call('cards-refresh');
+  for (const [n, backup, roll2, d] of [['RAID', '', 'A011', '20261201_Day07/Camera_Media/A_CAM/A010'], ['BACKUP', back, 'A021', '20261202_Day08/Camera_Media/A_CAM/A020']]) for (const press of [false, true]) {
+    await call('offload-prefs-save', { backupRoot: backup, lastProject: PROJ });
+    fs.mkdirSync(path.join(VOL, n, 'FOOTAGE', PROJ, d), { recursive: true });
+    away(n); await call('cards-refresh'); page = await load(); await ready(page);
+    const shown = page.el('su-roll').textContent; if (press) { page.fire('#su-go', 'click'); await until(page, () => reason(page), 'the reason'); }
+    const said = reason(page), reads = page.calledWith('projectState').length;
+    more = more.concat(vol('OTHER')); await call('cards-refresh'); await new Promise(r => setTimeout(r, 500));
+    ok(page.calledWith('projectState').length === reads && reason(page) === said && /could not be made/.test(said) === press, n + ' away' + (press ? ', a press refused' : '') + ', another volume comes: nothing changes');
+    more = more.filter(v => v.name !== 'OTHER'); back2(n); await call('cards-refresh'); await until(page, () => page.calledWith('projectState').length > reads, 'a new reading'); await ready(page);
+    ok(shown !== roll2 && page.el('su-roll').textContent === roll2 && reason(page) === '' && !page.el('su-go').disabled, 'it is plugged in: ' + shown + ' becomes ' + page.el('su-roll').textContent + ', no reason left');
+    page.fire('#su-close', 'click');
+  }
+
+  // The card is in first, the drive with the projects second, and this Mac knows nothing of them.
+  for (const typed of [false, true]) {
+    const late = F('LATE'); fs.mkdirSync(path.join(late, 'Late Film', '20261227_Day04/Camera_Media/A_CAM/A003'), { recursive: true }); fs.writeFileSync(path.join(late, 'Late Film', '.offload.json'), '{"cameras":{"Sony FX3":"A"}}'); more = more.concat(vol('LATE'));
+    await call('offload-prefs-save', { projectsRoot: late, backupRoot: '', lastProject: 'Late Film' }); away('LATE'); await call('cards-refresh');
+    page = await load(); await ready(page); const none = P(page).projects.length, mode = P(page).su.projectMode; if (typed) await name(page); const had = P(page).su.projectName;
+    back2('LATE'); await call('cards-refresh'); await until(page, () => P(page).projects.length, 'the list'); await ready(page);
+    ok(none === 0 && mode === 'new' && P(page).projects.map(p => p.name).join() === 'Late Film', 'the drive comes second' + (typed ? ', a name typed' : '') + ': the menu has its projects');
+    if (typed) ok(P(page).su.projectName === had && P(page).su.projectMode === 'new', 'the name typed stays');
+    else ok(P(page).su.projectName === 'Late Film' && page.el('su-roll').textContent === 'A004' && !page.el('su-go').disabled, 'and the last project is proposed, ' + page.el('su-roll').textContent);
+    page.fire('#su-close', 'click'); more = more.filter(v => v.name !== 'LATE'); mounted.delete('LATE'); fs.rmSync(path.join(VOL, 'LATE'), { recursive: true });
+  }
+
+  console.log('\n7b, Q1: the first choice is a drive\'s top level, and looks like a card');
+  {
+    const { detectCamera } = require('../src/main/camera-detect'), WAV = require('./lib/wav');
+    const TOP = path.join(VOL, 'TOP'), NEXT = path.join(VOL, 'NEXT'), see = async () => { more = ['TOP', 'NEXT'].filter(n => mounted.has(n)).map(n => vol(n, { totalSize: 64e9, camera: detectCamera(path.join(VOL, n)) || null })); await call('cards-refresh'); };
+    const put = (n, fill) => { const p = path.join(VOL, n); fs.rmSync(p, { recursive: true, force: true }); fs.mkdirSync(p); fill(p); mounted.add(n); };
+    const words = (what, p) => 'The ' + what + ' ' + p + ' looks like a card, so nothing is written there. If it is your drive, choose a folder on it in Settings, not the drive itself.';
+    const misc = (p) => fs.mkdirSync(path.join(p, 'Misc')), sound = (p) => { for (const f of ['a.wav', 'b.wav']) WAV.writeWav(path.join(p, f), {}); };
+    put('NEXT', () => {}); await call('offload-prefs-save', { projectsRoot: TOP, projectsRoot2: NEXT, backupRoot: '', lastProject: '' });
+    for (const [what, fill] of [['a folder Misc', misc], ['loose sound files', sound]]) {
+      put('TOP', fill); await see(); const was = tree(VOL);
+      page = await load(); await ready(page); await name(page);
+      ok(page.el('su-go').disabled && reason(page) === words('projects folder', TOP), what + ' on it: Offload is off, "' + reason(page).replace(TOP, '/Volumes/RAID') + '"');
+      page.fire('#su-go', 'click'); await new Promise(r => setTimeout(r, 100));
+      const no = await call('project-ensure', 'ACME', card, NEXT);
+      ok(!page.calledWith('startCopy').length && no.ok === false && no.error === words('projects folder', TOP) && tree(VOL) === was, 'no copy, and nothing is made on either drive');
+    }
+    put('TOP', misc); fs.mkdirSync(path.join(TOP, 'OLD')); fs.writeFileSync(path.join(TOP, 'OLD', '.offload.json'), '{}'); await see();
+    await until(page, () => reason(page) === '' && !page.el('su-go').disabled, 'the drive'); const empty = tree(NEXT); page.fire('#su-go', 'click'); await done(page);
+    ok(dest(page, 0)[0] === 'Main' && P(page).done.summary.kind === 'verified' && fs.readdirSync(TOP).some(x => /_ACME$/.test(x)) && tree(NEXT) === empty, 'a project of this app on it: it is the drive, and the roll is there');
+    put('TOP', (p) => H.card(p, { 'DCIM/100GOPRO/GX010001.MP4': 500 })); await see(); const cam = tree(TOP);
+    page = await load(); await ready(page);
+    ok(dest(page, 0)[0] === 'Main, second choice' && dest(page, 0)[1].startsWith(NEXT) && tree(TOP) === cam, 'the drive away, a camera card of its name on USB: the second choice, as before');
+    page.fire('#su-close', 'click'); mounted.delete('TOP'); fs.rmSync(TOP, { recursive: true }); put('NEXT', misc); await see();
+    page = await load(); await ready(page); ok(page.el('su-go').disabled && reason(page) === words('second choice', NEXT), 'the first away, the second looks like a card: it is named, not "not connected"');
+    // Settings take no such folder.
+    let pick = NEXT; await call('offload-prefs-save', { projectsRoot: one, projectsRoot2: two, backupRoot: back });
+    page = await load({ browseFolderHeld: async () => pick }); await ready(page); page.fire('#btn-settings', 'click');
+    const choose = async (id, folder) => { pick = folder; page.fire(id, 'click'); await new Promise(r => setTimeout(r, 60)); return page.el('st-root2-hint').textContent; }, IDS = [['#st-root-btn', 'projectsRoot'], ['#st-root2-btn', 'projectsRoot2'], ['#st-backup-btn', 'backupRoot']];
+    for (const [id, key] of IDS) { const had = P(page).prefs[key]; ok(await choose(id, NEXT) === 'That looks like a card. If it is your drive, choose a folder on it, not the drive itself.' && P(page).prefs[key] === had, key + ': not taken'); }
+    fs.mkdirSync(path.join(NEXT, 'F')); await choose('#st-backup-btn', path.join(NEXT, 'F')); ok(P(page).prefs.backupRoot === path.join(NEXT, 'F'), 'a folder on it is');
+    fs.mkdirSync(path.join(NEXT, 'OLD')); fs.writeFileSync(path.join(NEXT, 'OLD', '.offload.json'), '{}'); await choose('#st-backup-btn', NEXT); ok(P(page).prefs.backupRoot === NEXT, 'and so is a drive in that list with a project of this app on it');
+  }
   H.cleanup();
 }

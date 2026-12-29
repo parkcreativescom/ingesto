@@ -62,11 +62,11 @@ console.log('\nthe panel\'s calls hand over what they are given');
     openFullWindow: 'open-full-window', ingestRunning: 'ingest-running', cardsCurrent: 'cards-current', cardsRefresh: 'cards-refresh', offloadPrefsLoad: 'offload-prefs-load', offloadPrefsSave: 'offload-prefs-save',
     cardDays: 'card-days', checkRollCollision: 'check-roll-collision', projectsList: 'projects-list', projectState: 'project-state', projectCardCheck: 'project-card-check', projectEnsure: 'project-ensure',
     resumeRefusal: 'resume-refusal', projectRememberCamera: 'project-remember-camera', mainDrive: 'main-drive-now', offloadFinish: 'offload-finish', offloadFinishRun: 'offload-finish-run', offloadEject: 'offload-eject',
-    openReport: 'open-report', browseFolderHeld: 'offload-browse-folder', getLoginItem: 'offload-login-item', setLoginItem: 'offload-login-item',
+    openReport: 'open-report', browseFolderHeld: 'offload-browse-folder', pickedCard: 'picked-card', getLoginItem: 'offload-login-item', setLoginItem: 'offload-login-item',
   };
   // As many arguments as the page gives at most; the switches take true or false.
   const GIVES = { popoverResize: [300], popoverHold: [true], popoverRun: [['/Volumes/A', '/Volumes/B']], offloadPrefsSave: [{ a: 1 }], cardDays: ['/c', 4], checkRollCollision: [['/a'], 'A', [1], 't'], projectState: ['N'],
-    projectCardCheck: ['N', '/c', 4], projectEnsure: ['N', '/c', '/folder'], resumeRefusal: [['/a', '/b'], '/c'], projectRememberCamera: ['N', 'Sony FX3', 'A'], offloadFinish: [{ p: 1 }], offloadFinishRun: [{ p: 2 }], offloadEject: [{ path: '/c', print: 'x' }], openReport: ['/r'], setLoginItem: [true] };
+    projectCardCheck: ['N', '/c', 4], projectEnsure: ['N', '/c', '/folder'], resumeRefusal: [['/a', '/b'], '/c'], projectRememberCamera: ['N', 'Sony FX3', 'A'], offloadFinish: [{ p: 1 }], offloadFinishRun: [{ p: 2 }], offloadEject: [{ path: '/c', print: 'x' }], openReport: ['/r'], pickedCard: ['/p'], setLoginItem: [true] };
   const dir = path.join(__dirname, '..', 'src', 'renderer', 'popover');
   const page = ['bindings.js', 'screens.js'].map(n => fs.readFileSync(path.join(dir, n), 'utf8')).join('\n');
   const used = [...new Set([...page.matchAll(/(?:API|window\.ingesto)\.([a-zA-Z]+)\(/g)].map(m => m[1]))].filter(n => !/^on[A-Z]/.test(n));
@@ -83,6 +83,7 @@ console.log('\nthe panel\'s calls hand over what they are given');
   // And back: what main sends with an event reaches the page whole.
   const got = []; api.onCardInserted((...a) => got.push(a)); ipcRenderer.emit('card-inserted', {}, { path: '/c' }, true);
   let changed = 0; api.onVolumesChanged(() => changed++); ipcRenderer.emit('volumes-changed', {});
+  const told = []; api.onMainDrive((...a) => told.push(a)); ipcRenderer.emit('main-drive', {}, { folder: '/f' }); ok(JSON.stringify(told) === '[[{"folder":"/f"}]]', 'main\'s answer about the main drive comes whole');
   ok(JSON.stringify(got) === '[[{"path":"/c"},true]]' && changed === 1, 'a card comes with whether the panel was on screen; other volumes are announced');
 }
 

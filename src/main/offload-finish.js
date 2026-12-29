@@ -368,7 +368,22 @@ async function finishRoll(payload, deps) {
           catch (e) { err('Roll CSV on ' + d.root, e); }
         }
       }
-      // 2. Its PDF, printed once from the first HTML written.
+      // 2. upstream's report of the drive, at the project root, and the
+      // record the history keeps. Before the first PDF: printing takes seconds, the panel
+      // says "Verified" already, and with the drive pulled meanwhile only the history has
+      // this roll's number and Shooting Day.
+      const newRecs = recordOf();
+      if (newRecs && newRecs.length) {
+        for (const d of dests) {
+          const w = await upstream.writeProjectReport(d.root, newRecs);
+          if (w.ok) { written.add(path.resolve(w.path)); if (d === main) out.reports.projectReport = w.path; }
+          else err('Project report on ' + d.root, w.error);
+        }
+        // 3. This computer's history.
+        remember(newRecs);
+      }
+
+      // 4. The roll report's PDF, printed once from the first HTML written.
       const firstHtml = dests.map(d => path.join(d.reportsDir, nm.html)).find(f => written.has(path.resolve(f)));
       if (firstHtml && typeof D.printPdf === 'function') {
         let pdf = null;
@@ -379,19 +394,6 @@ async function finishRoll(payload, deps) {
             catch (e) { err('Roll PDF on ' + d.root, e); }
           }
         } else if (pdf != null) err('Roll PDF', 'empty');
-      }
-
-      // 3. upstream's report of the drive, at the project root, and the
-      // record the history keeps.
-      const newRecs = recordOf();
-      if (newRecs && newRecs.length) {
-        for (const d of dests) {
-          const w = await upstream.writeProjectReport(d.root, newRecs);
-          if (w.ok) { written.add(path.resolve(w.path)); if (d === main) out.reports.projectReport = w.path; }
-          else err('Project report on ' + d.root, w.error);
-        }
-        // 4. This computer's history.
-        remember(newRecs);
       }
 
       // 5. The Day report, from every roll of that day of that project in the

@@ -64,6 +64,8 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     const seen = watch(page); type(page, 'ACM'); await page.settle(500);
     ok(seen.length === 1, 'one more key while it is said: it stays, no flicker');
     gate.release(); await page.settle(400); ok(reason(page) === '' && !page.el('su-go').disabled, 'read: on');
+    const next = watch(page); type(page, 'ACME'); await page.settle(500); ok(next.length === 1, 'the next key after a slow answer: quiet again');
+    ok(/\.btn\.lit:disabled\{opacity:1;\}/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'renderer', 'popover', 'popover.css'), 'utf8')), 'and the button that is off for a moment keeps its look (read in the css)');
   }
   for (const what of ['a date', 'Back from Settings']) {
     const page = await withSetup({ api: { projectsList: async () => [], projectState: async () => NEW } });
@@ -163,6 +165,7 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     ok(su(z).ticked.length === 0 && Object.keys(su(z).hand.ticks).sort().join() === '2026-12-19,2026-12-22', 'a range: each date it changed');
     z.fire('#btn-settings', 'click'); step(z, 'rollover', 1); await z.settle(10); z.fire('#btn-back', 'click'); await z.settle(20);
     ok(su(z).ticked.join() === '2026-12-19,2026-12-22' && Object.keys(su(z).hand.ticks).length === 0, 'another rollover hour: the dates are read again, the ticks are the project\'s');
+    { const s = su(z); z.get('forgetDates')(s); ok(s.cardRead === false && s.loaded === false, 'until then neither the card nor the numbers count as known'); }
   }
 
   console.log('\nM8: auto-start');
@@ -182,7 +185,9 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     await page.settle(10800); await page.settle(50);
     ok(starts(page).length === 1 && starts(page)[0].options.offload.autoStarted === true && page.calledWith('offloadFinish')[0].args[0].autoStarted === true, 'the countdown starts it: "started automatically", for the engine and for the report');
   })());
-  for (const [what, press] of [['the kind', (p) => { seg(p, 'sound'); seg(p, 'camera'); }], ['the project list opened', (p) => p.fire('#su-project-btn', 'click')], ['the other project and back', (p) => { pickProject(p, 'OTHER'); pickProject(p, 'NIGHT_MARKET'); }], ['Settings and Back', (p) => { p.fire('#btn-settings', 'click'); p.fire('#btn-back', 'click'); }]]) {
+  for (const [what, press] of [['the kind', (p) => { seg(p, 'sound'); seg(p, 'camera'); }], ['the project list opened', (p) => p.fire('#su-project-btn', 'click')], ['the other project and back', (p) => { pickProject(p, 'OTHER'); pickProject(p, 'NIGHT_MARKET'); }], ['Settings and Back', (p) => { p.fire('#btn-settings', 'click'); p.fire('#btn-back', 'click'); }],
+    // Off while the card is read (7b, Q10).
+    ['a stepper that is off', (p) => step(p, 'day', 1)], ['the Shooting Date, off', (p) => p.fire('#su-date-btn', 'click')], ['Offload, off', (p) => p.fire('#su-go', 'click')]]) {
     const page = await auto({}, press);
     ok(su(page).projectName === 'NIGHT_MARKET' && su(page).countdown === 0 && !su(page).countdownTimer && !page.el('su-go').disabled, what + ' pressed while the card is read: no countdown, Offload waits for a press');
   }
@@ -256,6 +261,45 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     there = false; page.fire('#su-go', 'click'); await page.settle(20); page.events.onVolumesChanged(); await page.settle(500); const still = su(page).destMissing; there = true; await page.settle(2000);
     ok(still !== '' && su(page).destMissing === '' && !page.el('su-go').disabled, 'a drive that is slow to answer after its mount: asked once more');
     page.fire('#su-go', 'click'); await page.settle(200); ok(starts(page).length === 3, 'the next press starts');
+  }
+
+  console.log('\n7b, Q5, Q6: one date that is offloaded already, and the room question');
+  {
+    const day = '2026-12-22', check = { perDay: { [day]: { media: 2, ingested: 2 } }, skipKeysByDay: {}, totalIngested: 2 };
+    const page = await withSetup({ card: CAM, check, api: Object.assign({}, COPY, { cardDays: async () => Object.assign({}, CARD_DAYS, { days: [D(day, 2)] }) }) });
+    const box = () => page.el('su-days').children[0].children[0], press = () => page.fire('#su-days', 'click', { target: { closest: () => ({ querySelector: () => box() }) } });
+    ok(!box().checked && !box().disabled && page.el('su-go').disabled && /^Tick at least one/.test(reason(page)), 'offloaded already: unticked, and its box takes a press');
+    press(); ok(box().checked && box().disabled && !page.el('su-go').disabled, 'ticked: Offload is on, and the box is off as before');
+    press(); ok(su(page).ticked.join() === day, 'a press more: still ticked');
+  }
+  {
+    let made = true; const page = await withSetup({ api: Object.assign({}, COPY, { diskFree: async () => ({ free: 1 }), projectEnsure: async () => (made ? { ok: true, paths: ['/r'] } : { ok: false, paths: [], error: 'disk full' }) }) });
+    page.fire('#su-go', 'click'); await page.settle(20); const asked = !page.el('su-space').hidden; made = false; page.fire('#su-go', 'click'); await page.settle(20);
+    ok(asked && page.el('su-space').hidden && /disk full/.test(reason(page)), 'the next press is refused: the room question is gone, "' + reason(page) + '"');
+  }
+
+  console.log('\n7b, Q2: a project read without its drive');
+  for (const behind of [false, true]) {
+    const RAID = '/Volumes/RAID/Projects', BACK = '/Volumes/BACKUP/Projects', away = new Set([RAID, BACK]); let reads = 0, late = null;
+    const page = await withSetup({ api: Object.assign({}, COPY, { projectState: async () => { reads++; const missing = [...away]; if (late) await late.p; return Object.assign({}, PROJECT, { missing, byLetter: { S: missing.length ? 2 : 7 } }); },
+      projectEnsure: async () => (away.size ? { ok: false, paths: [], error: 'This folder is not available' } : { ok: true, paths: [RAID + '/NIGHT_MARKET'] }), checkPaths: async (l) => l.map(x => ({ ok: !away.has(x.path) })) }) });
+    const changed = async (ms) => { page.events.onVolumesChanged(); await page.settle(ms || 20); }, first = () => page.get('rollsOf')(su(page))[0].roll;
+    su(page).countdown = 7; su(page).countdownTimer = 1; reads = 0; await changed(2500);
+    ok(reads === 0 && su(page).countdown === 7, 'both drives away, another volume comes: nothing is read, a countdown goes on'); su(page).countdown = 0; su(page).countdownTimer = null;
+    page.fire('#su-go', 'click'); await page.settle(20); const said = reason(page);
+    step(page, 'day', 1); step(page, 'day', 1); const day = su(page).dayNo; page.fire('#su-go', 'click'); await page.settle(20);
+    if (behind) page.fire('#btn-settings', 'click');
+    away.delete(BACK); await changed(); ok(reads === 1 && su(page).state.missing.join() === RAID, (behind ? 'behind Settings: ' : '') + 'the backup comes: the project is read again');
+    away.delete(RAID); reads = 0; await changed(); if (behind) { page.fire('#btn-back', 'click'); await page.settle(20); }
+    ok(reads >= 1 && first() === 'S008' && /could not be made/.test(said) && reason(page) === '' && su(page).dayNo === day, 'the projects drive comes: ' + first() + ', "' + said + '" is gone, the Shooting Day set by hand stays');
+    reads = 0; await changed(2500); ok(reads === 0, 'nothing is missing any more: nothing is read');
+    // It comes while the answer without it is still on its way.
+    away.add(RAID); late = held(); page.get('loadProject')(false); await page.settle(5); away.delete(RAID); await changed(); const h = late; late = null; h.release(); await page.settle(20);
+    ok(first() === 'S008', 'a drive that comes while the project is read without it: read once more (' + first() + ')');
+    // It is in, and the press comes before main has said so.
+    away.add(RAID); page.get('loadProject')(false); await page.settle(20); const old = first(); away.delete(RAID); page.fire('#su-go', 'click'); await page.settle(20);
+    ok(old === 'S003' && !starts(page).length && first() === 'S008' && reason(page) === 'The drives have changed. Check the numbers and press Offload.', 'a press before the scan: no copy with ' + old + ', "' + reason(page) + '"');
+    page.fire('#su-go', 'click'); await page.settle(300); ok(starts(page).length === 3, 'the next press starts');
   }
 
   console.log('\nM10: an eject that takes its time');

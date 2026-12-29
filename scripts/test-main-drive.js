@@ -100,6 +100,11 @@ const own = (p) => p.replace(/^\/Volumes\/([^/]+)/, '/Volumes/$1' + (++n));
     await D.decide(settings({ projectsRoot: F }));
     const t = Date.now(), again = await D.decide(settings({ projectsRoot: F }));
     ok(again.choice === 1 && Date.now() - t < 5000 && D.asked.filter(x => x === 'stat ' + F).length === 1, 'asked again while the first look still hangs: the first, and no second call on that drive');
+    // The volume list's own look at the same paths hangs: the drive question has keys of its own.
+    const IO = require('../src/main/io-deadline'), G = own(RAID), top = G.replace('/FOOTAGE', '');
+    for (const p of [top, G]) for (const k of ['stat:', 'lstat:']) IO.settleWithin(k + p, never, 5);
+    const free = await on({ [top]: DIR(2), [G]: DIR(2) }).decide(settings({ projectsRoot: G }));
+    ok(free.first.state === 'here' && free.first.answered === true, 'another look at the same paths is under way: this one asks for itself');
     const S = own(SHUTTLE), E = on(Object.assign({ [S.replace('/FOOTAGE', '')]: never, [S]: never }, drive('RAID')));
     const d = await E.decide(settings({ projectsRoot2: S }));
     ok(d.choice === 1 && d.second.state === 'here' && d.second.answered === false && M.readable(d).map(x => x.folder).join() === RAID, 'the second does not answer, the first is in use: connected, but not to be read');
@@ -118,8 +123,36 @@ const own = (p) => p.replace(/^\/Volumes\/([^/]+)/, '/Volumes/$1' + (++n));
     const HUNG = own(TOP); let asked = 0;
     r = await one({ [HUNG]: never }, { isCard: () => { asked++; return true; } }, { projectsRoot: HUNG });
     ok(r.state === 'here' && asked === 0, 'a volume that does not answer: here, and it is not read to see whether it is a card');
+    // Two kinds of volume that are listed as a card, at the place of either choice (brief 7b, Q1).
+    const A = '/Volumes/RAID', B = '/Volumes/SHUTTLE', tops = { projectsRoot: A, projectsRoot2: B };
+    const like = (what, f) => 'The ' + what + ' ' + f + ' looks like a card, so nothing is written there. If it is your drive, choose a folder on it in Settings, not the drive itself.';
+    const NONE = 'Neither RAID nor SHUTTLE is connected.';
+    // What is mounted there: a drive, a card for sure, what only looks like one, nothing.
+    for (const [a, b, folder, refused] of [
+      ['drive', 'like', A, ''], ['drive', 'card', A, ''],
+      ['like', 'drive', '', like('projects folder', A)], ['like', 'like', '', like('projects folder', A)], ['like', 'card', '', like('projects folder', A)], ['like', '', '', like('projects folder', A)],
+      ['card', 'drive', B, ''], ['card', 'like', '', like('second choice', B)], ['card', 'card', '', NONE], ['card', '', '', NONE],
+      ['', 'like', '', like('second choice', B)], ['', 'card', '', NONE]]) {
+      const w = {}; if (a) w[A] = DIR(2); if (b) w[B] = DIR(2);
+      const d = await on(w, { isCard: (f) => { const k = f === A ? a : b; return k === 'drive' ? '' : k; } }).decide(settings(tops));
+      ok(d.folder === folder && d.refused === refused && M.readable(d).every(x => (x.folder === A ? a : b) === 'drive'), (a || 'nothing') + ' / ' + (b || 'nothing') + ': ' + (folder || '"' + d.refused + '"'));
+    }
     asked = 0; await one(drive('RAID'), { isCard: () => { asked++; return true; } });
     ok(asked === 0, 'a folder below the top level: the question is not asked');
+  }
+
+  console.log('\nthe first drive mounted under another name, beside a folder left behind (7b, Q8)');
+  {
+    const AS = 'RAID is connected as RAID 1, so its folder is not where Settings has it. Restart the Mac, or choose the folder again in Settings.', ONE = '/Volumes/RAID 1', left = { '/Volumes/RAID': DIR(1) };
+    const at = async (w, o, p) => on(Object.assign(drive('SHUTTLE'), w), o).decide(settings(p)), second = (d) => d.choice === 2 && d.refused === '', none = (d) => d.choice === 0 && d.refused === AS;
+    ok(none(await at(Object.assign({ [ONE]: DIR(2) }, left))), 'the folder left behind and RAID 1 mounted: nothing starts, "' + AS + '"');
+    ok(none(await at(Object.assign({ [ONE]: DIR(2) }, left), {}, { projectsRoot: '/Volumes/RAID' })), 'the same when the setting is the top level');
+    ok(none(await at(Object.assign({ [ONE]: 'EACCES' }, left))), 'RAID 1 there and refusing the question: connected as well');
+    ok(second(await at(left)) && second(await at(Object.assign({ [ONE]: DIR(1) }, left))) && second(await at(Object.assign({ [ONE]: LINK }, left))), 'no RAID 1, or a plain folder or a link of that name: the second choice');
+    ok(second(await at({ [ONE]: DIR(2) })), 'RAID 1 mounted and nothing at the place of RAID: another drive, the second choice');
+    ok(second(await at(Object.assign({ [ONE]: DIR(2) }, left), { isCard: (f) => (f === ONE ? 'card' : '') })), 'RAID 1 is a card of that name: the second choice');
+    const d = await on(Object.assign({ '/Volumes/SHUTTLE': DIR(1), '/Volumes/SHUTTLE 1': DIR(2) })).decide(settings());
+    ok(d.refused === 'Neither RAID nor SHUTTLE is connected.', 'the second choice: as before');
   }
 
   console.log('\nboth folders on one drive');

@@ -103,8 +103,11 @@ function init(c) {
   // sleeps must not hold the app when nothing goes there.
   const readable = (d) => mainDrive.readable(d).map(x => x.folder);
   const unread = (d) => choices(d).map(x => x.folder).filter(f => !readable(d).includes(f));
+  // With a second choice a project can be known from the history alone.
+  const byHistory = (n, d) => !!d && projects.knownByHistory(n, choices(d).map(x => x.folder), history());
+  const nameOk = (n, p, d) => projects.projectNameOk(n, rootsOf(p).concat(readable(d))) || byHistory(n, d);
   const projectPaths = (n, p, d) => {
-    const ok = projects.projectNameOk(n, rootsOf(p).concat(readable(d)));
+    const ok = nameOk(n, p, d);
     return {
       path: ok && p.projectsRoot ? path.join(p.projectsRoot, n) : '',
       backupPath: ok && p.backupRoot ? path.join(p.backupRoot, n) : '',
@@ -123,10 +126,12 @@ function init(c) {
   ipcMain.handle('project-state', async (_, name) => {
     const s = prefs(), d = await drive.decide(s), p = decided(s, d);
     const where = projectPaths(name, p, d);
+    // The folders of the settings that are not there: the numbers are read without them.
+    const missing = rootsOf(p).filter(f => !isFolder(f));
     // The numbers carry on across both choices: the one not used is read where it is
     // connected, else this Mac's history says what was offloaded there.
     let more;
-    if (d && projects.projectNameOk(name, rootsOf(p).concat(readable(d)))) {
+    if (d && nameOk(name, p, d)) {
       const at = (l) => l.map(f => path.join(f, name)), away = unread(d);
       more = { name, disk: at(readable(d).filter(f => f !== d.folder)), away: at(away), history: away.length ? history() : [] };
     }
@@ -134,7 +139,7 @@ function init(c) {
       ? projects.projectState(where.path, where.backupPath, [p.cameraTemplate, p.soundTemplate], more)
       : { days: {}, byLetter: {}, cameras: {} };
     return Object.assign({ name: (where.path || where.backupPath) ? name : '' }, where,
-      { exists: isFolder(where.path) || isFolder(where.backupPath) }, st, d ? { drive: telling(d) } : null);
+      { exists: isFolder(where.path) || isFolder(where.backupPath), missing }, st, d ? { drive: telling(d) } : null);
   });
   // Against the folders of the run the panel would start: main and backup.
   // With a second choice: on the folder the project was just read for.
@@ -163,7 +168,7 @@ function init(c) {
     const moved = other(await drive.decide(s));
     if (moved) return moved;
     try {
-      const paths = projects.ensureProject(rootsOf(p), name, readable(d));
+      const paths = projects.ensureProject(rootsOf(p), name, readable(d), byHistory(name, d));
       pressed = { name, paths };
       return { ok: true, paths };
     }
@@ -209,6 +214,9 @@ function init(c) {
     } catch (_) { return null; }
     finally { tray.setHold(false); tray.showPopover('dialog'); }
   });
+  // Whether a folder just picked is the top level of a volume in the panel's card list, one
+  // without a project of this app on it.
+  ipcMain.handle('picked-card', async (_, p) => { const top = mainDrive.topLevel(String(p)); return !!top && !!cardAt(top); });
   // Start at login: read, or set and read back.
   ipcMain.handle('offload-login-item', async (_, on) => {
     try { if (typeof on === 'boolean') app.setLoginItemSettings({ openAtLogin: on }); } catch (_) {}
@@ -229,12 +237,13 @@ function prefs() { return withDefaults(offloadPrefs.load(userData())); }
 // The first or the second choice (main-drive.js). A drive's top level may be the place
 // where a card of its name is mounted: the card watch's own rule says which. It is only
 // told of a card at that path, so that no other card is read for this question.
-const drive = mainDrive.decider({
-  isCard: (folder) => {
-    try { return cardWatch.folderOnCard(folder, { cards: cardWatch.current().filter(c => mainDrive.samePath(c.path, folder)) }); }
-    catch (_) { return false; }
-  },
-});
+function cardAt(folder) {
+  try {
+    const there = cardWatch.current().filter(c => mainDrive.samePath(c.path, folder));
+    return !cardWatch.folderOnCard(folder, { cards: there }) ? '' : there.some(cardWatch.isSureCard) ? 'card' : 'like';
+  } catch (_) { return ''; }
+}
+const drive = mainDrive.decider({ isCard: cardAt });
 // After every scan of the card watch, and after a folder was changed in the settings:
 // decided again, and the panel is told when the answer is not the one it has. It also gets
 // one with a project it reads and with a press on Offload: those count (telling), or a
@@ -273,7 +282,7 @@ function setOpen(cards) {
 // that begins now (a card just plugged in counts), and taken as they were found, before
 // the sound answer was taken back from any. A folder below the top level costs no scan,
 // and one an open offload writes to is the drive.
-const PROJECTS = 'projects folder', SECOND = 'second choice', BACKUP = 'backup folder';
+const { PROJECTS, SECOND } = mainDrive, BACKUP = 'backup folder';
 let found = [];     // the volumes of the last scan, as found
 const askRemovable = async (vp) => cardWatch.removableFrom(await tryExecFile('diskutil', ['info', vp], 3000));
 async function cardRefusal(folders, cardPath) {
@@ -289,7 +298,7 @@ async function cardRefusal(folders, cardPath) {
     if (at.some(v => v.unresponsive)) return 'The ' + what + ' ' + root + ' gave no answer, so nothing is written there. Try again in a moment.';
     const there = await cardWatch.markRemovable(at, askRemovable);
     if (cardWatch.folderOnCard(root, { cards: there.filter(cardWatch.isCard) }))
-      return 'The ' + what + ' ' + root + ' looks like a card, so nothing is written there. If it is your drive, choose a folder on it in Settings, not the drive itself.';
+      return mainDrive.likeCard(what, root);
   }
   return '';
 }
@@ -335,12 +344,12 @@ function ready() {
   if (process.argv.includes('--show-panel')) tray.showPopover('launch');
   // A drive the offloads go to holds no recorder's card, even while its first roll is half copied;
   // removable or fixed is asked of the volumes that need it only, without blocking (a copy may be running).
+  const roots = () => { const p = prefs(); return [p.projectsRoot, p.projectsRoot2, p.backupRoot].filter(Boolean); };
   const cardVolumes = () => {
-    const p = prefs();
-    return cardWatch.watchedVolumes({ getVolumes: async () => (found = await getMountedVolumes()), roots: [p.projectsRoot, p.projectsRoot2, p.backupRoot].filter(Boolean),
+    return cardWatch.watchedVolumes({ getVolumes: async () => (found = await getMountedVolumes()), roots: roots(),
       projects: writes.map(w => w.project), ask: askRemovable });
   };
-  cardWatch.start({ getVolumes: cardVolumes, onCard, onGone, onScan, enrich: enrichCard })
+  cardWatch.start({ getVolumes: cardVolumes, onCard, onGone, onScan, enrich: enrichCard, ours: (v) => cardWatch.isOurDrive(v, roots()) })
     .then(() => tray.setCardPresent(cardWatch.current().length > 0)).catch(() => {});
 }
 

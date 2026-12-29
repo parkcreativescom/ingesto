@@ -110,6 +110,8 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     ok(await call('resume-refusal', [path.join(drive, 'P', 'M3'), path.join(misc, 'M3')], lumix).then(t => /^The second choice /.test(t)) && await call('resume-refusal', [path.join(drive, 'P', 'M3')], lumix) === '' && await call('resume-refusal', null, lumix) === '', 'only the folder that is on a card is named; none, no refusal');
     const onIt = path.join(lumix, 'Backup'); fs.mkdirSync(onIt); await call('offload-prefs-save', { projectsRoot: main, projectsRoot2: '', backupRoot: onIt });
     ok(await call('resume-refusal', [path.join(main, 'M3'), path.join(onIt, 'M3')], lumix) === 'The backup folder ' + onIt + ' is on the card being copied. Choose another folder in Settings.', 'a folder on the card being copied: said so');
+    ok(await call('resume-refusal', [path.join(main, 'M3'), path.join(misc, 'M3')], lumix).then(t => t.startsWith('The backup folder ' + misc + ' looks like a card')), 'a second folder that Settings do not name any more is the backup');
+    { const real = fs.realpathSync.native(misc), link = path.join(main, 'link'), was = M.disk.volumes; fs.symlinkSync(misc, link); M.disk.volumes = path.dirname(real); ok(M.topLevel(link) === real && M.topLevel(path.join(link, 'FOOTAGE')) === '', 'a link to a drive\'s top level is that top level'); M.disk.volumes = was; fs.unlinkSync(link); }
     // A portable SSD of sound files, and a drive an open offload writes to.
     const ssd = H.fresh('cd-MUSIC'); fs.writeFileSync(path.join(ssd, 'a.mp3'), 'x'); fs.writeFileSync(path.join(ssd, 'b.mp3'), 'x');
     await call('offload-prefs-save', { projectsRoot: ssd, backupRoot: '' }); vols = [vol(lumix, 'sdcard'), vol(ssd)];
@@ -120,6 +122,11 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     ok(marked && (await call('project-ensure', 'M3', card)).ok === true && fs.existsSync(mark), 'an open offload writes there: it is the drive');
     call('popover-run', []); ok((await call('project-ensure', 'M3', card)).ok === true, 'that one over, no report on it yet: the mark made with the project folder says it is the drive');
     fs.rmSync(mark); ok((await call('project-ensure', 'M3', card)).onCard === true, 'without the mark: judged again');
+    // The same through the real start-copy: main.js hands over the card, or nothing is known as open.
+    call('popover-run', [lumix]); await call('start-copy', { sources: [{ path: lumix, name: 'LUMIX', counter: '001' }], destinations: [{ path: path.join(ssd, 'M3'), name: 'M3' }], options: { mode: 'fast', folderTemplate: '{roll}', offload: { project: 'M3' } } });
+    for (const n of ['.offload.json', 'INGESTO_report.html']) fs.rmSync(path.join(ssd, 'M3', n), { force: true });
+    ok((await call('project-ensure', 'M3', card)).ok === true, 'a copy started by start-copy: its drive is known as one, with no mark on it'); fs.rmSync(path.join(ssd, 'M3', '.offload.json')); call('popover-run', []);
+    ok((await call('project-ensure', 'M3', card)).onCard === true, 'and is judged again when the offload is over');
     const mute = camera('cd-mute'), wasMute = tree(mute); await call('offload-prefs-save', { projectsRoot: mute, backupRoot: '' }); await see(vol(lumix, 'sdcard'), vol(mute, 'sdcard'));
     vols = [vol(lumix, 'sdcard'), Object.assign(vol(mute, 'sdcard'), { unresponsive: true, camera: null, totalSize: 0 })]; const silent = await call('project-ensure', 'M3', lumix);
     ok(silent.onCard === true && tree(mute) === wasMute && silent.error === 'The projects folder ' + mute + ' gave no answer, so nothing is written there. Try again in a moment.', 'a listed card that gives no answer at the press: "' + silent.error.replace(mute, '<drive>') + '"');
@@ -169,6 +176,21 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     await call('offload-prefs-save', { projectsRoot2: '' });
   }
 
+  console.log('\nthe footage drive in the panel (7b, Q1)');
+  {
+    const ssd = H.fresh('cd-footage'), at = path.join(ssd, 'FOOTAGE'), lumix = camera('cd-LUMIX-4'), four = () => Object.assign(vol(ssd), { totalSize: 4e12 }), listed = async () => (await see(vol(lumix, 'sdcard'), four())).includes(ssd);
+    for (const d of ['Misc', 'FOOTAGE']) fs.mkdirSync(path.join(ssd, d));
+    const none = { projectsRoot: main, projectsRoot2: '', backupRoot: '' }, set = (o) => call('offload-prefs-save', Object.assign({}, none, o));
+    await set({}); ok(await listed(), 'a drive with Misc on it that no setting names: listed');
+    for (const key of ['projectsRoot', 'projectsRoot2', 'backupRoot']) { await set({ [key]: at }); ok(!(await listed()), key + ' is on it: not listed, so the panel does not open for it'); }
+    await set({ backupRoot: path.join(ssd, 'GONE') }); ok(await listed(), 'a folder that is not there now: listed');
+    await set({ backupRoot: ssd }); ok(await listed(), 'its top level, no project of this app: listed');
+    fs.mkdirSync(path.join(ssd, 'OLD')); fs.writeFileSync(path.join(ssd, 'OLD', '.offload.json'), '{}'); ok(!(await listed()), 'with one: not listed');
+    const cam = H.card(H.fresh('cd-cam-footage'), { 'DCIM/100GOPRO/GX010001.MP4': 500, 'FOOTAGE/x.txt': 'x' }), sd = H.card(H.fresh('cd-sd-footage'), { 'MISC/x': 'x', 'FOOTAGE/x.txt': 'x' });
+    for (const [what, c, fsType] of [['a camera card', cam, 'usb'], ['one on the SD protocol', sd, 'sdcard']]) { await set({ backupRoot: path.join(c, 'FOOTAGE') }); ok((await see(vol(c, fsType))).includes(c), what + ' with a folder of that name: a card'); }
+    await set({});
+  }
+
   console.log('\nthe finish steps run in the order they came');
   {
     const F = require('../src/main/offload-finish');
@@ -196,6 +218,24 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
       ok(/still being written/.test(quit()) === says, what + ': Quit ' + (says ? 'says that the reports are still being written' : 'says that an ingest runs'));
       go(); await p; await new Promise(r => setImmediate(r)); ok(quit() === '', 'and not once they are');
       call('popover-run', []);
+    }
+    // The history line is there before the printer is asked (brief 7b, Q3): the drive can go while it prints.
+    {
+      const one = path.join(H.fresh('cd-hist-one'), 'F'), two = path.join(H.fresh('cd-hist-two'), 'F'), rel = '20261221_Day01/Camera_Media/A_CAM/A001', root = path.join(one, 'HIST'), dir = path.join(root, rel); fs.mkdirSync(two); fs.mkdirSync(dir, { recursive: true });
+      mounted.add(path.dirname(one)); mounted.add(path.dirname(two));
+      await call('offload-prefs-save', { projectsRoot: one, projectsRoot2: two, backupRoot: '' });
+      let print, asked; const paper = new Promise(r => { print = r; }), first = new Promise(r => { asked = r; }), ud = H.loadMain().userData;
+      const p = F.finishRoll(Object.assign(roll('A001', 'first'), { project: 'HIST', results: [{ success: true, errors: 0, errorList: [], destPath: dir, relFolder: rel, totalFiles: 0, totalBytes: 0, fileList: [] }] }),
+        { userData: ud, runDests: [{ path: root, name: 'HIST' }], mode: 'pro', printPdf: async () => { asked(); await paper; return Buffer.from('%PDF'); } });
+      await first;
+      const has = require('../src/main/local-history').readEntries(ud).filter(e => e.rec.offload && e.rec.offload.project === 'HIST');
+      ok(has.length === 1 && has[0].rec.offload.roll === 'A001' && fs.existsSync(path.join(root, 'INGESTO_report.html')), 'while the first PDF is printed: the roll is in the history, and the project report is written');
+      const off = path.join(H.TMP, 'cd-hist-off'); fs.renameSync(path.dirname(one), off); mounted.delete(path.dirname(one));
+      const st = await call('project-state', 'HIST');
+      ok(st.drive.choice === 2 && st.byLetter.A === 1 && st.days['2026-12-21'] === 1, 'the drive pulled then: the second choice goes on after A001 of Day01 (' + JSON.stringify([st.byLetter, st.days]) + ')');
+      fs.renameSync(off, path.dirname(one)); print(); const r = await p;
+      ok(r.historyAdded && !!r.reports.rollPdf && !!r.reports.dayPdf && !r.errors.length && require('../src/main/local-history').readEntries(ud).filter(e => e.rec.offload && e.rec.offload.project === 'HIST').length === 1, 'and then the PDFs, the roll once in the history');
+      await call('offload-prefs-save', { projectsRoot: main, projectsRoot2: '', backupRoot: '' });
     }
     const bad = F.inTurn(true, () => { throw new Error('x'); }).catch(e => e.message), after = F.inTurn(true, () => 'on');
     ok(await bad === 'x' && await after === 'on' && (await new Promise(r => setImmediate(() => r(F.writingLast())))) === 0, 'a step that fails does not hold the next one');

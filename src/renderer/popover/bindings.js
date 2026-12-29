@@ -129,22 +129,31 @@ function takeDrive(su, d) {
   if (before && setupOpen()) rereadList(P.su);
 }
 API.onMainDrive(driveChanged);
-// Other volumes are mounted than before: a drive that was missing at the last press may be
-// back. Without a second choice nothing else says so. Only when its folder answers: the
-// drive that goes is a change too, and a project read without it has the wrong numbers.
-// Asked once more a moment later: a drive just mounted may not answer yet.
-API.onVolumesChanged(async () => {
-  const su = P.su, gone = su && su.destMissing;
+// Other volumes are mounted than before: a drive that was missing at the last press, or when
+// the project was read, may be back. Without a second choice nothing else says so. Only when
+// its folder answers: the drive that goes is a change too, and a project read without it has
+// the wrong numbers. Asked once more a moment later: a drive just mounted may not answer yet.
+let mountChanges = 0;   // a project whose reading began before the last one asks for itself (loadProject)
+const missingOf = (su) => [su.destMissing].concat((su.state && su.state.missing) || []).filter(Boolean);
+API.onVolumesChanged(() => { mountChanges++; return drivesBack(P.su); });
+async function drivesBack(su) {
   for (const last of [false, true]) {
-    if (!gone || P.su !== su || !setupOpen() || su.destMissing !== gone) return;
-    const there = await API.checkPaths([{ path: gone }]).catch(() => null);
-    if (there && there[0] && there[0].ok) {
-      if (P.su === su && setupOpen() && su.destMissing === gone) { su.destMissing = ''; loadProject(false); }
-      return;
-    }
+    if (!su || P.su !== su || !setupOpen()) return;
+    const gone = missingOf(su), there = gone.length ? await API.checkPaths(gone.map(p => ({ path: p }))).catch(() => null) : null;
+    if (P.su !== su || !setupOpen()) return;
+    const back = missingOf(su).filter(p => { const i = gone.indexOf(p); return i >= 0 && there && there[i] && there[i].ok; });
+    if (back.length) readWithDrives(su, back);
     if (!last) await new Promise(r => setTimeout(r, 2000));
   }
-});
+}
+// The project once more, with the drives that are back. A press under way ends here
+// (awaitProject counts as a change): it says why.
+function readWithDrives(su, back) {
+  if (back.includes(su.destMissing)) su.destMissing = '';
+  su.refused = su.starting ? DRIVES_CHANGED : '';
+  loadProject(false);
+  rereadList(su);
+}
 // Main's answer now, where no project is read with it (the start, a folder changed in
 // Settings). Not asked without a second choice.
 async function askDrive() {
@@ -217,11 +226,13 @@ async function loadProject(fresh) {
   // (the card read meanwhile, Settings and Back) is still about a project just picked.
   if (fresh) su.fresh = true;
   awaitProject(su, fresh);
-  const seq = su.seq;
-  let state = null, check = null, drive;
+  const seq = su.seq, mounts = mountChanges;
+  let state = null, check = null, drive, missing = [];
   // A project without a name yet still shows where it would go.
   if (!su.projectName && P.prefs.projectsRoot2) { try { drive = await API.mainDrive(); } catch (_) {} }
   if (drive) takeDrive(su, drive);
+  // And whether a drive is away: its projects are not in the menu then.
+  if (!su.projectName && !P.prefs.projectsRoot2) { const none = await API.projectState('').catch(() => null); missing = (none && none.missing) || []; }
   if (su.projectName) {
     try { state = await API.projectState(su.projectName); } catch (_) { state = null; }
     if (state && P.prefs.projectsRoot2) takeDrive(su, state.drive || null);
@@ -232,7 +243,7 @@ async function loadProject(fresh) {
   // A run works on what it was started with; its setup is not changed under it.
   if (P.su !== su || seq !== su.seq || (P.run && P.run.setup === su)) return;
   su.projectExists = !!(state && state.exists);
-  su.state = state || { days: {}, byLetter: {}, cameras: {} };
+  su.state = state || { days: {}, byLetter: {}, cameras: {}, missing };
   su.check = check;
   su.today = today();
   if (su.fresh) dropNumbers(su);
@@ -243,6 +254,7 @@ async function loadProject(fresh) {
   if (!su.reading) su.slow = false;
   renderSetup();
   checkCollision();
+  if (mounts !== mountChanges) drivesBack(su);
 }
 
 let collisionTimer = null;
@@ -412,8 +424,9 @@ bind('#su-close', 'click', () => {
   if (P.su && P.su.countdown > 0) { stopCountdown(); renderStartButton(); return; }
   P.su = null; showScreen('idle');
 });
-// Any press on the setup means that somebody is there: no countdown begins after it.
-for (const t of ['click', 'input']) $('scr-setup').addEventListener(t, () => { if (P.su) P.su.touched = true; }, true);
+// Any press on the setup means that somebody is there: no countdown begins after it. One on
+// a control that is off comes as a pointerdown only.
+for (const t of ['pointerdown', 'click', 'input']) $('scr-setup').addEventListener(t, () => { if (P.su) P.su.touched = true; }, true);
 bind('#su-go', 'click', () => startOffload(false));
 bind('#su-space-cancel', 'click', () => { show('su-space', false); });
 bind('#su-space-go', 'click', () => { show('su-space', false); startOffload(true); });
@@ -448,6 +461,8 @@ async function startOffload(spaceConfirmed, auto) {
 }
 async function tryStart(su, spaceConfirmed, autoStarted) {
   stopCountdown();
+  // The room question was the press before's.
+  show('su-space', false);
   const go = $('su-go');
   // Kept on the setup, not only on screen: the project read again or a late answer draws
   // the button once more, and the reason must still be there.
@@ -471,6 +486,8 @@ async function tryStart(su, spaceConfirmed, autoStarted) {
   // A folder that is on a card: said as main says it, with the setting to change.
   if (ens && ens.onCard) return fail(ens.error);
   if (!ens || !ens.ok) return fail('The project folder could not be made' + (ens && ens.error ? ': ' + ens.error : '.'));
+  // Every folder is there now. Numbers read while one was not are not copied under.
+  if (su.state && (su.state.missing || []).length) return readWithDrives(su, []);
   const roots = ens.paths || [];
   // Card and destinations still there.
   const checks = await API.checkPaths([{ path: su.card.path, isMount: true }].concat(roots.map(p => ({ path: p })))).catch(() => null);
@@ -720,13 +737,13 @@ bind('#dn-rolls', 'click', (e) => {
 // that its folders are not on a card: a drive that went may have left its place to one.
 // Settings opened while main looks: nothing starts behind them.
 bind('#dn-resume', 'click', async () => {
-  const dn = P.done, ready = () => P.done === dn && P.screen === 'done' && !P.run && !resumeButton(dn, true, P.busy).disabled;
+  const dn = P.done, ready = () => P.done === dn && P.screen === 'done' && !P.run && !resumeButton(dn, P.cards.some(c => c.path === dn.cardPath), P.busy).disabled;
   if (!dn || !holdsResume(dn) || !ready()) return;
   dn.checking = true; dn.refusal = ''; renderDone();
   const why = await API.resumeRefusal(dn.resume.payload.destinations.map(d => d.path), dn.cardPath).catch(() => 'The drives could not be checked, so nothing was started.');
   dn.checking = false; dn.refusal = why || '';
   if (!ready()) { if (P.done === dn) renderDone(); return; }
-  if (why || !P.cards.some(c => c.path === dn.cardPath)) { renderDone(); return; }
+  if (why) { renderDone(); return; }
   const run = dn.run;
   P.done = null; P.run = run;
   showScreen('running');
@@ -734,7 +751,7 @@ bind('#dn-resume', 'click', async () => {
 });
 // Main compares the card once more before it ejects: another one may be in by now.
 bind('#dn-eject', 'click', async () => {
-  const dn = P.done; if (!dn || dn.ejecting || dn.checking || awaitsMain(dn)) return;
+  const dn = P.done; if (!dn || ejectButton(dn, P.cards.some(c => c.path === dn.cardPath)).disabled) return;
   dn.ejecting = true; renderDone();
   const r = await API.offloadEject(cardOf(dn.run.su)).catch(() => null);
   dn.ejecting = false;
@@ -771,7 +788,8 @@ bind('#btn-back', 'click', () => {
 async function chooseFolder(key) {
   const p = await API.browseFolderHeld().catch(() => null);
   if (!p) return;
-  P.pickRefused = pickRefusal(key, p, P.prefs);
+  const onCard = await API.pickedCard(p).catch(() => false);
+  P.pickRefused = pickRefusal(key, p, P.prefs, onCard);
   if (P.pickRefused) { if (P.screen === 'settings') renderSettings(); return; }
   await savePrefs({ [key]: p });
 }

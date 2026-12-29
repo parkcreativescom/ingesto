@@ -144,7 +144,8 @@ function renderSetup() {
     const row = el('label', 'day');
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.dataset.day = d.day;
     cb.checked = su.ticked.includes(d.day);
-    if (days.length === 1) cb.disabled = true;
+    // The only date stays ticked; one that came unticked (offloaded already) can be ticked.
+    if (days.length === 1 && cb.checked) cb.disabled = true;
     // A ticked date is tinted across the row, not only its box (bp 2026-12-07).
     row.classList.toggle('on', cb.checked);
     row.appendChild(cb);
@@ -348,7 +349,7 @@ function renderDone() {
   setText('dn-lead', s.lead);
   const ul = $('dn-lines'); ul.textContent = '';
   for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial' : null, t));
-  if (dn.resume && dn.resume.why) ul.appendChild(el('li', 'partial', dn.resume.why));
+  if (dn.resume && dn.resume.why) drawNoResume(ul, dn);
   { const note = resumeNote(dn, P.cards.some(c => c.path === dn.cardPath)); if (note) ul.appendChild(el('li', null, note)); }
   if (dn.halt) ul.appendChild(el('li', 'partial', dn.halt));
   setText('dn-copies', s.copies);
@@ -372,6 +373,12 @@ function drawAfter(dn) {
   // Why main kept the card in, when it was asked to eject it.
   else if (fin.ejectError) say(fin.ejectError, 'partial');
   if (dn.refusal) say(dn.refusal, 'partial');
+}
+
+// Why a stopped roll cannot go on, and what to do then.
+function drawNoResume(ul, dn) {
+  ul.appendChild(el('li', 'partial', dn.resume.why));
+  if (!dn.summary.lines.includes(RETRY_NOTE)) ul.appendChild(el('li', null, RETRY_NOTE));
 }
 
 // The second choice was used: said first, where the main copy is. By the answer the
@@ -414,7 +421,7 @@ function renderDoneRun(dn) {
   show('dn-rolls', true);
   const ul = $('dn-lines'); ul.textContent = '';
   for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial' : null, t));
-  if (dn.resume && dn.resume.why) ul.appendChild(el('li', 'partial', dn.resume.why));
+  if (dn.resume && dn.resume.why) drawNoResume(ul, dn);
   { const note = resumeNote(dn, P.cards.some(c => c.path === dn.cardPath)); if (note) ul.appendChild(el('li', null, note)); }
   const notes = new Set();
   for (const f of Object.values(dn.finishes || {})) {

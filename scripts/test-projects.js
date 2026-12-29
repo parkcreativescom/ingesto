@@ -185,6 +185,8 @@ console.log('\nensureProject: the folder on both drives, never a missing root');
 {
   const r1 = H.fresh('roots1'), r2 = H.fresh('roots2');
   const paths = P.ensureProject([r1, r2], 'Night_Market');
+  const memory = path.join(paths[0], '.offload.json'), was = '{ "cameras" : {"Sony FX3":"B"}, "own": 1 }'; fs.writeFileSync(memory, was);
+  P.ensureProject([r1, r2], 'Night_Market'); ok(fs.readFileSync(memory, 'utf8') === was, 'the camera memory that is there stays as it is, byte for byte'); fs.writeFileSync(memory, '{}');
   ok(paths.length === 2 && paths[0] === path.join(r1, 'Night_Market') && paths[1] === path.join(r2, 'Night_Market'), 'returns both paths');
   ok(fs.statSync(paths[0]).isDirectory() && fs.statSync(paths[1]).isDirectory(), 'both folders exist');
   ok(P.ensureProject([r1, r2], 'Night_Market').length === 2, 'again: no error when they exist');
@@ -524,6 +526,26 @@ console.log('\nthe numbers carry on across the first and the second choice for t
   ok(s.drive.choice === 2 && s.byLetter.A === 7 && s.days['2026-12-27'] === 4 && s.cameras['Sony FX3'] === 'A', 'the history has the project in small letters and the other accent form: its numbers count (' + JSON.stringify(s.byLetter) + ')');
   s = await call('project-state', 'acme');
   ok(s.byLetter.A >= 5 && s.days['2026-12-20'] === 1, 'and ACME typed as acme');
+  // A date's Shooting Day: the rolls that ended well say it (7b, Q3).
+  const good = { rclass: 'r-ok' }, bad = { rclass: 'r-err' }, with_ = (day, n, r, o) => { const e = entry(one, day, n, r, o); e.rec.offload = { project: 'ACME', roll: r, shootDate: day, dayNo: String(n), cameraLetter: 'A' }; return e; };
+  await call('history-local-append', [with_('2026-12-28', 2, 'A011', bad), with_('2026-12-28', 6, 'A012', good), with_('2026-12-28', 5, 'A013', good), with_('2026-12-28', 9, 'A017', good), with_('2026-12-28', 3, 'A014', bad), with_('2026-12-29', 8, 'A015', bad), with_('2026-12-29', 7, 'A016', bad)]);
+  s = await state();
+  ok(s.days['2026-12-28'] === 5 && s.days['2026-12-29'] === 7, 'a date with rolls that ended well: the lowest of those; with none: the lowest (' + JSON.stringify(s.days) + ')');
+
+  // A project this Mac knows by name only, with a space or an accent (7b, Q7).
+  const film = (root, n, r) => ({ ts: Date.now(), dests: [{ name: n, path: path.join(root, n) }], rec: { cam: 'Sony FX3', rclass: 'r-ok', offload: { project: n, roll: r, shootDate: '2026-12-20', dayNo: '3', cameraLetter: 'A' } } });
+  await call('history-local-append', [film(one, 'Acme Film', 'A004'), film(one, 'Caf\u00e9 Noir', 'A006'), film(else_, 'Other Film', 'A009'), film(one, ' x', 'A001')]);
+  const l3 = (await call('projects-list')).map(p => p.name);
+  ok(l3.includes('Acme Film') && l3.includes('Caf\u00e9 Noir') && !l3.includes('Other Film') && !l3.includes(' x'), 'listed with the first drive away; not one from elsewhere, nor one that is no plain folder name (' + l3.join(', ') + ')');
+  s = await call('project-state', 'Acme Film');
+  ok(s.name === 'Acme Film' && s.path === path.join(two, 'Acme Film') && s.exists === false && s.byLetter.A === 4 && s.days['2026-12-20'] === 3, 'its numbers go on (' + JSON.stringify([s.byLetter, s.days]) + ')');
+  const made3 = await call('project-ensure', 'Acme Film', card, two);
+  ok(made3.ok === true && made3.paths.join() === path.join(two, 'Acme Film') && fs.existsSync(made3.paths[0]), 'and it is made on the second (' + (made3.error || 'ok') + ')');
+  for (const n of ['Other Film', 'Never Seen', '../Acme Film']) ok((await call('project-state', n)).name === '' && (await call('project-ensure', n, card, two)).ok === false, '"' + n + '" is not known there: refused as before');
+  await call('offload-prefs-save', { projectsRoot: path.join(VOL, 'GONE', 'FOOTAGE'), projectsRoot2: '' });
+  await call('history-local-append', [film(path.join(VOL, 'GONE', 'FOOTAGE'), 'Acme Film', 'A004')]);
+  ok(!(await call('projects-list')).some(p => p.name === 'Acme Film') && (await call('project-state', 'Acme Film')).name === '', 'without a second choice: the rule of before');
+  await call('offload-prefs-save', { projectsRoot: one });
   mounted.add('RAID');
   await call('offload-prefs-save', { projectsRoot2: '' });
   s = await state(); ok(!('drive' in s) && s.byLetter.A === 4, 'without a second choice: the first alone, as before');

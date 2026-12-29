@@ -13,8 +13,10 @@
 //       folder   where the main copy goes, '' when nothing may start
 //       choice   1 or 2, 0 when nothing may start
 //       first, second   { folder, state, answered, name, mac }   state: 'here' |
-//                'away' | 'nofolder'; answered: false for a 'here' that did not answer in
-//                time; name: the drive for the words ("RAID", "this Mac")
+//                'away' | 'nofolder' | 'like' (what is there only looks like a card);
+//                answered: false for a 'here' that did not answer in time; name: the
+//                drive for the words ("RAID", "this Mac"); as: "RAID 1" when it is
+//                mounted under that name beside a folder left behind
 //       refused  why nothing may start, ''
 //       key      the same for two answers that mean the same to the panel
 //   readable(answer) -> the choices whose folder may be read for lists and numbers: the
@@ -22,12 +24,15 @@
 //   secondOf(prefs) -> the second choice, '' when it counts as not set
 //   topLevel(folder) -> the folder when it is the top level of a volume there, a link to
 //       one followed; else ''
+//   likeCard(what, folder) -> the reason for a folder on a volume that looks like a card;
+//       what: its name in Settings
 //   driveName(folder), samePath(a, b), sameName(a, b)
 //
 // D, the disk calls (the tests give their own): lstat(p), stat(p) -> Promise;
-// isCard(folder): whether the volume whose top level is that folder is a card; ms: the
-// deadline. No call here waits on a drive synchronously. isCard does read, so it is only
-// asked about a volume that has just answered.
+// isCard(folder): 'card' when the volume whose top level is that folder is one for sure,
+// 'like' when only what is on it makes it look like one, else ''; ms: the deadline. No
+// call here waits on a drive synchronously. isCard does read, so it is only asked about a
+// volume that has just answered.
 'use strict';
 
 const fs = require('fs');
@@ -86,16 +91,30 @@ async function folderState(folder, ask, D) {
   if (v.v) {
     // A plain folder left behind where a drive was mounted is on the Mac's own disk.
     const root = await ask('stat', '/');
-    if (root.v && root.v.dev === v.v.dev) { out.state = 'away'; return out; }
+    if (root.v && root.v.dev === v.v.dev) {
+      out.state = 'away';
+      // macOS then mounts the drive beside it, as "RAID 1". Not a plain folder, a link or a
+      // card of that name; one that does not answer is there.
+      const as = at + ' 1', o = await ask('lstat', as);
+      if (!notThere(o) && !(o.v && (o.v.isSymbolicLink() || o.v.dev === root.v.dev || (D.isCard && D.isCard(as) === 'card')))) out.as = vol + ' 1';
+      return out;
+    }
   }
   if (isTop(folder)) {
     // The drive's top level: there for whatever is mounted under that name, a card too.
-    if (v.v && D.isCard && D.isCard(folder)) out.state = 'away';
+    // What only looks like a card can be the drive: it is not away, and nothing goes there.
+    const card = v.v && D.isCard ? D.isCard(folder) : '';
+    if (card) out.state = card === 'like' ? 'like' : 'away';
     out.answered = !!v.v;
     return out;
   }
   out.state = await inFolder();
   return out;
+}
+
+const SECOND = 'second choice', PROJECTS = 'projects folder';
+function likeCard(what, folder) {
+  return 'The ' + what + ' ' + folder + ' looks like a card, so nothing is written there. If it is your drive, choose a folder on it in Settings, not the drive itself.';
 }
 
 // The table of the brief: the first and the second folder give the answer.
@@ -109,8 +128,11 @@ function pick(first, second) {
       + ' Choose the projects folder again in Settings.';
     return out;
   }
+  if (first.as) { out.refused = first.name + ' is connected as ' + first.as + ', so its folder is not where Settings has it. Restart the Mac, or choose the folder again in Settings.'; return out; }
+  if (first.state === 'like') { out.refused = likeCard(PROJECTS, first.folder); return out; }
   if (second.state === 'here') return take(second, 2);
   if (second.state === 'nofolder') out.refused = first.name + ' is not connected, and the second choice ' + base(second) + ' was not found.';
+  else if (second.state === 'like') out.refused = likeCard(SECOND, second.folder);
   // Both folders on one drive: it is named once.
   else out.refused = first.name === second.name ? first.name + ' is not connected.' : 'Neither ' + first.name + ' nor ' + second.name + ' is connected.';
   return out;
@@ -164,4 +186,4 @@ function decider(over) {
   return { decide, last };
 }
 
-module.exports = { decider, choose, readable, secondOf, driveName, topLevel, samePath, sameName, disk };
+module.exports = { decider, choose, readable, secondOf, driveName, topLevel, likeCard, PROJECTS, SECOND, samePath, sameName, disk };

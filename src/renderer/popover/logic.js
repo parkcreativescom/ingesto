@@ -63,7 +63,7 @@ const RESUME_NOTE = 'Resume copies the rest. It is offered here until you press 
 const BACK_NOTE = 'Put the card back to resume. It is offered here until you press Done.';
 const RETRY_NOTE = 'To try again, set up the card once more: dates already offloaded come up unticked.';
 // The line under a stopped result: what Resume does while its card is in the
-// slot, or what to do when the card was pulled (the button is hidden then).
+// slot, or what to do when the card was pulled (the button is off then).
 // '' when the result offers no Resume. Both done screens use it.
 function resumeNote(dn, cardMounted) {
   if (!holdsResume(dn)) return '';
@@ -242,9 +242,10 @@ function withDrive(prefs, drive) {
 function sameDrive(a, b) { return (a ? a.key : '') === (b ? b.key : ''); }
 // Why a press on Offload started nothing when the drives had changed meanwhile. '' when
 // nothing may start at all: that reason is the answer's own.
+const DRIVES_CHANGED = 'The drives have changed. Check the numbers and press Offload.';
 function driveChangeText(before, now) {
   if (!now || now.refused) return '';
-  if (before && before.folder === now.folder) return 'The drives have changed. Check the numbers and press Offload.';
+  if (before && before.folder === now.folder) return DRIVES_CHANGED;
   return now.choice === 2 ? now.first.name + ' is not connected any more, so the offload goes to the second choice. Check the folder and press Offload.'
     : now.first.name + ' is connected now, so the offload goes there. Check the folder and press Offload.';
 }
@@ -260,9 +261,11 @@ function sameFolder(a, b) {
   return !!a && !!b && n(a) === n(b);
 }
 // Why a folder picked in Settings is not taken; '' when it is. The second choice cannot
-// be the projects folder or the backup folder, whichever of them is picked last.
-function pickRefusal(key, folder, prefs) {
+// be the projects folder or the backup folder, whichever of them is picked last. onCard:
+// main says that it is the top level of a volume that looks like a card.
+function pickRefusal(key, folder, prefs, onCard) {
   const NEXT = ' Choose another folder.';
+  if (onCard) return 'That looks like a card. If it is your drive, choose a folder on it, not the drive itself.';
   if (key !== 'projectsRoot2') return sameFolder(folder, prefs.projectsRoot2) ? 'That is the second choice already.' + NEXT : '';
   if (sameFolder(folder, prefs.projectsRoot)) return 'That is the projects folder already.' + NEXT;
   return sameFolder(folder, prefs.backupRoot) ? 'That is the backup folder.' + NEXT : '';
@@ -634,20 +637,18 @@ function holdsResume(dn) { return !!(dn && dn.resume && dn.resume.payload); }
 // may eject the card itself, and a Resume must not overtake the stopped roll's reports.
 const WRITING = 'Writing the reports.', EJECTING = 'Ejecting the card.', CHECKING = 'Checking the drives.';
 function awaitsMain(dn) { return !!dn && !(dn.multi ? dn.runFinish : dn.finish); }
-// The Resume button: shown while the result offers it and its card is mounted. Not
-// usable while main writes the reports, or another offload copies (the full window):
-// it would do nothing at all.
+// The Resume button: there for as long as the result holds one, so that "Done" never stands
+// where it was. Not usable without its card, while main writes the reports, or while
+// another offload copies (the full window): it would do nothing at all.
 function resumeButton(dn, cardMounted, busy) {
-  const shown = holdsResume(dn) && !!cardMounted, title = !shown ? '' : awaitsMain(dn) ? WRITING : dn.ejecting ? EJECTING : dn.checking ? CHECKING : busy ? 'Another offload is running' : '';
+  const shown = holdsResume(dn), title = !shown ? '' : awaitsMain(dn) ? WRITING : dn.ejecting ? EJECTING : dn.checking ? CHECKING : !cardMounted ? 'Put the card back to resume.' : busy ? 'Another offload is running' : '';
   return { shown, disabled: !!title, title };
 }
-// The Eject button: in its place from the first drawing, so that nothing moves under
-// the pointer when main has answered; off once the card is out (main may have ejected it).
-// macOS can take the card off the list before main's answer says that it was ejected.
+// The Eject button: there for as long as the result is, so that nothing moves under the
+// pointer; off once the card is out, ejected (main may have done it) or pulled by hand.
 function ejectButton(dn, cardMounted) {
-  const fin = (dn && (dn.multi ? dn.runFinish : dn.finish)) || {};
-  const shown = !!dn && (!!fin.ejected || !!cardMounted || awaitsMain(dn) || !!dn.ejecting);
-  const title = !shown ? '' : awaitsMain(dn) ? WRITING : dn.ejecting ? EJECTING : dn.checking ? CHECKING : fin.ejected ? 'The card was ejected.' : '';
+  const fin = (dn && (dn.multi ? dn.runFinish : dn.finish)) || {}, shown = !!dn;
+  const title = !shown ? '' : awaitsMain(dn) ? WRITING : dn.ejecting ? EJECTING : dn.checking ? CHECKING : fin.ejected ? 'The card was ejected.' : !cardMounted ? 'The card is not in.' : '';
   return { shown, disabled: !!title, title };
 }
 // The Report button of one roll: there while main writes it, and off when it wrote none.
@@ -681,6 +682,8 @@ const ENDING_WORDS = { finished: ' has finished', stopped: ' was stopped', refus
 // The stop question. ended: '' while the roll copies; once it has returned
 // (its reports are written, the card is checked), how it ended (rollEnding). stopping:
 // Stop was pressed already, so nothing is asked any more.
+// A roll that leaves files out (skipKeys) has no resume marker (engine.js leavesMarker): no
+// Resume is promised for it.
 function stopText(rolls, i, ended, stopping) {
   const r = rolls[i], ask = (stopping ? 'Stopping.' : 'Stop this offload?') + ' The card is untouched. ';
   const later = rolls.slice(i + 1).map(x => x.roll);
@@ -688,8 +691,9 @@ function stopText(rolls, i, ended, stopping) {
   if (r && ENDING_WORDS[ended] && rolls.length > 1) return ask + r.roll + ENDING_WORDS[ended]
     + (later.length ? '; ' + later.join(', ') + ' will not be started.' : '.');
   if (r && ended === 'waiting') return ask + wait([r.roll].concat(later));
-  if (!r || rolls.length < 2) return ask + 'The roll folder stays unfinished and can be resumed here.';
-  return ask + r.roll + ' stays unfinished and can be resumed' + (later.length ? '; ' + wait(later) : '.');
+  const skips = !!r && !!r.payload && (r.payload.options.skipKeys || []).length > 0;
+  if (!r || rolls.length < 2) return ask + 'The roll folder stays unfinished' + (skips ? '.' : ' and can be resumed here.');
+  return ask + r.roll + ' stays unfinished' + (skips ? '' : ' and can be resumed') + (later.length ? '; ' + wait(later) : '.');
 }
 
 // How a roll of a split ended, in the words of the done screen.
@@ -874,7 +878,7 @@ function dayClick(all, ticked, day, mods, anchor) {
 //   setup     the setup goes, idle shows
 //   settings  opened from that card's setup: Back lands on idle, not on a
 //             setup of a card that is gone (BRAVO, bp 2026-12-08)
-//   done      stays (renderDone hides Eject once the card is gone)
+//   done      stays (Eject and Resume are off once the card is gone)
 //   running   untouched: the engine reports the pull itself
 // Another card's setup is untouched on every screen.
 function afterCardGone(view, path) {
