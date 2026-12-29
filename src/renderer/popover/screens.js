@@ -14,7 +14,16 @@ function el(tag, cls, text) {
   return e;
 }
 function setText(id, t) { const e = $(id); if (e) e.textContent = t == null ? '' : String(t); }
+// A path that breaks between its folders and never inside a name, unless one is longer than
+// the line: a roll name cut in two ("A0" and "03") reads as another one.
+function addPath(e, path, tag) {
+  for (const part of String(path || '').match(/[^/]*\/|[^/]+$/g) || []) e.appendChild(el(tag || 'span', 'part', part));
+}
 function show(id, on) { const e = $(id); if (e) e.hidden = !on; }
+
+// The settings with the folder main decided on (logic.js withDrive). P.prefs stays what
+// Settings holds.
+function usedPrefs() { return withDrive(P.prefs, P.drive); }
 
 const TITLES = { idle: 'Offload', setup: 'Offload', running: 'Offloading', done: 'Offload', settings: 'Settings' };
 function showScreen(name) {
@@ -34,6 +43,7 @@ function showScreen(name) {
 function renderIdle() {
   const list = $('idle-cards');
   show('idle-root', !!P.prefs && !P.prefs.projectsRoot);
+  setText('idle-root-hint', P.pickRefused);
   show('idle-empty', !P.cards.length);
   show('idle-busy', P.busy && !P.run);
   list.textContent = '';
@@ -108,6 +118,7 @@ function renderSetup() {
 
   // Project
   const existing = su.projectMode === 'existing';
+  let pattern = '';   // what a new project's name looks like as far as it is typed
   setText('su-project-text', existing ? su.projectName : 'New project');
   show('su-new', !existing);
   if (!existing) {
@@ -122,6 +133,7 @@ function renderSetup() {
     const S = Object.assign({}, window.OffloadShared);
     const parts = [[su.newDate || 'YYYY-MM-DD', !su.newDate], [S.cleanProjectName(su.newClient).toUpperCase() || 'CLIENT', !S.cleanProjectName(su.newClient)],
       [S.cleanProjectName(su.newTitle).toUpperCase() || 'PROJECT', !S.cleanProjectName(su.newTitle)]];
+    pattern = parts.map(([t]) => t).join('_');
     parts.forEach(([t, dim], i) => { if (i) pv.appendChild(document.createTextNode('_')); pv.appendChild(el('span', dim ? 'dim' : null, t)); });
   }
   let hint = '';
@@ -130,14 +142,17 @@ function renderSetup() {
 
   // Dates
   const box = $('su-days'); box.textContent = '';
-  const days = su.allDays;
+  // Until the project has answered for the first time nothing is known: which dates are
+  // offloaded already, and every number. A press would set what is only a placeholder.
+  const known = su.loaded, days = known ? su.allDays : [];
   const check = (su.check && su.check.perDay) || {};
-  if (days.length === 0) box.appendChild(el('div', 'hint', su.days ? 'No picture or sound files on this card.' : 'Reading the card...'));
+  if (days.length === 0) box.appendChild(el('div', 'hint', known && su.days ? 'No picture or sound files on this card.' : 'Reading the card...'));
   for (const d of days) {
     const row = el('label', 'day');
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.dataset.day = d.day;
     cb.checked = su.ticked.includes(d.day);
-    if (days.length === 1) cb.disabled = true;
+    // The only date stays ticked; one that came unticked (offloaded already) can be ticked.
+    if (days.length === 1 && cb.checked) cb.disabled = true;
     // A ticked date is tinted across the row, not only its box (bp 2026-12-07).
     row.classList.toggle('on', cb.checked);
     row.appendChild(cb);
@@ -160,7 +175,7 @@ function renderSetup() {
 
   // Slate. A sound card with several dates ticked: a row per roll instead
   // of the one roll, its date and its Shooting Day in the row.
-  const split = isSplit(su);
+  const split = known && isSplit(su);
   show('su-slate-roll', !split);
   show('su-rolls', split);
   show('su-date-cell', !split);
@@ -168,49 +183,54 @@ function renderSetup() {
   setText('su-rollno-label', split ? 'First roll number' : 'Roll number');
   const rows = split ? rollsOf(su) : [];
   if (split) renderRollRows(rows, S);
-  setText('su-roll', rollName(su) || '-');
-  setText('su-roll-src', rollSourceText(su));
-  setText('su-date-text', su.fileUnder ? S.displayDay(su.fileUnder) : '-');
-  setText('su-day', 'Day' + String(su.dayNo).padStart(2, '0'));
+  const val = (t) => (known && t ? t : '-');
+  setText('su-roll', val(rollName(su)));
+  setText('su-roll-src', known ? rollSourceText(su) : '');
+  setText('su-date-text', val(su.fileUnder && S.displayDay(su.fileUnder)));
+  setText('su-day', val(dayLabel(su.dayNo)));
   for (const b of document.querySelectorAll('.seg-btn')) b.setAttribute('aria-checked', String(b.dataset.media === su.media));
   show('su-letter-cell', su.media === 'camera');
-  setText('su-letter', su.letter);
-  setText('su-rollno', String(su.rollNo).padStart(3, '0'));
+  setText('su-letter', val(su.letter));
+  setText('su-rollno', val(pad3(su.rollNo)));
+  const wait = numbersWait(su);
+  for (const b of document.querySelectorAll('.slate .step')) b.disabled = wait;
+  $('su-date-btn').disabled = wait;
   const warns = [];
   const today = S.dayOf(Date.now(), P.prefs.rolloverHour);
   if (split) {
     // Each row is its own date: only a Shooting Day two dates share is said.
     if (dayConflictText(rows)) warns.push(dayConflictText(rows));
-  } else {
+  } else if (known) {
     if (su.fileUnder && su.fileUnder !== today) warns.push('Shooting Date is not today.');
-    if (su.dayConflict) warns.push('Day' + String(su.dayNo).padStart(2, '0') + ' is already used for another date in this project.');
+    if (dayTaken(su)) warns.push('Day' + String(su.dayNo).padStart(2, '0') + ' is already used for another date in this project.');
   }
   setText('su-date-warn', warns.join(' '));
   show('su-date-warn', warns.length > 0);
 
   // Destination
-  const dests = $('su-dests'); dests.textContent = '';
+  const dests = $('su-dests'), used = usedPrefs(); dests.textContent = '';
   if (!P.prefs.projectsRoot) dests.appendChild(el('div', 'hint', 'No projects folder yet. Choose one in Settings.'));
   else {
     // Several rolls: the first and the last folder.
-    const sp = splitPreview(su, P.prefs);
-    for (const d of destPreview(su, P.prefs)) {
+    const sp = known ? splitPreview(su, used) : null;
+    for (const d of destPreview(su, used)) {
       const row = el('div', 'dest');
       row.appendChild(el('div', 'dest-role', d.role));
       const p = el('div', 'path');
-      p.appendChild(document.createTextNode(d.root.replace(/\/+$/, '') + '/' + d.project + '/'));
+      addPath(p, d.root.replace(/\/+$/, '') + '/' + (d.project || pattern) + '/');
       if (sp) {
         row.appendChild(p);
         const q = el('div', 'path');
         q.appendChild(document.createTextNode(sp.count + ' rolls: '));
-        q.appendChild(el('b', null, sp.first));
+        addPath(q, sp.first, 'b');
         q.appendChild(document.createTextNode(' to '));
-        q.appendChild(el('b', null, sp.last));
+        addPath(q, sp.last, 'b');
         row.appendChild(q);
       } else {
-        p.appendChild(el('b', null, d.rel));
+        addPath(p, known ? d.rel : '', 'b');
         row.appendChild(p);
       }
+      if (d.hint) row.appendChild(el('div', 'hint', d.hint));
       dests.appendChild(row);
     }
     if (!P.prefs.backupRoot) dests.appendChild(el('div', 'hint', 'No backup destination set. Two copies before formatting is the norm.'));
@@ -248,25 +268,51 @@ function renderRollRows(rows, S) {
 
 function renderStartButton() {
   const su = P.su; if (!su) return;
-  const why = startReasons(su, P.prefs, { busy: P.busy, cardGone: su.cardGone, collision: su.collision, destMissing: su.destMissing });
+  const reasons = (quiet) => startReasons(su, usedPrefs(), { busy: P.busy, cardGone: su.cardGone, collision: su.collision, destMissing: su.destMissing, quiet });
   const go = $('su-go');
-  go.disabled = why.length > 0;
+  go.disabled = reasons(false).length > 0 || su.starting;
+  // A project that is read for a moment only: what else keeps Offload off is said, and the
+  // button looks as it did (bindings.js beginReading).
+  const quiet = su.reading && !su.slow, why = reasons(quiet);
+  su.lit = !why.length && (quiet ? su.lit : !su.starting);
+  go.className = 'btn btn-primary' + (su.lit ? ' lit' : '');
   // The size of what is ticked, not of the card (bp 2026-12-07).
-  const bytes = su.ticked.length ? selectionBytes(su) : 0;
+  const bytes = su.loaded && su.ticked.length ? selectionBytes(su) : 0;
   go.textContent = su.countdown > 0 ? 'Starting in ' + su.countdown + ' s' : 'Offload ' + (bytes ? fmtBytes(bytes) : '');
-  setText('su-go-sub', splitLine(su));
+  setText('su-go-sub', su.loaded ? splitLine(su) : '');
   setText('su-close', su.countdown > 0 ? 'Cancel' : 'Close');
-  setText('su-reason', why[0] || '');
+  // What a press was refused for stays until the next change or press (su.refused).
+  setText('su-reason', why[0] || su.refused);
 }
 
 // ── Running ─────────────────────────────────────────────────────────────────
+// The bar empty, the counts "-", the file and the error line empty.
+function resetGauge() {
+  const bar = $('rn-bar');
+  bar.style.width = '0%'; bar.className = 'bar-fill';
+  $('rn-bar-wrap').setAttribute('aria-valuenow', '0');
+  // The four values read "-" (as fmtRate and fmtLeft do for nothing) and the file line
+  // keeps its room (popover.css), so the window keeps its height between two rolls.
+  for (const id of ['rn-bytes', 'rn-files', 'rn-speed', 'rn-eta']) setText(id, '-');
+  for (const id of ['rn-file', 'rn-errors']) setText(id, '');
+  show('rn-errors', false);
+}
 function renderRunning(d) {
   const run = P.run; if (!run) return;
   const cur = run.rolls[run.i] || run.rolls[0];
   setText('rn-roll', cur.roll);
   // Several rolls: which one, its date and its day.
   setText('rn-step', run.rolls.length > 1 ? 'Roll ' + (run.i + 1) + ' of ' + run.rolls.length + ', ' + window.OffloadShared.displayDay(cur.day) + ', ' + dayLabel(cur.dayNo) : '');
-  if (!d) { setText('rn-phase', run.writing ? 'Writing the reports' : 'Starting'); return; }
+  if (!d) {
+    setText('rn-phase', runPhaseWord(run));
+    $('rn-phase').className = 'phase';
+    // The reports of a finished roll are written under its full gauge. Any other
+    // moment without a copy event (a roll about to start, a card being checked, a
+    // Resume) starts from an empty one, so nothing of the roll before shows under
+    // this roll's name.
+    if (!run.reporting) resetGauge();
+    return;
+  }
   const reread = d.phase === 'verify' && d.pass === 'source';
   const verify = d.phase === 'verify' && !reread;
   const n = run.plan.destinations;
@@ -289,7 +335,18 @@ function renderRunning(d) {
   show('rn-errors', errs > 0);
 }
 
+// A button as logic.js decided it: { shown, disabled, title }.
+function drawButton(id, b) { show(id, b.shown); $(id).disabled = b.disabled; $(id).title = b.title; }
+
 // ── Done ────────────────────────────────────────────────────────────────────
+// The verdict, and what the band around it is drawn as (popover.css). A result that left
+// media on the card has a look of its own: its band never looks like the band of a card
+// that is safe to format.
+function drawVerdict(s) {
+  const v = $('dn-verdict'); v.textContent = s.title; v.className = 'verdict ' + s.kind;
+  const left = (s.kind === 'verified' || s.kind === 'copied') && s.lines.some(t => /^PARTIAL/.test(t));
+  $('scr-done').dataset.kind = left ? 'partial' : s.kind;
+}
 function renderDone() {
   const dn = P.done; if (!dn) return;
   const s = dn.summary;
@@ -297,28 +354,54 @@ function renderDone() {
   $('dn-roll').classList.toggle('range', !!dn.multi);
   const rb = resumeButton(dn, P.cards.some(c => c.path === dn.cardPath), P.busy);
   const resumable = rb.shown;
-  show('dn-resume', resumable);
-  $('dn-resume').disabled = rb.disabled;
-  $('dn-resume').title = rb.title;
+  drawButton('dn-resume', rb);
+  drawButton('dn-eject', ejectButton(dn, P.cards.some(c => c.path === dn.cardPath)));
   $('dn-done').className = 'btn ' + (resumable ? 'btn-quiet' : 'btn-primary');
+  drawAfter(dn);
   if (dn.multi) { renderDoneRun(dn); return; }
   show('dn-rolls', false);
-  const v = $('dn-verdict'); v.textContent = s.title; v.className = 'verdict ' + s.kind;
+  drawVerdict(s);
   setText('dn-lead', s.lead);
   const ul = $('dn-lines'); ul.textContent = '';
-  for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial' : null, t));
-  const fin = dn.finish || {};
-  if (fin.errors && fin.errors.length) for (const t of fin.errors) ul.appendChild(el('li', 'partial', t));
-  if (fin.notes && fin.notes.length) for (const t of fin.notes) ul.appendChild(el('li', null, t));
-  if (fin.ejected) ul.appendChild(el('li', null, 'The card was ejected.'));
-  if (dn.resume && dn.resume.why) ul.appendChild(el('li', 'partial', dn.resume.why));
+  for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial left' : null, t));
+  if (dn.resume && dn.resume.why) drawNoResume(ul, dn);
   { const note = resumeNote(dn, P.cards.some(c => c.path === dn.cardPath)); if (note) ul.appendChild(el('li', null, note)); }
-  if (dn.halt) ul.appendChild(el('li', 'partial', dn.halt));
   setText('dn-copies', s.copies);
   const wrote = dn.results.some(r => r && !r.refused && r.destPath);
+  drawSecondUsed(ul, dn, wrote);
   show('dn-finder', wrote);
-  show('dn-report', !!(fin.reports && (fin.reports.rollPdf || fin.reports.rollHtml)));
-  show('dn-eject', !fin.ejected && P.cards.some(c => c.path === dn.cardPath));
+  drawButton('dn-report', reportButton(dn));
+}
+
+// What comes while the result is on screen: main's answer, and why a Resume did not start.
+// Under the buttons, so that none moves away from the pointer. The notes on the single
+// rolls of several are there before the result is, and stand with the rolls.
+function drawAfter(dn) {
+  const ul = $('dn-after'), fin = (dn.multi ? dn.runFinish : dn.finish) || {}; ul.textContent = '';
+  const say = (t, cls) => ul.appendChild(el('li', cls || null, t));
+  if (!dn.multi) {
+    for (const t of fin.errors || []) say(t, 'partial');
+    for (const t of fin.notes || []) say(t);
+    // Of several rolls it is one of the result's own lines (summarizeRun).
+    if (dn.halt) say(dn.halt, 'partial');
+  }
+  if (fin.ejected) say('The card was ejected.');
+  // Why main kept the card in, when it was asked to eject it.
+  else if (fin.ejectError) say(fin.ejectError, 'partial');
+  if (dn.refusal) say(dn.refusal, 'partial');
+}
+
+// Why a stopped roll cannot go on, and what to do then.
+function drawNoResume(ul, dn) {
+  ul.appendChild(el('li', 'partial', dn.resume.why));
+  if (!dn.summary.lines.includes(RETRY_NOTE)) ul.appendChild(el('li', null, RETRY_NOTE));
+}
+
+// The second choice was used: said first, where the main copy is. By the answer the
+// offload started with, whatever is connected now.
+function drawSecondUsed(ul, dn, wrote) {
+  const t = wrote ? secondUsedText(dn.run && dn.run.drive) : '';
+  if (t) ul.appendChild(el('li', null, t));
 }
 
 // The done screen of an offload of several rolls: a row per roll (date, Day,
@@ -326,7 +409,7 @@ function renderDone() {
 function renderDoneRun(dn) {
   const s = dn.summary;
   const S = window.OffloadShared;
-  const v = $('dn-verdict'); v.textContent = s.title; v.className = 'verdict ' + s.kind;
+  drawVerdict(s);
   setText('dn-lead', s.lead);
   const ol = $('dn-rolls'); ol.textContent = '';
   s.rows.forEach((r, i) => {
@@ -353,8 +436,8 @@ function renderDoneRun(dn) {
   });
   show('dn-rolls', true);
   const ul = $('dn-lines'); ul.textContent = '';
-  for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial' : null, t));
-  if (dn.resume && dn.resume.why) ul.appendChild(el('li', 'partial', dn.resume.why));
+  for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial left' : null, t));
+  if (dn.resume && dn.resume.why) drawNoResume(ul, dn);
   { const note = resumeNote(dn, P.cards.some(c => c.path === dn.cardPath)); if (note) ul.appendChild(el('li', null, note)); }
   const notes = new Set();
   for (const f of Object.values(dn.finishes || {})) {
@@ -362,21 +445,26 @@ function renderDoneRun(dn) {
     for (const t of (f && f.notes) || []) notes.add(t);
   }
   for (const t of notes) ul.appendChild(el('li', null, t));
-  const rf = dn.runFinish || {};
-  if (rf.ejected) ul.appendChild(el('li', null, 'The card was ejected.'));
   setText('dn-copies', s.copies);
   const wrote = Object.values(dn.run.outcome || {}).some(R => (R || []).some(r => r && !r.refused && r.destPath));
+  drawSecondUsed(ul, dn, wrote);
   show('dn-finder', wrote);
   show('dn-report', false);
-  show('dn-eject', !rf.ejected && P.cards.some(c => c.path === dn.cardPath));
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────
 function renderSettings() {
   const p = P.prefs; if (!p) return;
+  // Each row says why the folder picked for it was not taken.
+  const refused = (key) => (P.pickRow === key ? P.pickRefused : '');
   setText('st-root', p.projectsRoot || 'Not set');
+  setText('st-root-hint', refused('projectsRoot'));
+  setText('st-root2', p.projectsRoot2 || 'None');
+  show('st-root2-rm', !!p.projectsRoot2);
+  setText('st-root2-hint', secondHint(p, P.drive, refused('projectsRoot2')));
   setText('st-backup', p.backupRoot || 'None');
   show('st-backup-rm', !!p.backupRoot);
+  setText('st-backup-hint', refused('backupRoot'));
   const box = $('st-verify'); box.textContent = '';
   for (const l of VERIFY_LEVELS) {
     const row = el('label', 'radio');

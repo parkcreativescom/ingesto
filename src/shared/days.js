@@ -89,12 +89,27 @@ function folderDays(entries) {
   }
   return out;
 }
+// The dates of the media under a folder: its own, or when it holds none, those of
+// its nearest ancestor that does (an empty folder inside a take folder goes with
+// that take). The card's root does not count as an ancestor: an empty folder
+// beside the takes belongs to no date. undefined when there is none.
+function datesFor(dirDays, dir) {
+  if (!dirDays) return undefined;
+  let d = String(dir || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  for (;;) {
+    const set = dirDays.get(d);
+    if (set && set.size) return set;
+    if (d === '') return undefined;
+    d = parentOf(d);
+    if (d === '') return undefined;
+  }
+}
 function nonMediaDay(rel, dirDays) {
-  const set = dirDays && dirDays.get(parentOf(rel));
+  const set = datesFor(dirDays, parentOf(rel));
   return set && set.size === 1 ? [...set][0] : '';
 }
 function folderGoesWith(rel, dirDays, days) {
-  const set = dirDays && dirDays.get(String(rel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''));
+  const set = datesFor(dirDays, rel);
   if (!set || !set.size) return true;
   for (const d of set) if (days.has(d)) return true;
   return false;

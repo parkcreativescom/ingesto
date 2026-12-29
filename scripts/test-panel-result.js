@@ -1,0 +1,225 @@
+#!/usr/bin/env node
+// Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
+//
+// The result of an offload (brief 6c): what stands above its buttons and what main adds
+// under them, the words of a stop and of a failed roll, a Resume that main refuses, and the
+// eject from the page's request to diskutil's place, through the real handlers of
+// src/main/offload-finish.js. The page is the real one (scripts/lib/panel-page.js).
+//
+//   node scripts/test-panel-result.js
+//
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const H = require('./lib/harness');
+const WAV = require('./lib/wav');
+// A card in the slot, for the default print of the card: /Volumes/SND is this folder.
+const CD = require('../src/main/card-days'), slot = { dir: '' }, print = CD.cardPrint;
+CD.cardPrint = (p, ...a) => print(p === '/Volumes/SND' ? slot.dir : p, ...a);
+const F = require('../src/main/offload-finish');
+const { SND, CAM, CARD_DAYS, OK_RESULT, prefsAnswer, withSetup, su, dayClick, held, lines, opened, ANSWER, STOPPED, stoppable, one, REFUSED } = require('./lib/panel-card');
+
+let pass = 0, fail = 0;
+const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fail++; console.log('  FAIL ' + l); } };
+const list = (page, id) => page.el(id).children.map(c => c.textContent);
+const go = async (page, ms) => { page.fire('#su-go', 'click'); await page.settle(ms || 300); };
+const FAILED = (list) => OK_RESULT({ success: false, errors: list.length, errorList: list });
+
+(async () => {
+  console.log('\nM6: what comes with main\'s answer stands under the buttons');
+  const html = fs.readFileSync(path.join(H.ROOT, 'src', 'renderer', 'popover.html'), 'utf8');
+  const order = ['id="dn-lines"', 'id="dn-copies"', 'id="dn-finder"', 'id="dn-eject"', 'id="dn-resume"', 'id="dn-after"'].map(x => html.indexOf(x));
+  ok(order.every((x, i) => x > 0 && (!i || x > order[i - 1])) && /<ul id="dn-after" class="lines"/.test(html) && /<ul id="dn-lines" class="lines"/.test(html), 'the page: the lines, the buttons, then the second list, of the same look');
+  const above = (page) => JSON.stringify([page.el('dn-verdict').textContent, page.el('dn-lead').textContent, list(page, 'dn-lines'), page.el('dn-rolls').children.length, page.el('dn-copies').textContent]);
+  const BUTTONS = ['dn-finder', 'dn-report', 'dn-eject', 'dn-done', 'dn-resume'], row = (page) => BUTTONS.filter(id => !page.el(id).hidden).join(' ');
+  for (const multi of [false, true]) for (const stop of [false, true]) {
+    const gate = held(), what = (multi ? 'several rolls' : 'one roll') + (stop ? ', stopped' : '');
+    const said = { verified: !stop, errors: ['Roll PDF: Printing the PDF took too long'], notes: ['The history on this computer is off.'], ejectError: 'Another card is in now. It was not ejected.' };
+    const page = await withSetup({ api: { startCopy: async () => (stop ? [STOPPED(), STOPPED()] : [OK_RESULT(), OK_RESULT()]),
+      offloadFinish: async () => { if (!multi) await gate.p; return ANSWER(multi ? { verified: !stop, notes: ['a note on this roll'] } : said); }, offloadFinishRun: async () => { await gate.p; return { ejectError: said.ejectError }; } } });
+    if (!multi) one(page);
+    await go(page); const was = above(page), buttons = row(page);
+    ok(page.get('P').screen === 'done' && !list(page, 'dn-after').length && list(page, 'dn-lines').includes('a note on this roll') === multi, what + ', main still writes: nothing under the buttons' + (multi ? ', the notes of the rolls above' : ''));
+    gate.release(); await page.settle(20);
+    ok(above(page) === was && row(page) === buttons, what + ', the answer: above the buttons, and in their row, nothing has changed');
+    ok(list(page, 'dn-after').join('|') === (multi ? [said.ejectError] : [...said.errors, ...said.notes, said.ejectError]).join('|'), 'it is under them: ' + list(page, 'dn-after').join(' | '));
+  }
+  // macOS takes the card off the list before main has answered.
+  for (const multi of [false, true]) for (const by of ['main', 'the button']) {
+    const gate = held(), what = (multi ? 'several rolls' : 'one roll') + ', the card ejected by ' + by, main = by === 'main';
+    const page = await withSetup({ api: { offloadPrefsLoad: prefsAnswer({ ejectAfterVerified: main }), startCopy: async () => [OK_RESULT(), OK_RESULT()],
+      offloadFinish: async () => { if (main && !multi) await gate.p; return ANSWER({ ejected: main && !multi, reports: { rollPdf: '/r.pdf' } }); }, offloadFinishRun: async () => { if (main) await gate.p; return { ejected: main }; },
+      offloadEject: async () => { await gate.p; return { ejected: true, ejectError: null }; } } });
+    if (!multi) one(page);
+    await go(page); const was = above(page), buttons = row(page);
+    if (!main) { page.fire('#dn-eject', 'click'); await page.settle(5); }
+    page.events.onCardGone(SND.path); await page.settle(5);
+    ok(row(page) === buttons && page.el('dn-eject').disabled, what + ': gone from the list before the answer, the buttons stay (' + row(page) + ')');
+    gate.release(); await page.settle(20);
+    ok(row(page) === buttons && above(page) === was && list(page, 'dn-after').join() === 'The card was ejected.' && page.el('dn-eject').disabled, 'and after it');
+  }
+
+  console.log('\n7b, Q4: Resume and Eject keep their place');
+  for (const multi of [false, true]) for (const stop of [false, true]) {
+    let ejected = false; const what = (multi ? 'several rolls' : 'one roll') + (stop ? ', stopped: ' : ': ');
+    const page = await withSetup({ api: { startCopy: async () => (stop ? [STOPPED(), STOPPED()] : [OK_RESULT(), OK_RESULT()]), offloadFinish: async () => ANSWER({ verified: !stop, reports: { rollPdf: '/r.pdf' } }), offloadFinishRun: async () => ({}), resumeRefusal: async () => 'no',
+      offloadEject: async () => { ejected = true; return { ejected: true, ejectError: null }; } } });
+    if (!multi) one(page);
+    await go(page); const buttons = row(page), P = page.get('P');
+    const state = () => ['dn-eject', 'dn-resume'].map(id => (page.el(id).disabled ? 'off, ' + page.el(id).title : 'on' + page.el(id).title)).slice(0, stop ? 2 : 1).join(' | ') + ' | ' + page.el('dn-done').className;
+    const done = stop ? 'btn btn-quiet' : 'btn btn-primary', want = (e, r) => [e].concat(stop ? [r] : [], done).join(' | ');
+    const is = (e, r, l) => ok(row(page) === buttons && state() === want(e, r), what + l + ': ' + state());
+    ok(buttons.includes('dn-eject') && buttons.includes('dn-resume') === stop, what + 'the row is ' + buttons); is('on', 'on', 'the card in');
+    const asked = () => page.calledWith('offloadEject').length + page.calledWith('resumeRefusal').length;
+    const press = async () => { page.fire('#dn-eject', 'click'); page.fire('#dn-resume', 'click'); await page.settle(20); };
+    page.events.onCardGone(SND.path); is('off, The card is not in.', 'off, Put the card back to resume.', 'pulled by hand');
+    await press(); ok(asked() === 0 && P.screen === 'done' && !!P.done.resume === stop, what + 'a press at either place does nothing, the result stays');
+    page.events.onCardInserted(SND, true); await page.settle(20);
+    if (!stop) { ok(P.screen === 'setup', what + 'the card put back: its setup, as before'); continue; }
+    is('on', 'on', 'put back');
+    page.fire('#dn-eject', 'click'); await page.settle(20); page.events.onCardGone(SND.path);
+    ok(ejected, what + 'the button ejects'); is('off, The card was ejected.', 'off, Put the card back to resume.', 'ejected by main');
+    const n = asked(); await press(); ok(asked() === n && P.screen === 'done' && !!P.done.resume, what + 'a second press does nothing, the offer to resume is still held');
+  }
+
+  console.log('\n7b, Q9: no promise of a Resume with "Copy only what is new"');
+  for (const multi of [false, true]) for (const skip of [true, false]) {
+    const st = stoppable(), what = (multi ? 'several rolls' : 'one roll') + (skip ? ', files left out: ' : ', nothing left out: '), RETRY = 'To try again, set up the card once more: dates already offloaded come up unticked.';
+    const page = await withSetup({ check: { perDay: {}, skipKeysByDay: skip ? { '2026-12-19': ['a|1|1'], '2026-12-21': ['a|1|1'], '2026-12-22': ['a|1|1'] } : {}, totalIngested: 1 }, api: { startCopy: async () => (await st.copy()).map(r => Object.assign(r, { resumable: !skip })), cancelCopy: st.cancelCopy, offloadFinish: async () => ANSWER({ verified: false }), offloadFinishRun: async () => ({}) } });
+    if (!multi) one(page);
+    page.fire('#su-only-new', 'change', { checked: true }); await go(page);
+    page.fire('#rn-cancel', 'click'); const said = page.el('rn-stop-text').textContent.replace('Stop this offload? The card is untouched. ', '');
+    ok(said === (multi ? 'S003 stays unfinished' + (skip ? '' : ' and can be resumed') + '; S004, S005 are not started yet.' : 'The roll folder stays unfinished' + (skip ? '.' : ' and can be resumed here.')), what + '"' + said + '"');
+    page.fire('#rn-stop-yes', 'click'); await page.settle(100);
+    ok(list(page, 'dn-lines').filter(t => t === RETRY).length === (skip ? 1 : 0) && page.el('dn-resume').hidden === skip, what + 'the result says ' + (skip ? 'how to try again' : 'nothing of it, and offers Resume'));
+  }
+
+  console.log('\nM3: main refuses a Resume');
+  for (const multi of [false, true]) {
+    const why = 'The projects folder /Volumes/RAID looks like a card, so nothing is written there.'; let answer = why; const gate = held(); let n = 0;
+    const page = await withSetup({ api: { startCopy: async () => (++n === (multi ? 2 : 1) ? [STOPPED(), STOPPED()] : [OK_RESULT(), OK_RESULT()]), offloadFinish: async () => ANSWER({ verified: n !== (multi ? 2 : 1) }), offloadFinishRun: async () => ({}),
+      resumeRefusal: async () => { if (answer === 'later') { await gate.p; return ''; } if (answer === 'throws') throw new Error('x'); return answer; } } });
+    if (!multi) one(page);
+    await go(page); const was = above(page), P = page.get('P'), at = n, what = multi ? 'several rolls: ' : 'one roll: ';
+    page.fire('#dn-resume', 'click'); await page.settle(20);
+    ok(page.calledWith('resumeRefusal')[0].args[0].join() === '/Volumes/RAID/Projects/NIGHT_MARKET,/Volumes/BACKUP/Projects/NIGHT_MARKET' && page.calledWith('resumeRefusal')[0].args[1] === SND.path, what + 'main is asked about the folders of the request, and told the card');
+    ok(P.screen === 'done' && n === at && above(page) === was && list(page, 'dn-after').join() === why && !page.el('dn-resume').disabled && opened(page) === 'SND,-', 'refused: nothing starts, the result stays as it was, the reason under it');
+    answer = 'throws'; page.fire('#dn-resume', 'click'); await page.settle(20);
+    ok(n === at && /could not be checked, so nothing was started/.test(list(page, 'dn-after').join()), 'no answer to the question: nothing starts either');
+    answer = 'later'; page.fire('#dn-resume', 'click'); page.fire('#dn-resume', 'click'); page.fire('#dn-eject', 'click');
+    ok(page.calledWith('resumeRefusal').length === 3 && !page.calledWith('offloadEject').length && page.el('dn-resume').title === 'Checking the drives.' && page.el('dn-eject').disabled && !list(page, 'dn-after').length, 'while main looks: asked once, no eject, the old reason gone');
+    gate.release(); await page.settle(300);
+    ok(n === at + (multi ? 2 : 1) && P.done.summary.kind === 'verified', 'allowed: it goes on');
+  }
+  console.log('\n7c, R4: the engine refuses a Resume');
+  for (const multi of [false, true]) {
+    let n = 0; const NO = [1, 2].map(() => ({ refused: true, refusalCode: 'OF-E1', errorList: [{ error: 'The backup drive is not there.' }] }));
+    const page = await withSetup({ api: { startCopy: async () => (++n === 1 ? [STOPPED(), STOPPED()] : NO), offloadFinish: async () => ANSWER({ verified: false }), offloadFinishRun: async () => ({}), resumeRefusal: async () => '' } });
+    if (!multi) one(page);
+    await go(page); const was = above(page), buttons = row(page); page.fire('#dn-resume', 'click'); await page.settle(300);
+    const said = (id) => list(page, id).filter(t => /The backup drive is not there\./.test(t)).length;
+    if (multi) ok(n === 2 && said('dn-lines') === 1 && said('dn-after') === 0, 'several rolls: one of the lines of the result, as before');
+    else ok(n === 2 && above(page) === was && row(page) === buttons && said('dn-lines') === 0 && said('dn-after') === 1, 'one roll: what is above the buttons stays as it was, the reason is under them: "' + list(page, 'dn-after').join(' | ') + '"');
+  }
+
+  {
+    // 7d, T4: refused by the engine first, then by main for another reason.
+    let n = 0, why = ''; const NO = [1, 2].map(() => ({ refused: true, refusalCode: 'OF-E1', errorList: [{ error: 'The backup drive is not there.' }] }));
+    const page = await withSetup({ api: { startCopy: async () => (++n === 1 ? [STOPPED(), STOPPED()] : NO), offloadFinish: async () => ANSWER({ verified: false }), resumeRefusal: async () => why } });
+    one(page); await go(page); page.fire('#dn-resume', 'click'); await page.settle(300); const first = list(page, 'dn-after').join('|');
+    why = 'The projects folder looks like a card.'; page.fire('#dn-resume', 'click'); await page.settle(50);
+    ok(/The backup drive is not there\./.test(first) && list(page, 'dn-after').join('|') === why, 'a second Resume refused for another reason: only that one is said (' + list(page, 'dn-after').join(' | ') + ')');
+  }
+
+  {
+    const gate = held(); let n = 0;
+    const page = await withSetup({ api: { startCopy: async () => { n++; return [STOPPED(), STOPPED()]; }, offloadFinish: async () => ANSWER({ verified: false }), resumeRefusal: async () => { await gate.p; return ''; } } });
+    one(page); await go(page); page.fire('#dn-resume', 'click'); page.fire('#dn-done', 'click'); gate.release(); await page.settle(50);
+    ok(n === 1 && page.get('P').screen === 'idle', 'Done pressed while main looks: nothing is resumed');
+  }
+
+  {
+    const gate = held(); let n = 0, slow = true;
+    const page = await withSetup({ api: { startCopy: async () => { n++; return [STOPPED(), STOPPED()]; }, offloadFinish: async () => ANSWER({ verified: false }), resumeRefusal: async () => { if (slow) await gate.p; return ''; } } });
+    one(page); await go(page); page.fire('#dn-resume', 'click'); page.fire('#btn-settings', 'click'); slow = false; gate.release(); await page.settle(50);
+    ok(n === 1 && page.get('P').screen === 'settings', 'Settings opened while main looks: nothing starts behind them');
+    page.fire('#btn-back', 'click'); ok(!page.el('dn-resume').disabled, 'Back: Resume can be pressed'); page.fire('#dn-resume', 'click'); await page.settle(50); ok(n === 2, 'and goes on');
+  }
+
+  console.log('\nM9: after Stop nothing is asked');
+  for (const multi of [true, false]) {
+    const st = stoppable(), end = held(); let n = 0;
+    const page = await withSetup({ api: { startCopy: async () => (++n === (multi ? 2 : 1) ? st.copy() : [OK_RESULT(), OK_RESULT()]), cancelCopy: async () => { await end.p; return st.cancelCopy(); }, offloadFinish: async () => ANSWER(), offloadFinishRun: async () => ({}) } });
+    if (!multi) one(page);
+    await go(page); const said = () => page.el('rn-stop-text').textContent;
+    page.fire('#rn-cancel', 'click'); ok(/^Stop this offload\? /.test(said()), 'before: "' + said() + '"');
+    page.fire('#rn-stop-yes', 'click'); page.fire('#rn-cancel', 'click');
+    ok(said() === (multi ? 'Stopping. The card is untouched. S004 stays unfinished and can be resumed; S005 will not be started.' : 'Stopping. The card is untouched. The roll folder stays unfinished and can be resumed here.') && page.el('rn-stop-yes').hidden, 'after: "' + said() + '"');
+    end.release(); await page.settle(100);
+    ok(page.calledWith('offloadFinish').map(c => c.args[0].last).join() === (multi ? 'false,true' : 'true'), 'the reports of the stopped roll are the last step');
+  }
+
+  console.log('\nM9, M11: the reasons of a roll');
+  {
+    const real = console.error; console.error = () => {};
+    const page = await withSetup({ api: { startCopy: async () => [OK_RESULT(), OK_RESULT()], offloadFinish: async () => ANSWER() } });
+    one(page); let once = false; const sum = page.ctx.summarize;
+    page.ctx.summarize = (...a) => { if (!once) { once = true; throw new Error('boom'); } return sum(...a); };
+    await go(page); console.error = real;
+    ok(lines(page).filter(t => /missing/.test(t)).join() === 'The reports are missing: boom', 'the reports of one roll missing: said once ("' + lines(page).join(' ') + '")');
+    const css = fs.readFileSync(path.join(H.ROOT, 'src', 'renderer', 'popover', 'popover.css'), 'utf8');
+    ok(/\.reason\{[^}]*overflow-wrap:anywhere/.test(css), 'a long folder name breaks in the reason');
+  }
+  {
+    const e = (i) => ({ file: 'T00' + i + '.WAV', error: 'the copy differs' });
+    const page = await withSetup({ api: { startCopy: async () => [FAILED([1, 2, 3, 4, 5, 6, 7, 8].map(e)), FAILED([1, 2, 9].map(e))], offloadFinish: async () => ANSWER({ verified: false }) } });
+    one(page); await go(page); const said = list(page, 'dn-lines');
+    ok(said.filter(t => /T001/.test(t)).length === 1 && said.filter(t => /T002/.test(t)).length === 1 && said.length === 8, 'one roll failed on both drives: each file once (' + said.length + ' lines)');
+    ok(said[said.length - 1] === '2 more in the report.', 'and the rest counted: "' + said[said.length - 1] + '"');
+    const few = await withSetup({ api: { startCopy: async () => [FAILED([e(1)]), FAILED([e(1)])], offloadFinish: async () => ANSWER({ verified: false }) } });
+    one(few); await go(few); ok(list(few, 'dn-lines').join() === 'T001.WAV: the copy differs', 'the same file on both, nothing more: one line');
+    const multi = await withSetup({ api: { startCopy: async () => [FAILED([e(1)]), FAILED([e(1)])], offloadFinish: async () => ANSWER({ verified: false }), offloadFinishRun: async () => ({}) } });
+    await go(multi); ok(list(multi, 'dn-lines').filter(t => /T001/.test(t)).join('|') === 'S003: T001.WAV: the copy differs|S004: T001.WAV: the copy differs|S005: T001.WAV: the copy differs', 'several rolls: once for each roll');
+  }
+
+  console.log('\nM7, M11: the finish steps and the eject, from the page to the real handlers');
+  {
+    const card = (name, take) => { const d = H.fresh(name); for (const [day, f] of [['20261219', 'T001.WAV'], ['20261221', 'T002.WAV'], ['20261222', 'T003.WAV']]) { fs.mkdirSync(path.join(d, day)); WAV.writeWav(path.join(d, day, f), { originator: 'Sound Dev: 702T S#1', description: take }); } return d; };
+    const right = card('pr-card', 'one'), wrong = H.card(H.fresh('pr-other'), { '20261219/T001.WAV': 'another card' });
+    const handlers = {}, ejects = [], open = [], ud = H.fresh('pr-ud'); let there = true, before = null, last = [];
+    F.register({ handle: (ch, fn) => { handlers[ch] = fn; } }, { userData: () => ud, lastRun: () => ({ dests: [], mode: 'pro' }), openCards: () => open,
+      deps: { printPdf: async () => null, notify: () => true, mounted: async () => there, eject: async (p) => { ejects.push(p); return { ok: true }; } } });
+    // As preload.js and offload-main.js pass it on.
+    const main = (over) => ({ cardDays: async () => Object.assign({}, CARD_DAYS, { print: await print(right, 4) }), startCopy: async () => [OK_RESULT(), OK_RESULT()], popoverRun: async (l) => { open.splice(0, open.length, ...l); },
+      offloadFinish: async (p) => { if (before) await before(); const a = handlers['offload-finish']({}, p); last.push(F.writingLast()); return a; }, offloadFinishRun: async (p) => { if (before) await before(); return handlers['offload-finish-run']({}, p); }, offloadEject: async (c) => handlers['offload-eject']({}, c), ...over });
+    const USED = 'Another offload is using the card. It was not ejected.';
+    for (const multi of [false, true]) {
+      const what = multi ? 'several rolls' : 'one roll', eject = { offloadPrefsLoad: prefsAnswer({ ejectAfterVerified: true }) };
+      slot.dir = right; ejects.length = 0; last = []; before = null; there = true;
+      let page = await withSetup({ api: main(eject) }); if (!multi) one(page); await go(page, 1500);
+      ok(ejects.join() === SND.path && list(page, 'dn-after').includes('The card was ejected.'), what + ', main\'s own eject: the card of the page\'s request is the one in the slot, it is ejected');
+      ok(last.join() === (multi ? '0,0,1' : '1'), 'its last step is counted as the last one, no other (' + last.join() + ')');
+      slot.dir = wrong; ejects.length = 0;
+      page = await withSetup({ api: main(eject) }); if (!multi) one(page); await go(page, 1500);
+      ok(!ejects.length && list(page, 'dn-after').includes('Another card is in now. It was not ejected.'), 'another card in the slot: it stays in');
+      page = await withSetup({ api: main() }); if (!multi) one(page); await go(page, 1500);
+      const press = async () => { page.fire('#dn-eject', 'click'); await page.settle(500); return list(page, 'dn-after').pop(); };   // after main's words on the made-up folders of these results
+      ok(await press() === 'Another card is in now. It was not ejected.' && !ejects.length, 'the button, the same: said');
+      slot.dir = path.join(H.TMP, 'nothing-here'); ok(await press() === 'The card gave no answer. It was not ejected.' && !ejects.length, 'a card that cannot be read: "' + list(page, 'dn-after').pop() + '"');
+      slot.dir = right; there = null; ok(await press() === 'The card gave no answer. It was not ejected.' && !ejects.length, 'a volume that gives no answer: the same'); there = true;
+      open.push(SND.path); ok(await press() === USED && !ejects.length, 'another open offload has the card: "' + list(page, 'dn-after').pop() + '"');
+      open.splice(0); ok(await press() === 'The card was ejected.' && ejects.join() === SND.path, 'over: the button ejects it');
+      // The same card is offloaded once more while the first reports are written.
+      ejects.length = 0; before = async () => { if (open.length === 1) open.push(SND.path); };
+      page = await withSetup({ api: main(eject) }); if (!multi) one(page); await go(page, 1500);
+      ok(!ejects.length && list(page, 'dn-after').includes(USED), what + ': the card is offloaded once more while the reports are written: main does not eject it');
+      open.splice(0); before = null;
+    }
+    const other = await F.ejectCard({ path: SND.path, print: await print(right, 0) }, { mounted: async () => true, inUse: (() => { let n = 0; return () => ++n > 1; })(), eject: async (p) => { ejects.push(p); return { ok: true }; } });
+    ok(other.ejectError === USED && !ejects.length, 'an offload that begins while the card is read for the eject: it stays in');
+  }
+
+  H.cleanup();
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

@@ -60,6 +60,7 @@ const SYSTEM_DIRS = new Set(['system volume information', '$recycle.bin', 'found
 // before its folders, so "the first WAV" is the same every time. Ends at the
 // limits too (500 folders, 5000 files, one second).
 // { sound: [abs path], dirs: [rel], files: [rel], solid, copy, limited }
+const COPY_DIRS = new Set(['camera_media', 'sound_media']);
 function walk(root, opts) {
   const now = (opts && opts.now) || Date.now;
   const t0 = now();
@@ -76,7 +77,11 @@ function walk(root, opts) {
       const r = rel ? rel + '/' + e.name : e.name;
       if (e.isDirectory()) {
         const low = e.name.toLowerCase();
-        if (low === 'ascmhl') { out.copy = true; return out; }
+        // An offload's own folders are no recorder's (Camera_Media, Sound_Media):
+        // a destination drive is a copy from the first roll's first file on, before
+        // its manifest exists. Not Reports: sound mixers keep a folder of that name,
+        // and an offload writes its reports after the roll, when Sound_Media is there.
+        if (low === 'ascmhl' || COPY_DIRS.has(low)) { out.copy = true; return out; }
         if (!SYSTEM_DIRS.has(low)) { subs.push({ abs: path.join(abs, e.name), rel: r }); out.dirs.push(r); }
         continue;
       }

@@ -119,6 +119,8 @@ Object.assign(ingestoAPI, {
   popoverRendered:      ()              => ipcRenderer.send('popover-rendered'),
   popoverResize:        (h)             => ipcRenderer.send('popover-resize', h),
   popoverHold:          (on)            => ipcRenderer.send('popover-hold', !!on),
+  popoverRun:           (cards)         => ipcRenderer.send('popover-run', cards),
+  popoverCard:          ()              => ipcRenderer.send('popover-card'),
   popoverHide:          ()              => ipcRenderer.send('popover-hide'),
   openFullWindow:       ()              => ipcRenderer.invoke('open-full-window'),
   ingestRunning:        ()              => ipcRenderer.invoke('ingest-running'),
@@ -126,8 +128,9 @@ Object.assign(ingestoAPI, {
   onIngestBusy:         (cb)            => subscribe('ingest-busy', (_, on) => cb(on)),
   cardsCurrent:         ()              => ipcRenderer.invoke('cards-current'),
   cardsRefresh:         ()              => ipcRenderer.invoke('cards-refresh'),
-  onCardInserted:       (cb)            => subscribe('card-inserted', (_, v) => cb(v)),
+  onCardInserted:       (cb)            => subscribe('card-inserted', (_, v, shown) => cb(v, shown)),
   onCardGone:           (cb)            => subscribe('card-gone', (_, p) => cb(p)),
+  onVolumesChanged:     (cb)            => subscribe('volumes-changed', () => cb()),
   offloadPrefsLoad:     ()              => ipcRenderer.invoke('offload-prefs-load'),
   offloadPrefsSave:     (p)             => ipcRenderer.invoke('offload-prefs-save', p),
 
@@ -144,18 +147,26 @@ Object.assign(ingestoAPI, {
   projectsList:         ()              => ipcRenderer.invoke('projects-list'),
   projectState:         (name)          => ipcRenderer.invoke('project-state', name),
   projectCardCheck:     (name, card, rollover) => ipcRenderer.invoke('project-card-check', name, card, rollover),
-  projectEnsure:        (name)          => ipcRenderer.invoke('project-ensure', name),
+  projectEnsure:        (name, card, folder) => ipcRenderer.invoke('project-ensure', name, card, folder),
+  resumeRefusal:        (dests, card)   => ipcRenderer.invoke('resume-refusal', dests, card),
   projectRememberCamera: (name, label, letter) => ipcRenderer.invoke('project-remember-camera', name, label, letter),
+
+
+  // -- the main drive: a first and a second choice --
+  mainDrive:            ()              => ipcRenderer.invoke('main-drive-now'),
+  onMainDrive:          (cb)            => subscribe('main-drive', (_, d) => cb(d)),
 
 
   // -- reports (phase 7b) --
   offloadFinish:        (payload)       => ipcRenderer.invoke('offload-finish', payload),
   offloadFinishRun:     (payload)       => ipcRenderer.invoke('offload-finish-run', payload),
+  offloadEject:         (card)          => ipcRenderer.invoke('offload-eject', card),
   openReport:           (p)             => ipcRenderer.invoke('open-report', p),
 
 
   // -- end of the panel's calls --
   browseFolderHeld:     ()              => ipcRenderer.invoke('offload-browse-folder'),
+  pickedCard:           (p)             => ipcRenderer.invoke('picked-card', p),
   getLoginItem:         ()              => ipcRenderer.invoke('offload-login-item'),
   setLoginItem:         (on)            => ipcRenderer.invoke('offload-login-item', !!on),
 });

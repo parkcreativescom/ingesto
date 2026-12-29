@@ -45,6 +45,7 @@ function makeCard(name, extra) {
     'F6_SETTINGS.ZSET': 'settings',
     '.DS_Store': 'litter',
     'FALSE_TAKE': null,
+    '261201/EMPTY_SUB': null,
     '261129/261129-T001/261129-T001.WAV': 30000,
     '261129/261129-T001/261129-T001_Tr1.WAV': 20000,
     '261129/261129-T001/261129-T001.hprj': 'take 1',
@@ -101,6 +102,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
   const { call, userData } = H.loadMain();
   const F  = require('../src/main/offload-finish');
   const LH = require('../src/main/local-history');
+  const CD = require('../src/main/card-days');
 
   const rootMain = H.fresh('snd-projects'), rootBackup = H.fresh('snd-backup');
   let prefs = await call('offload-prefs-save', { projectsRoot: rootMain, backupRoot: rootBackup, rolloverHour: 4, verifyLevel: 'verify', operator: 'Jo Bloggs', role: 'Sound' });
@@ -111,6 +113,8 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     printPdf: async (f) => { printed.push(f); return Buffer.from('%PDF-1.4 stand-in for ' + path.basename(f)); },
     notify: (o) => { notes.push(o); return true; },
     eject: async (p) => { ejects.push(p); return { ok: true }; },
+    // The volumes named here are not there: they stand for a card still in, the one the offload began with.
+    mounted: async () => true, cardPrint: async () => 'same',
   }, extra || {});
 
   // The setup the panel makes for this card in this project: the answers of
@@ -207,7 +211,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
      'Day02 for 29 Nov (new), Day03 for 1 Dec (the project has it), Day04 for 5 Dec; S002, S003, S004 (' + plan1.map(r => r.day + ' Day' + r.dayNo + ' ' + r.roll).join(', ') + ')');
   ok(plan1.every(r => !r.dayConflict), 'no Shooting Day conflict');
   ok(L('splitPreview')(su1, prefs).text === '3 rolls: 20261129_Day02/Sound_Media/S002 to 20261205_Day04/Sound_Media/S004', 'the destination preview: first and last folder');
-  ok(L('splitLine')(su1) === '3 rolls on 3 days', 'under the button: 3 rolls on 3 days');
+  ok(L('splitLine')(su1) === '3 rolls, one per recording date', 'under the button: 3 rolls, one per recording date');
   const run1 = await offload(su1);
   const notesBefore = notes.length;
   const histBefore = LH.readEntries(userData).length;
@@ -222,11 +226,11 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
   ok(t0.join() === ['261129/261129-T001/261129-T001.WAV', '261129/261129-T001/261129-T001.hprj', '261129/261129-T001/261129-T001_Tr1.WAV',
     '261129/261129-T002/261129-T002.WAV', 'F6_SETTINGS.ZSET', 'FALSE_TAKE/', 'MIX/MIX.INFO', 'MIX/MIX_1129.WAV'].join(),
      'S002 holds the 29 Nov takes (the 02:30 one too), their sidecar, the settings, the empty folder, the mix of that day and the mix info: ' + t0.join(', '));
-  ok(t1.join() === ['261201/261201-T001/261201-T001.WAV', '261201/261201-T001/261201-T001.hprj', 'F6_SETTINGS.ZSET', 'FALSE_TAKE/', 'MIX/MIX.INFO'].join(),
-     'S003 holds the 1 Dec take with its sidecar and the files every roll gets: ' + t1.join(', '));
+  ok(t1.join() === ['261201/261201-T001/261201-T001.WAV', '261201/261201-T001/261201-T001.hprj', '261201/EMPTY_SUB/', 'F6_SETTINGS.ZSET', 'FALSE_TAKE/', 'MIX/MIX.INFO'].join(),
+     'S003 holds the 1 Dec take with its sidecar, its own empty subfolder and the files every roll gets: ' + t1.join(', '));
   ok(t2.join() === ['261205/261205-T001/261205-T001.WAV', '261205/261205-T001/261205-T001.hprj', 'F6_SETTINGS.ZSET', 'FALSE_TAKE/', 'MIX/MIX.INFO', 'MIX/MIX_1205.WAV'].join(),
      'S004 holds the 5 Dec take, its sidecar, its mix and the shared files: ' + t2.join(', '));
-  ok(!t0.some(p => /^26120[15]/.test(p)) && !t1.some(p => /^261129|^261205/.test(p)), 'no empty folder of another date in a roll');
+  ok(!t0.some(p => /^26120[15]/.test(p)) && !t1.some(p => /^261129|^261205/.test(p)) && !t2.some(p => /^261201|^261129/.test(p)), 'no empty folder of another date in a roll, an empty subfolder of another date\'s folder included (review 15)');
   ok(!t0.concat(t1, t2).some(p => /\.DS_Store|(^|\/)\._/.test(p)), 'hidden files are not copied');
   ok(H.sha(path.join(dirs1[0], '261129/261129-T001/261129-T001.WAV')) === H.sha(path.join(card1, '261129/261129-T001/261129-T001.WAV')), 'the copies are the card\'s bytes');
   ok(snap(card1) === cardBefore, 'nothing on the card was created, changed or touched');
@@ -247,18 +251,19 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
      'the roll report says which date it holds and where the others are');
   const day3 = fs.readFileSync(path.join(reps[1], '20261201_Day03_report.html'), 'utf8');
   ok(/<b>S003<\/b>/.test(day3) && !/<b>S002<\/b>|<b>S004<\/b>/.test(day3), 'the Day report of 1 Dec lists S003 only');
+  ok(!/PARTIAL/.test(day3) && day3.includes('S003 holds one recording date of a sound card. The card\'s other dates go to S002 (Sunday 29 November 2026) and S004 (Saturday 5 December 2026) of the same offload. Format the card only when every roll of this offload is verified.'), 'and does not call it PARTIAL: it says where the other dates go and when to format (review 8, G5)');
   const hist = LH.readEntries(userData).slice(histBefore);
   ok(hist.length === 3 && hist.map(e => e.rec.offload.roll + ' ' + e.rec.offload.dayFolder).join(', ') === 'S002 20261129_Day02, S003 20261201_Day03, S004 20261205_Day04',
      'a history line per roll (' + hist.map(e => e.rec.offload.roll).join(', ') + ')');
   ok(notes.length === notesBefore, 'no notification per roll');
   ok([0, 1, 2].every(i => run1.finishes[i].errors.length === 0 && run1.finishes[i].verified === true), 'each roll judged verified by main, without errors');
-  const end1 = await run1.end({ eject: true, source: { path: '/Volumes/SNDTEST' } });
-  ok(end1.notified && notes.length === notesBefore + 1 && notes[notes.length - 1].title === '3 rolls on 3 days, verified',
+  const end1 = await run1.end({ eject: true, source: { path: '/Volumes/SNDTEST', print: 'same' } });
+  ok(end1.notified && notes.length === notesBefore + 1 && notes[notes.length - 1].title === '3 rolls on 3 recording dates, verified',
      'one notification at the end: "' + (notes[notes.length - 1] || {}).title + '"');
   ok(/^SOUND_TEST\. S002 to S004, Day02 to Day04\. 2 copies verified\.$/.test(notes[notes.length - 1].body), 'its body: ' + notes[notes.length - 1].body);
   ok(end1.ejected === true && ejects[ejects.length - 1] === '/Volumes/SNDTEST', 'eject after the last roll, every roll verified');
   const sum1 = L('summarizeRun')(run1.rolls, run1.outcome, su1, prefs);
-  ok(sum1.kind === 'verified' && sum1.rows.length === 3 && sum1.rows.every(r => r.state === 'Verified' && r.copies === 2) && /^2 copies\./.test(sum1.copies) && sum1.lead === '3 rolls on 3 days, 2 copies of each verified.',
+  ok(sum1.kind === 'verified' && sum1.rows.length === 3 && sum1.rows.every(r => r.state === 'Verified' && r.copies === 2) && /^2 copies\./.test(sum1.copies) && sum1.lead === '3 rolls on 3 recording dates, 2 copies of each verified.',
      'the done screen: three rows, Verified, the copy count once (' + sum1.lead + ')');
   ok(!sum1.lines.some(l => /^PARTIAL/.test(l)), 'no PARTIAL line: every date of the card is in a roll');
   ok(sum1.rows[0].files === 7 && sum1.rows[1].files === 4 && sum1.rows[2].files === 5, 'each row has its files (' + sum1.rows.map(r => r.files).join(', ') + ')');
@@ -284,13 +289,20 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
   ok(plan2.join() === 'S001,S002,S003', 'a new project: S001 to S003');
   ok(res2.next === 1 && res2.done.length === 2, 'the run ends at the stopped roll');
   ok(run2.outcome[0].every(r => r.success) && run2.outcome[1].every(r => r.canceled && r.resumable), 'S001 complete; S002 stopped and resumable');
+  {
+    // G5: the Day report of S001 is written when S001 ends. S002 was stopped and S003 never started, so it must not say they exist.
+    const dayF = run2.outcome[0].find(r => r.relFolder).relFolder.split('/')[0];
+    const dayRep = fs.readFileSync(path.join(rootMain, P2, dayF, 'Reports', dayF + '_report.html'), 'utf8');
+    ok(!/PARTIAL/.test(dayRep) && dayRep.includes('S001 holds one recording date of a sound card. The card\'s other dates go to S002 (Tuesday 1 December 2026) and S003 (Saturday 5 December 2026) of the same offload. Format the card only when every roll of this offload is verified.'), 'the Day report of S001, with S002 stopped and S003 not started: the dates go to them, and when to format; no PARTIAL');
+    ok(!/are in S00|stayed on the card/.test(dayRep), 'it does not say the other dates are in rolls that never ran');
+  }
   const s3 = rollDir(rootMain, P2, '20261205_Day03', 'S003');
   ok(!fs.existsSync(s3) && !fs.existsSync(path.join(rootMain, P2, '20261205_Day03')), 'S003 was not started: no folder for it');
   const sum2 = L('summarizeRun')(run2.rolls, run2.outcome, su2, prefs);
   ok(sum2.kind === 'cancelled' && sum2.rows.map(r => r.state).join() === 'Verified,Stopped,Not started' && /S002 is incomplete\. S003 was not started\./.test(sum2.lead),
      'the done screen: Verified, Stopped, Not started (' + sum2.lead + ')');
   ok(sum2.copies === '', 'no copy count on a stopped offload');
-  const end2 = await run2.end({ eject: true, source: { path: '/Volumes/SNDTEST' } });
+  const end2 = await run2.end({ eject: true, source: { path: '/Volumes/SNDTEST', print: 'same' } });
   ok(end2.notified && /^1 of 3 rolls verified$/.test(notes[notes.length - 1].title) && /S002 stopped, S003 not started\. Do not format this card\./.test(notes[notes.length - 1].body),
      'one notification for the stop: ' + notes[notes.length - 1].title + '; ' + notes[notes.length - 1].body);
   ok(end2.ejected === false && /Not every roll/.test(end2.ejectError || ''), 'no eject');
@@ -299,13 +311,13 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
   ok(rp && rp.from === 1 && rp.payload && rp.payload.sources[0].resume && rp.payload.sources[0].resume.relFolder === '20261201_Day02/Sound_Media/S002', 'Resume goes back into S002\'s folder');
   const res2b = await run2.go(rp.from, rp.payload, true);
   ok(res2b.next === -1 && run2.outcome[1].every(r => r.success && r.resumed) && run2.outcome[2].every(r => r.success), 'the resume finishes S002 in its folder, then S003');
-  ok(tree(rollDir(rootMain, P2, '20261201_Day02', 'S002')).join() === ['261201/261201-T001/261201-T001.WAV', '261201/261201-T001/261201-T001.hprj', '261201/261201-T002/261201-T002.WAV', 'F6_SETTINGS.ZSET', 'FALSE_TAKE/', 'MIX/MIX.INFO'].join(),
+  ok(tree(rollDir(rootMain, P2, '20261201_Day02', 'S002')).join() === ['261201/261201-T001/261201-T001.WAV', '261201/261201-T001/261201-T001.hprj', '261201/261201-T002/261201-T002.WAV', '261201/EMPTY_SUB/', 'F6_SETTINGS.ZSET', 'FALSE_TAKE/', 'MIX/MIX.INFO'].join(),
      'S002 holds what it should, nothing twice');
   ok(H.sha(path.join(rollDir(rootMain, P2, '20261201_Day02', 'S002'), '261201/261201-T002/261201-T002.WAV')) === H.sha(path.join(card2, '261201/261201-T002/261201-T002.WAV')), 'the take that was stopped is whole');
   const sum2b = L('summarizeRun')(run2.rolls, run2.outcome, su2, prefs);
   ok(sum2b.kind === 'verified' && sum2b.rows.every(r => r.state === 'Verified'), 'after the resume: every roll Verified');
   const end2b = await run2.end();
-  ok(notes[notes.length - 1].title === '3 rolls on 3 days, verified', 'and one notification for it');
+  ok(notes[notes.length - 1].title === '3 rolls on 3 recording dates, verified', 'and one notification for it');
   const day2 = fs.readFileSync(path.join(rootMain, P2, '20261201_Day02', 'Reports', '20261201_Day02_report.html'), 'utf8');
   ok((day2.match(/<b>S002<\/b>/g) || []).length === 1 && !/Stopped/.test(day2), 'the Day report lists S002 once, as it ended');
   // Stop between two rolls: nothing to cancel in the engine, the next roll is simply not started.
@@ -323,7 +335,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
   const card4 = makeCard('snd-card4');
   // First offload: 29 Nov alone (one date of three ticked: one roll).
   const first = await setupFor(card4, P4, { su: { } });
-  const one = Object.assign({}, first, { ticked: [D1], fileUnder: D1, daysTouched: true });
+  const one = Object.assign({}, first, { ticked: [D1], fileUnder: D1 });
   ok(!L('isSplit')(one) && L('rollPayloads')(one, prefs, {}).length === 1, 'one date ticked: one roll');
   const p1 = L('rollPayloads')(one, prefs, {})[0].payload;
   ok(p1.options.dayFilter.nonMediaByDay === true && p1.options.offload.split.leftOnCard.join() === [D2, D3].join(), 'a sound roll of one date out of three takes its own sidecars and says what stayed');
@@ -477,7 +489,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     ok([0, 1, 2].every(i => run.finishes[i].verified === false), 'main does not call a size-checked roll verified');
     const ejectsBefore = ejects.length;
     const end = await run.end({ eject: true, source: { path: '/Volumes/SNDSIZE' } });
-    ok(end.verified === false && end.notified && notes[notes.length - 1].title === '3 rolls on 3 days, copied, not verified', 'the one notification says copied, not verified: "' + notes[notes.length - 1].title + '"');
+    ok(end.verified === false && end.notified && notes[notes.length - 1].title === '3 rolls on 3 recording dates, copied, not verified', 'the one notification says copied, not verified: "' + notes[notes.length - 1].title + '"');
     ok(end.ejected === false && /Not every roll was verified/.test(end.ejectError || '') && ejects.length === ejectsBefore, 'no eject');
     const sum = L('summarizeRun')(run.rolls, run.outcome, su, prefs);
     ok(sum.kind === 'copied' && sum.rows.every(r => r.state === 'Copied, not verified'), 'and the done screen says so');
@@ -497,6 +509,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     run.project = P7b;
     const ejectsBefore = ejects.length;
     const one = await F.finishRoll(lie(run, 0, { eject: true, source: { path: '/Volumes/SNDLIAR', name: 'x' } }), deps(run.runDests, { mode: 'normal' }));
+    ok(one.verified === false, 'main\'s verdict on one roll with no run id (G8): the size check is not verified, whatever the panel says');
     ok(one.verified !== true && !one.ejected && /Not every copy was verified/.test(one.ejectError || '') && ejects.length === ejectsBefore, 'one roll, panel says verified, engine mode normal: no eject (' + one.ejectError + ')');
     ok(notes[notes.length - 1].title === run.rolls[0].roll + ': Copied, not verified', 'its notification says copied: "' + notes[notes.length - 1].title + '"');
     const runId = 'liarrun' + Date.now().toString(36);
@@ -513,9 +526,78 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     run2.project = 'SOUND_PRO';
     const proId = 'proid' + Date.now().toString(36);
     for (let i = 0; i < 3; i++) await F.finishRoll(lie(run2, i, { runId: proId }), deps(run2.runDests, { mode: 'pro' }));
-    const endPro = await F.finishRun(copy({ runId: proId, project: 'SOUND_PRO', source: { path: '/Volumes/SNDPRO' },
+    const endPro = await F.finishRun(copy({ runId: proId, project: 'SOUND_PRO', source: { path: '/Volumes/SNDPRO', print: 'same' },
       rolls: run2.rolls.map(x => ({ roll: x.roll, dayNo: x.dayNo, shootDate: x.day })), eject: true }), deps(run2.runDests));
+    const proOne = await F.finishRoll(lie(run2, 0, { runId: '' }), deps(run2.runDests, { mode: 'pro' }));
+    ok(proOne.verified === true, 'one roll the engine read back, no run id: main says verified');
     ok(endPro.verified === true && endPro.ejected === true, 'the same panel on rolls the engine verified: verified, ejected');
+    // Every eject compares the card first (brief 6b, N2). One roll, several, and the button of the result.
+    const refuses = { eject: async (p) => { ejects.push(p); return { ok: false, error: 'in use' }; } }, AT = '/Volumes/WirelessPRO';
+    const three = (d, print) => [
+      ['one roll', () => F.finishRoll(lie(run2, 0, { eject: true, source: { path: AT, name: 'x', print } }), deps(run2.runDests, Object.assign({ mode: 'pro' }, d)))],
+      ['several rolls', () => F.finishRun(copy({ runId: proId, project: 'SOUND_PRO', source: { path: AT, print }, rolls: run2.rolls.map(x => ({ roll: x.roll, dayNo: x.dayNo, shootDate: x.day })), eject: true }), deps(run2.runDests, d))],
+      ['the button', () => F.ejectCard({ path: AT, print }, deps(run2.runDests, d))],
+    ];
+    const gives = async (what, d, print, asked, want) => {
+      for (const [who, go] of three(d, print)) {
+        const n = ejects.length, a = await go();
+        ok(ejects.length === n + asked && a.ejected === want.ejected && a.ejectError === want.ejectError, who + ', ' + what + ': ' + (a.ejected ? 'ejected' : a.ejectError || 'not ejected, nothing said'));
+      }
+    };
+    // Two transmitters with files of the same names, sizes and dates: their real prints.
+    const tx = (name, byte) => { const d = H.fresh(name); H.card(d, { '00001_Wireless PRO.WAV': 'RIFF' + byte.repeat(60000), '00002_Wireless PRO.WAV': 'RIFF' + byte.repeat(50000) }); return d; };
+    const tx1 = tx('snd-tx1', 'a'), tx2 = tx('snd-tx2', 'b'), print1 = (await call('card-days', tx1, 4)).print;
+    const reads = (dir) => ({ cardPrint: (p) => (p === AT ? CD.cardPrint(dir, 4) : '') });
+    const OTHER = 'Another card is in now. It was not ejected.', SILENT = 'The card gave no answer. It was not ejected.';
+    await gives('the card it was', reads(tx1), print1, 1, { ejected: true, ejectError: null });
+    await gives('swapped for the second transmitter while the copies were read back', reads(tx2), print1, 0, { ejected: false, ejectError: OTHER });
+    await gives('the card gives no answer', { cardPrint: async () => '' }, print1, 0, { ejected: false, ejectError: SILENT });
+    let read = 0;
+    await gives('the volume does not answer', { mounted: async () => null, cardPrint: async () => { read++; return print1; } }, print1, 0, { ejected: false, ejectError: SILENT });
+    ok(read === 0, 'and such a volume is not read (that would hold the main process)');
+    await gives('reading it fails', { cardPrint: async () => { throw new Error('EIO'); } }, print1, 0, { ejected: false, ejectError: SILENT });
+    await gives('a panel that sends no print', reads(tx1), '', 0, { ejected: false, ejectError: OTHER });
+    await gives('macOS refuses', Object.assign({}, refuses, reads(tx1)), print1, 1, { ejected: false, ejectError: 'The card could not be ejected: in use' });
+    await gives('the eject throws', Object.assign({ eject: async (p) => { ejects.push(p); throw new Error('no diskutil'); } }, reads(tx1)), print1, 1, { ejected: false, ejectError: 'The card could not be ejected: no diskutil' });
+    // A card taken out by hand is no card that stayed in (round 6, K2): gone before, and gone while it was tried.
+    await gives('the card is not mounted any more', Object.assign({}, reads(tx1), { mounted: undefined }), print1, 0, { ejected: false, ejectError: null });
+    let left = 0;
+    await gives('taken out during the eject', Object.assign({}, refuses, reads(tx1), { mounted: async () => ++left % 2 === 1 }), print1, 1, { ejected: false, ejectError: null });
+    const notCard = await F.ejectCard({ path: tx1, print: print1 }, deps(run2.runDests));
+    ok(!notCard.ejected && /^Not a card: /.test(notCard.ejectError), 'a path that is no volume is never ejected');
+  }
+
+  // J5: main's verdict is set where it is made; a step of the reports that throws later does not change it.
+  console.log('\na step of the reports that throws: the verdict main made stays');
+  {
+    prefs = await call('offload-prefs-save', { verifyLevel: 'verify' });
+    const throwing = (d) => { Object.defineProperty(d, 'fontUrl', { enumerable: true, get() { throw new Error('the font is gone'); } }); return d; };
+    const lie = (r, i, over) => copy(Object.assign({
+      results: r.outcome[i], summary: { kind: 'verified', title: 'Verified', lead: 'Verified.' },
+      project: r.project, roll: r.rolls[i].roll, media: 'sound', dayNo: r.rolls[i].dayNo, shootDate: r.rolls[i].day, camera: 'Zoom F6', operator: 'Jo', role: 'Sound',
+      verifyLevel: 'verify', verifyLabel: 'Verify copies', partialDays: [r.rolls[i].day], split: null, runId: '',
+      startedAt: Date.now() - 1000, endedAt: Date.now(), source: { path: '/Volumes/SNDTHROW', name: 'x' }, eject: false }, over || {}));
+    const su = await setupFor(makeCard('snd-throw'), 'SOUND_THROW');
+    const run = await offload(su);
+    await run.go(0);
+    run.project = 'SOUND_THROW';
+    const one = await F.finishRoll(lie(run, 0), throwing(deps(run.runDests, { mode: 'pro' })));
+    ok(one.verified === true && one.errors.some(e => /the font is gone/.test(e)), 'one roll, read back, a report step throws: verified, and the error is listed (' + one.errors.join(' / ') + ')');
+    const runId = 'throwrun' + Date.now().toString(36);
+    const fins = [];
+    for (let i = 0; i < 3; i++) fins.push(await F.finishRoll(lie(run, i, { runId }), throwing(deps(run.runDests, { mode: 'pro' }))));
+    ok(fins.every(f => f.verified === true && f.errors.some(e => /the font is gone/.test(e))), 'one roll of several: the same, for each of the three');
+    const end = await F.finishRun(copy({ runId, project: 'SOUND_THROW', source: { path: '/Volumes/SNDTHROW' },
+      rolls: run.rolls.map(x => ({ roll: x.roll, dayNo: x.dayNo, shootDate: x.day })), eject: false }), deps(run.runDests));
+    ok(end.verified === true && /verified/.test(notes[notes.length - 1].title) && !/not started/.test(notes[notes.length - 1].title), 'finishRun calls the run verified: "' + notes[notes.length - 1].title + '"');
+    // The size check: still false.
+    const sized = await F.finishRoll(lie(run, 0), throwing(deps(run.runDests, { mode: 'normal' })));
+    ok(sized.verified === false && sized.errors.some(e => /the font is gone/.test(e)), 'with the size check (the copies were not read back): still not verified');
+    const sizedId = 'throwsize' + Date.now().toString(36);
+    for (let i = 0; i < 3; i++) await F.finishRoll(lie(run, i, { runId: sizedId }), throwing(deps(run.runDests, { mode: 'normal' })));
+    const end2 = await F.finishRun(copy({ runId: sizedId, project: 'SOUND_THROW', source: { path: '/Volumes/SNDTHROW' },
+      rolls: run.rolls.map(x => ({ roll: x.roll, dayNo: x.dayNo, shootDate: x.day })), eject: false }), deps(run.runDests));
+    ok(end2.verified === false, 'and for several rolls with the size check: the run is not verified');
   }
 
   // ── 8. A roll holds as many recordings as the panel showed (F3) ───────────
@@ -603,6 +685,35 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     } });
     await tooMany.go(0);
     ok(tooMany.outcome[0].every(r => r.refused && r.refusalCode === 'OF-E2'), 'a count one above what the card holds: refused (the check can fail)');
+  }
+
+  // ── 9. Review fixes ───────────────────────────────────────────────────────
+  console.log('\nreview 8: a date left on the card is PARTIAL in the Day report, and says why');
+  {
+    prefs = await call('offload-prefs-save', { verifyLevel: 'verify' });
+    const P9 = 'SOUND_LEFT';
+    const su9 = await setupFor(makeCard('snd-card9'), P9, { su: { ticked: [D2, D3], fileUnder: D3 } });
+    const run9 = await offload(su9);
+    await run9.go(0);
+    const dayDir = fs.readdirSync(path.join(rootMain, P9)).find(n => /_Day\d+$/.test(n) && n.startsWith('20261201'));
+    const day = fs.readFileSync(path.join(rootMain, P9, dayDir, 'Reports', dayDir + '_report.html'), 'utf8');
+    const end9 = await run9.end({ leftOnCard: L('leftOnCard')(su9) });
+    ok(end9.notified && /^2 rolls on 2 recording dates, verified$/.test(notes[notes.length - 1].title) && / PARTIAL\.$/.test(notes[notes.length - 1].body), 'the one notification of a split with a date left on the card says PARTIAL: "' + notes[notes.length - 1].body + '"');
+    ok(/leftOnCard: leftOnCard\(su\)/.test(fs.readFileSync(path.join(H.ROOT, 'src', 'renderer', 'popover', 'bindings.js'), 'utf8')), 'the panel sends the dates left on the card with the end of the offload');
+    ok(/PARTIAL/.test(day) && day.includes('Media from Sunday 29 November 2026 stayed on the card. Do not format the card from this result.') && day.includes('holds one recording date of a sound card.'), 'a date left on the card: PARTIAL, and the note says it stayed and not to format');
+  }
+
+  console.log('\nreview 1: the level a roll was started with decides, whatever the setting says later');
+  {
+    prefs = await call('offload-prefs-save', { verifyLevel: 'size' });
+    const su1 = await setupFor(makeCard('snd-card91'), 'SOUND_LEVEL');
+    const run1 = await offload(su1);
+    await run1.go(0);
+    prefs = await call('offload-prefs-save', { verifyLevel: 'reread' });
+    const sum = L('summarizeRun')(run1.rolls, run1.outcome, su1, prefs, null, run1.finishes);
+    ok(sum.kind === 'copied' && sum.rows.every(r => r.state === 'Copied, not verified'), 'size-checked rolls, the setting raised to re-read afterwards: still Copied, not verified');
+    ok([0, 1, 2].every(i => run1.finishes[i].verified === false), 'and main said so for each roll');
+    prefs = await call('offload-prefs-save', { verifyLevel: 'verify' });
   }
 
   console.log(`\n${pass} passed, ${fail} failed`);

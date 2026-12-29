@@ -124,7 +124,7 @@ console.log('\na new project\'s folder name');
 {
   const N = (d, c, t) => L('newProjectName')(d, c, t);
   ok(N('2026-03-21', 'Nike', 'Spring Spot') === '2026-03-21_NIKE_SPRING_SPOT', 'Date_CLIENT_PROJECT in capitals, spaces as underscores');
-  ok(N('2026-03-21', '', 'Showreel') === '2026-03-21_SHOWREEL', 'no client: Date_PROJECT');
+  ok(N('2026-03-21', '', 'Showreel') === '' && N('2026-03-21', '&!', 'Showreel') === '', 'no client, or none that can be in a name: no name (the client is required, bp 2026-12-29)');
   ok(N('2026-03-21', 'Acme', '') === '2026-03-21_ACME', 'no project: Date_CLIENT');
   ok(N('2026-03-21', '', '') === '', 'the date alone names nothing (Offload stays disabled)');
   ok(N('2026-03-21', 'Café & Co', 'Été!') === '2026-03-21_CAFE_CO_ETE', 'accents folded, illegal characters dropped');
@@ -251,6 +251,8 @@ console.log('\nhow a result is said');
 
 // ── A sound card with several recording dates (PLAN section 11) ─────────────
 const SND = { name: 'Untitled', label: 'Untitled', path: '/Volumes/Untitled', fsType: 'sdcard', camera: { brand: 'ZOOM', model: 'F6', audio: true } };
+// The ticks of x, as if each date had been ticked or unticked by hand.
+function byHand(x) { x.hand = Object.assign(L('emptyHand')(), x.hand, { ticks: Object.fromEntries(x.allDays.map(d => d.day || d).map(d => [d, x.ticked.includes(d)])) }); return x; }
 const SDAYS = {
   days: [
     { day: '2026-12-05', files: 3, bytes: 3000, mediaFiles: 3, side: { files: 1, bytes: 100 } },
@@ -262,7 +264,7 @@ const SDAYS = {
 const SSTATE = { exists: true, path: '/Volumes/RAID/Projects/NIGHT_MARKET', days: { '2026-12-04': 1, '2026-12-05': 2 }, byLetter: { A: 2, S: 3 }, cameras: {} };
 function ssetup(over) {
   const prop = L('proposeFor')({ card: SND, days: SDAYS, state: SSTATE, check: null, today: '2026-12-07' });
-  return Object.assign({ card: SND, projectName: 'NIGHT_MARKET', projectExists: true, days: SDAYS, allDays: SDAYS.days.map(d => d.day), state: SSTATE, onlyNew: false, dayFor: {} }, prop, over || {});
+  return Object.assign({ card: SND, projectName: 'NIGHT_MARKET', projectExists: true, days: SDAYS, allDays: SDAYS.days.map(d => d.day), state: SSTATE, onlyNew: false }, prop, over || {});
 }
 const plan = (su) => L('rollsOf')(su).map(r => r.day.slice(5) + ' Day' + r.dayNo + ' ' + r.roll + (r.dayConflict ? ' CONFLICT' : '')).join(' | ');
 
@@ -272,9 +274,10 @@ console.log('\na sound card with several dates: Shooting Days and rolls');
   ok(su.media === 'sound' && su.ticked.length === 3 && L('isSplit')(su), 'every date ticked on a sound card: a split of three rolls');
   ok(plan(su) === '12-05 Day2 S004 | 12-06 Day3 S005 | 12-07 Day4 S006', 'a date the project has keeps its day, two new dates follow in a row (' + plan(su) + ')');
   ok(L('rollsOf')(su).every(r => !r.dayConflict), 'no conflict');
-  const hand = ssetup({ dayFor: { '2026-12-06': 7 } });
+  const byHand = (o) => ({ hand: Object.assign(L('emptyHand')(), { day: { camera: {}, sound: o } }) });
+  const hand = ssetup(byHand({ '2026-12-06': 7 }));
   ok(plan(hand) === '12-05 Day2 S004 | 12-06 Day7 S005 | 12-07 Day8 S006', 'a number set by hand for one date: the later new date follows it (' + plan(hand) + ')');
-  const same = ssetup({ dayFor: { '2026-12-06': 2 } });
+  const same = ssetup(byHand({ '2026-12-06': 2 }));
   ok(plan(same).split(' | ').filter(x => /CONFLICT/.test(x)).length === 2 && /^12-05 Day2 S004 CONFLICT \| 12-06 Day2 S005 CONFLICT \|/.test(plan(same)), 'two dates sharing a number: flagged on both (' + plan(same) + ')');
   ok(!/12-07 .*CONFLICT/.test(plan(same)), 'and not on the third');
   ok(plan(ssetup({ rollNo: 10 })) === '12-05 Day2 S010 | 12-06 Day3 S011 | 12-07 Day4 S012', 'roll numbers count up from an edited first number');
@@ -290,7 +293,7 @@ console.log('\na sound card with several dates: the preview and the line under t
   const su = ssetup();
   const pv = L('splitPreview')(su, PREFS, new Date(2026, 11, 7));
   ok(pv.count === 3 && pv.text === '3 rolls: 20261205_Day02/Sound_Media/S004 to 20261207_Day04/Sound_Media/S006', 'the destination line: first and last folder (' + pv.text + ')');
-  ok(L('splitLine')(su) === '3 rolls on 3 days', 'under the button: 3 rolls on 3 days');
+  ok(L('splitLine')(su) === '3 rolls, one per recording date', 'under the button: 3 rolls, one per recording date');
   const one = ssetup({ ticked: ['2026-12-06'] });
   ok(L('splitPreview')(one, PREFS) === null && L('splitLine')(one) === '', 'one date: no split line, the ordinary preview');
   ok(L('splitPreview')(setup(), PREFS) === null, 'a camera card: none');
@@ -304,8 +307,9 @@ console.log('\na sound card with several dates: what is ticked weighs');
   ok(SB() === 3 * 60 + 3000 + 100 + 2000 + 50 + 500, 'every date: each date\'s media and sidecars, the shared files once per roll (' + SB() + ')');
   ok(SB({ ticked: ['2026-12-05', '2026-12-07'] }) === 2 * 60 + 3100 + 500, 'two dates: two copies of the shared files');
   ok(SB({ ticked: ['2026-12-06'] }) === 60 + 2050, 'one date: the shared files once');
-  ok(SB({ onlyNew: true, check: { skipKeysByDay: { '2026-12-05': ['A/T1.WAV|1000|1700000000'], '2026-12-07': ['B/T9.WAV|200|1700000001'], '2026-12-06': ['X|900|1'] } }, ticked: ['2026-12-05', '2026-12-07'] })
-     === 2 * 60 + 3100 + 500 - 1000 - 200, 'only what is new: the skipped files of the ticked dates come off, not those of an unticked date');
+  // Dates with something new left (3 and 2 media files, one already offloaded each); 7 Dec has nothing new and is not ticked.
+  ok(SB({ onlyNew: true, check: { skipKeysByDay: { '2026-12-05': ['A/T1.WAV|1000|1700000000'], '2026-12-07': ['B/T9.WAV|200|1700000001'], '2026-12-06': ['X|900|1'] } }, ticked: ['2026-12-05', '2026-12-06'] })
+     === 2 * 60 + 3100 + 2050 - 1000 - 900, 'only what is new: the skipped files of the ticked dates come off, not those of an unticked date');
   ok(SB({ onlyNew: false, check: { skipKeysByDay: { '2026-12-05': ['A|1000|1'] } } }) === SB(), 'not asked: nothing comes off');
   ok(L('selectionBytes')(Object.assign({}, su, { days: Object.assign({}, SDAYS, { shared: undefined }) })) === 210 + 3000 + 2000 + 500 + 0, 'a sound card read without the shared count falls back to the camera sum');
 }
@@ -487,9 +491,14 @@ console.log('\nresuming');
   ok(!one.lines.some(l => /resum/i.test(l)) && !both.lines.some(l => /resum/i.test(l)), 'summarize no longer carries a line about Resume (F4: resumeNote says it, from the plan the button uses)');
   const planOne = (rs) => L('resumePlan')([{ roll: 'S001', payload: { sources: [{}] } }], { 0: rs }, 0);
   ok(L('resumeNote')({ resume: planOne([dest(), dest()]) }, true) === L('RESUME_NOTE') && L('resumeNote')({ resume: planOne([dest(), dest({ resumable: false })]) }, true) === '', 'a single roll: the note follows the plan, so every destination must be resumable, as the button does');
-  ok(L('stopText')(rolls, 0, true) === 'Stop this offload? The card is untouched. S004 has finished; S005, S006 will not be started.'
-     && L('stopText')(rolls, 1, true) === 'Stop this offload? The card is untouched. S005 has finished; S006 will not be started.'
-     && L('stopText')(rolls, 2, true) === 'Stop this offload? The card is untouched. S006 has finished.', 'while the reports of a finished roll are written, the stop question says it has finished (complete or not)');
+  ok(L('stopText')(rolls, 0, 'finished') === 'Stop this offload? The card is untouched. S004 has finished; S005, S006 will not be started.'
+     && L('stopText')(rolls, 1, 'finished') === 'Stop this offload? The card is untouched. S005 has finished; S006 will not be started.'
+     && L('stopText')(rolls, 2, 'finished') === 'Stop this offload? The card is untouched. S006 has finished.', 'while the reports of a finished roll are written, the stop question says it has finished');
+  ok(L('stopText')(rolls, 1, 'stopped') === 'Stop this offload? The card is untouched. S005 was stopped; S006 will not be started.'
+     && L('stopText')(rolls, 1, 'refused') === 'Stop this offload? The card is untouched. S005 was not started; S006 will not be started.', 'a roll that was stopped or refused is said to be so (K6)');
+  const end = L('rollEnding');
+  ok(end([{ success: true }]) === 'finished' && end([{ success: false, errors: 2 }]) === 'finished' && end([{ success: true }, { canceled: true }]) === 'stopped'
+     && end([{ refused: true }, { refused: true }]) === 'refused' && end([]) === 'refused' && end([{ refused: true }, { success: true }]) === 'finished', 'how a roll ended: a failed one ran to its end, one with no result was not started');
   ok(L('stopText')(rolls, 0) === 'Stop this offload? The card is untouched. S004 stays unfinished and can be resumed; S005, S006 are not started yet.'
      && L('stopText')(rolls, 2) === 'Stop this offload? The card is untouched. S006 stays unfinished and can be resumed.', 'the stop question names the roll that copies and those that wait');
 }
@@ -510,6 +519,7 @@ console.log('\nthe words of the panel (review D)');
   ok(failed.kind === 'failed' && failed.lines.filter(l => l === L('RETRY_NOTE')).length === 1, 'one roll of several failed: say what to do next, once');
   ok(!L('summarizeRun')(rolls, { 0: [g()], 1: [g()], 2: [g()] }, su, PREFS).lines.includes(L('RETRY_NOTE')) && !L('summarizeRun')(rolls, { 0: [g()] }, su, PREFS).lines.includes(L('RETRY_NOTE')), 'not on a verified or a stopped offload');
   const html2 = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover.html'), 'utf8'), css = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'popover.css'), 'utf8');
+  ok(/If that drive is not connected \(optional\)<\/div>[\s\S]{0,300}id="st-root2"/.test(html2), 'the second choice has its label in Settings');
   ok(html2.includes('This panel opens by itself when a camera or recorder card is mounted.'), 'the idle text names recorders');
   ok(/<span class="btn-pair">\s*<button id="dn-done"[^>]*>Done<\/button>\s*<button id="dn-resume"/.test(html2) && /\.btn-pair\{display:flex;/.test(css), 'Done and Resume are one unit that wraps together');
   const stick = (css.match(/#scr-setup \.actions\{[^}]*\}/) || [''])[0];
@@ -523,19 +533,20 @@ console.log('\nthe words of the panel (review D)');
   const Sc2 = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'screens.js'), 'utf8');
   ok(/dayConflictText\(rows\)/.test(Sc2) && /copiesWord\(r\.copies\)/.test(Sc2) && /clipsWord\(f, su\.media\)/.test(Sc2) && /rollSourceText\(su\)/.test(Sc2) && /resumeNote\(dn, P\.cards\.some\(c => c\.path === dn\.cardPath\)\)/.test(Sc2) && !/RESUME_NOTE/.test(Sc2), 'the screens use those words');
   const B2 = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'bindings.js'), 'utf8');
-  const rf2 = (B2.match(/async function runFrom\([^)]*\) \{[\s\S]*?\n\}/) || [''])[0];
-  ok(/if \(res\.halt \|\| !res\.done\.length\)/.test(rf2) && /else if \(!P\.done\) \{ P\.run = null;/.test(rf2), 'runFrom: nothing ran, with or without a halt: the earlier result comes back, or the setup (review E1)');
+  const rf2 = (B2.match(/async function runRollsFrom\([^)]*\) \{[\s\S]*?\n\}/) || [''])[0];
+  ok(/if \(!res\.halt && res\.done\.length\) return;/.test(rf2) && /if \(prior\) \{ P\.done = prior; showScreen\('done'\); \}/.test(rf2), 'runFrom: nothing ran, with or without a halt: the earlier result comes back, or the setup (review E1)');
   ok(!/function sameCard\b/.test(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'logic.js'), 'utf8')), 'sameCard is gone, cardVerdict is the one check (review E4)');
 }
 
 console.log('\nthe Resume button');
 {
-  const dn = { resume: { from: 1, payload: { x: 1 } } };
+  const dn = { resume: { from: 1, payload: { x: 1 } }, finish: {} };
   const B = (d, mounted, busy) => JSON.stringify(L('resumeButton')(d, mounted, busy));
   ok(B(dn, true, false) === JSON.stringify({ shown: true, disabled: false, title: '' }), 'a result that offers Resume, its card mounted: shown');
-  ok(B(dn, false, false) === JSON.stringify({ shown: false, disabled: false, title: '' }), 'the card not mounted: not shown');
+  ok(B(dn, false, false) === JSON.stringify({ shown: true, disabled: true, title: 'Put the card back to resume.' }), 'the card not mounted: in its place, off, and it says why');
   ok(B(dn, true, true) === JSON.stringify({ shown: true, disabled: true, title: 'Another offload is running' }), 'another offload copies (the full window): shown but off, and it says why');
   ok(B({ resume: { from: 1, payload: null, why: 'x' } }, true, false) === JSON.stringify({ shown: false, disabled: false, title: '' }) && B(null, true, false).indexOf('"shown":false') > 0 && B({ resume: null }, true, false).indexOf('"shown":false') > 0, 'no payload, no result: no button');
+  ok(B(Object.assign({}, dn, { finish: null }), true, true) === JSON.stringify({ shown: true, disabled: true, title: 'Writing the reports.' }), 'main still writes the reports: shown but off, and it says so');
   ok(L('holdsResume')(dn) === true && L('holdsResume')({ resume: { payload: null, why: 'x' } }) === false && L('holdsResume')({}) === false && L('holdsResume')(null) === false, 'a result holds Resume only with a payload');
 }
 
@@ -547,11 +558,12 @@ console.log('\nthe done screen of several rolls');
   const S1 = (outcome, prefs, s, halt) => L('summarizeRun')(rolls, outcome, s || su, prefs || PREFS, halt);
   const all1 = { 0: [g()], 1: [g()], 2: [g()] }, all2 = { 0: [g(), g()], 1: [g(), g()], 2: [g(), g()] };
   let s = S1(all1);
-  ok(s.kind === 'verified' && s.title === 'Verified' && s.lead === '3 rolls on 3 days, verified on one copy. Make a second copy before formatting.' && /^1 copy\./.test(s.copies) && s.rows.every(r => r.state === 'Verified'), 'verified on one destination: make a second copy');
+  ok(s.kind === 'verified' && s.title === 'Verified' && s.lead === '3 rolls on 3 recording dates, verified on one copy. Make a second copy before formatting.' && /^1 copy\./.test(s.copies) && s.rows.every(r => r.state === 'Verified'), 'verified on one destination: make a second copy');
   s = S1(all2);
-  ok(s.kind === 'verified' && s.lead === '3 rolls on 3 days, 2 copies of each verified.' && /^2 copies\./.test(s.copies) && s.rows.length === 3 && s.rows[1].roll === 'S005' && s.rows[1].copies === 2, 'verified on two destinations: the copy count once');
+  ok(s.kind === 'verified' && s.lead === '3 rolls on 3 recording dates, 2 copies of each verified.' && /^2 copies\./.test(s.copies) && s.rows.length === 3 && s.rows[1].roll === 'S005' && s.rows[1].copies === 2, 'verified on two destinations: the copy count once');
   ok(s.roll === 'S004 to S006', 'the heading is the range of rolls');
-  s = S1(all2, Object.assign({}, PREFS, { verifyLevel: 'size' }));
+  // The rolls are made with the size check (the level is in each request, review 1), then summarized.
+  { const sp = Object.assign({}, PREFS, { verifyLevel: 'size' }); s = L('summarizeRun')(L('rollPayloads')(su, sp, {}), all2, su, sp); }
   ok(s.kind === 'copied' && s.title === 'Copied, not verified' && s.rows.every(r => r.state === 'Copied, not verified' && r.kind === 'copied') && /not read back/.test(s.lead), 'copied but not verified: never Verified');
   s = S1({ 0: [g()], 1: [g({ success: false, canceled: true, resumable: true })] });
   ok(s.kind === 'cancelled' && s.title === 'Stopped' && s.rows.map(r => r.state).join() === 'Verified,Stopped,Not started' && s.lead === 'Do not format this card. S005 is incomplete. S006 was not started.' && s.copies === '', 'stopped: Verified, Stopped, Not started, no copy count');
@@ -570,7 +582,7 @@ console.log('\nthe done screen of several rolls');
   const su2 = ssetup({ ticked: ['2026-12-05', '2026-12-06'] });
   const rolls2 = L('rollPayloads')(su2, PREFS, {});
   const p2 = L('summarizeRun')(rolls2, { 0: [g()], 1: [g()] }, su2, PREFS);
-  ok(p2.kind === 'verified' && p2.lines.some(l => /^PARTIAL: media from unticked dates stayed on the card/.test(l)) && p2.lead.startsWith('2 rolls on 2 days'), 'a date left on the card: PARTIAL, whatever the rolls say');
+  ok(p2.kind === 'verified' && p2.lines.some(l => /^PARTIAL: media from other recording dates stayed on the card/.test(l)) && p2.lead.startsWith('2 rolls on 2 recording dates'), 'a date left on the card: PARTIAL, whatever the rolls say');
   s = S1({ 0: [g()] }, PREFS, su, { i: 1, kind: 'card', text: 'The card is not the one this offload started with, so S005 was not started.' });
   ok(s.kind === 'cancelled' && s.lines.includes('The card is not the one this offload started with, so S005 was not started.') && s.rows.map(r => r.state).join() === 'Verified,Not started,Not started', 'the card was not the one: said under the rows, the rolls not started');
   const refusedHalt = { i: 1, kind: 'refused', text: 'S005: PF-E2: The drive is not connected.' };
@@ -586,32 +598,33 @@ console.log('\nthe setup and the wiring of the roll loop');
 {
   const st = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'state.js'), 'utf8');
   const nsFn = (st.match(/function newSetup\(card\) \{[\s\S]*?\n\}/) || [''])[0];
-  ok(/\bdayFor: \{\}/.test(nsFn), 'newSetup holds dayFor with the other fields');
+  ok(/\bhand: emptyHand\(\)/.test(nsFn), 'newSetup holds what is set by hand with the other fields');
   const B = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'bindings.js'), 'utf8');
   const Sc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'screens.js'), 'utf8');
-  const rf = (B.match(/async function runFrom\([^)]*\) \{[\s\S]*?\n\}/) || [''])[0];
-  ok(/sameCard: async \(\) => cardVerdict\(run\.su\.days, await API\.cardDays\(run\.su\.card\.path, run\.su\.rolloverRead\)\.catch\(\(\) => null\)\)/.test(rf), 'runFrom hands runRolls a card check: a fresh card-days against the setup\'s, a failed read is no card');
+  const rf = (B.match(/async function runRollsFrom\([^)]*\) \{[\s\S]*?\n\}/) || [''])[0];
+  ok(/try \{ return cardVerdict\(run\.su\.days, await API\.cardDays\(run\.su\.card\.path, run\.su\.rolloverRead\)\.catch\(\(\) => null\)\); \}/.test(rf), 'runFrom hands runRolls a card check: a fresh card-days against the setup\'s, a failed read is no card');
   ok(/\{ resume: !!resume, stoppedRoll: firstPayload && firstPayload\.sources\[0\]\.resume \? from : -1 \}\)/.test(rf) && /run\.halt = res\.halt/.test(rf), 'runFrom says whether it is a Resume and keeps why the offload ended');
   ok(/setText\('rn-stop-text', stopText\(run\.rolls, i\)\)/.test(rf), 'the stop question is written again when a roll starts');
   ok(/runFrom\(P\.run, 0, null, false, null\)/.test(B) && /runFrom\(run, dn\.resume\.from, dn\.resume\.payload, true, dn\)/.test(B), 'a new offload is not a Resume, the Resume button is');
-  ok(/const R = rollOutcome\(run\.outcome\[i\], fresh\)/.test(B) && /if \(R !== fresh \|\| /.test(B), 'a refused Resume keeps the stopped roll\'s results and writes no report');
-  ok(/summarizeRun\(run\.rolls, run\.outcome, su, P\.prefs, res\.halt\)/.test(B) && /res\.done\.some\(/.test(B), 'the done screen of several rolls says why it ended; the notification only after a pass in which a roll ran');
+  ok(/const R = rollOutcome\(run\.outcome\[i\], fresh\)/.test(B) && /if \(!reports\) return;/.test(B) && /const reports = R === fresh && /.test(B), 'a refused Resume keeps the stopped roll\'s results and writes no report');
+  ok(/summarizeRun\(run\.rolls, run\.outcome, su, P\.prefs, res\.halt, run\.finishes\)/.test(B) && /res\.done\.some\(/.test(B), 'the done screen of several rolls says why it ended; the notification only after a pass in which a roll ran');
   ok(/dn\.halt/.test(Sc) && /dn\.resume && dn\.resume\.why/.test((Sc.match(/function renderDone\(\) \{[\s\S]*?\n\}/) || [''])[0]), 'the result of one roll shows why it could not be resumed and why it ended');
   ok(/P\.cards\.some\(c => c\.path === dn\.cardPath\)/.test((B.match(/bind\('#dn-resume'[\s\S]*?\}\);/) || [''])[0]), 'Resume needs a card mounted at that path (and checks it again)');
   // Review C3
   const ins = (B.match(/API\.onCardInserted\([\s\S]*?\n\}\);/) || [''])[0];
-  ok(/opensSetup\(\{ screen: P\.screen, running: !!P\.run, done: P\.done, known \}, v\.path\)/.test(ins) && /else if \(P\.screen === 'done'\) renderDone\(\)/.test(ins), 'a new card goes through opensSetup (which keeps a result that offers Resume), and a card arriving draws the result again');
+  ok(/opensSetup\(\{ screen: P\.screen, back: P\.back, done: P\.done, shown \}\)/.test(ins) && /else if \(P\.screen === 'done'\) renderDone\(\)/.test(ins), 'a new card goes through opensSetup (which keeps a result that offers Resume), and a card arriving draws the result again');
   const shown = (B.match(/API\.onPopoverShown\([\s\S]*?\n\}\);/) || [''])[0];
   ok(/if \(P\.screen === 'done'\) renderDone\(\)/.test(shown), 'the look at the cards when the panel opens draws the result again');
   ok(/API\.onIngestBusy\([^\n]*P\.screen === 'done'\) renderDone\(\)/.test(B), 'another offload starting or ending draws the result again');
-  ok(/finish: R !== fresh \? \(run\.finishes\[i\] \|\| null\) : null/.test(B), 'a refused Resume of one roll keeps the roll\'s own finish (its Report button)');
-  ok(/stopText\(P\.run\.rolls, P\.run\.i, P\.run\.writing\)/.test(B) && /stopText\(run\.rolls, i, true\)/.test(B), 'the stop question knows when the roll is complete');
-  ok(/resumeButton\(dn, P\.cards\.some\(c => c\.path === dn\.cardPath\), P\.busy\)/.test(Sc) && /\$\('dn-resume'\)\.disabled = rb\.disabled/.test(Sc) && /\$\('dn-resume'\)\.title = rb\.title/.test(Sc), 'the Resume button is drawn from resumeButton: off, with its title, while another offload runs');
+  ok(/finish: reports \? null : R !== fresh \? \(run\.finishes\[i\] \|\| null\) : \{\}/.test(B), 'a refused Resume of one roll keeps the roll\'s own finish (its Report button)');
+  ok(/stopText\(P\.run\.rolls, P\.run\.i, P\.run\.ended, P\.run\.stopRequested\)/.test(B) && /stopText\(run\.rolls, i, run\.ended, run\.stopRequested\)/.test(B), 'the stop question knows how the roll ended');
+  ok(/resumeButton\(dn, P\.cards\.some\(c => c\.path === dn\.cardPath\), P\.busy\)/.test(Sc) && /drawButton\('dn-resume', rb\)/.test(Sc) && /\$\(id\)\.disabled = b\.disabled; \$\(id\)\.title = b\.title/.test(Sc), 'the Resume button is drawn from resumeButton: off, with its title, while another offload runs');
 }
 
 console.log('\nF1: the next card under the same name');
 {
-  const opens = L('opensSetup');
+  // As the page asks: is the card new, and which screen does it find (brief 6c, M1).
+  const opens = (x, p) => L('isNewCard')(x || {}, p) && L('opensSetup')(x);
   const resumeDone = { resume: { from: 1, payload: {} } }, plainDone = { resume: null }, whyDone = { resume: { from: 1, payload: null, why: 'x' } };
   const v = (o) => Object.assign({ screen: 'idle', running: false, done: null, known: false }, o || {});
   ok(opens(v(), '/Volumes/WirelessPRO') === true, 'a new mount over idle opens its setup');
@@ -620,11 +633,14 @@ console.log('\nF1: the next card under the same name');
   ok(opens(v({ screen: 'done', done: resumeDone }), '/Volumes/WirelessPRO') === false, 'the result offers Resume: the card is listed, not opened');
   ok(opens(v({ screen: 'done', done: whyDone }), '/Volumes/WirelessPRO') === true, 'a result that cannot be resumed (a plan with no payload) does not hold the panel');
   ok(opens(v({ running: true }), '/Volumes/B') === false && opens(v({ screen: 'running', running: true }), '/Volumes/B') === false, 'a run is on: no');
-  ok(opens(v({ screen: 'setup' }), '/Volumes/B') === false && opens(v({ screen: 'settings' }), '/Volumes/B') === false, 'a setup of another card or Settings on screen: no');
+  ok(opens(v({ screen: 'setup' }), '/Volumes/B') === false && opens(v({ screen: 'settings', back: 'idle', shown: true }), '/Volumes/B') === false, 'a setup of another card or Settings on screen: no');
+  const hid = (o) => opens(v(Object.assign({ screen: 'settings', shown: false }, o)), '/Volumes/B');
+  ok(hid({ back: 'idle' }) === true && hid({ back: 'done', done: plainDone }) === true, 'Settings left in a hidden panel, over idle or a result without Resume: the setup');
+  ok(hid({ back: 'setup' }) === false && hid({ back: 'done', done: resumeDone }) === false, 'over the setup of another card or a result with Resume: that stays');
   ok(opens(v(), '') === false && opens(null, '/Volumes/B') === false, 'no path, or no view: no');
   const B = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'bindings.js'), 'utf8');
   const ins = (B.match(/API\.onCardInserted\([\s\S]*?\n\}\);/) || [''])[0];
-  ok(/const known = !!v && P\.cards\.some\(c => c\.path === v\.path\);\n\s*upsertCard\(v\)/.test(ins) && !/cardPath/.test(ins), 'the list is looked at before the card is put into it, and the path of a result is not used');
+  ok(/const known = !!v && P\.cards\.some\(c => c\.path === v\.path\);\n\s*upsertCard\(v\)/.test(ins), 'the list is looked at before the card is put into it, and the path of a result is not used');
 }
 
 console.log('\nF2: the rollover hour the dates were read with');
@@ -638,18 +654,22 @@ console.log('\nF2: the rollover hour the dates were read with');
   ok(one.options.dayFilter.rolloverHour === 4, 'one date of three: the same');
   ok(L('startPayload')(setup({ rolloverRead: 5, ticked: ['2026-12-06'] }), P1, {}).options.dayFilter.rolloverHour === 5, 'a camera card too');
   ok(L('needsReread')({ rolloverRead: 4 }, P1) === true && L('needsReread')({ rolloverRead: 3 }, P1) === false && L('needsReread')(null, P1) === false, 'Back from Settings: read again only with another hour');
-  const f = ssetup({ rolloverRead: 4, daysTouched: true, dayAnchor: '2026-12-05', dayFor: { '2026-12-06': 9 }, check: { x: 1 }, projectName: 'KEEP', newClient: 'ACME', newTitle: 'FILM', letter: 'C', rollNo: 8, media: 'sound', dayNo: 6, dayTouched: true });
+  const f = ssetup({ rolloverRead: 4, dayAnchor: '2026-12-05', check: { x: 1 }, projectName: 'KEEP', newClient: 'ACME', newTitle: 'FILM' });
+  L('setKind')(f, 'camera'); L('stepLetter')(f, 1); L('setRoll')(f, 8); L('setTicks')(f, ['2026-12-06']); L('setDay')(f, '2026-12-06', 9);
+  const letter = f.letter;
   L('forgetDates')(f);
-  ok(f.days === null && f.allDays.length === 0 && f.ticked.length === 0 && f.fileUnder === '' && f.daysTouched === false && f.dayAnchor === '' && Object.keys(f.dayFor).length === 0 && f.check === null, 'the dates are forgotten: none ticked, so Offload is off until the card is read');
-  ok(f.projectName === 'KEEP' && f.newClient === 'ACME' && f.newTitle === 'FILM' && f.letter === 'C' && f.rollNo === 8 && f.media === 'sound' && f.dayNo === 6 && f.dayTouched === true, 'the project, the name parts, media, letter, roll and Shooting Day stay');
+  ok(f.days === null && f.allDays.length === 0 && f.ticked.length === 0 && f.fileUnder === '' && Object.keys(f.hand.ticks).length === 0 && f.dayAnchor === '' && f.check === null, 'the dates are forgotten: none ticked, so Offload is off until the card is read');
+  ok(f.projectName === 'KEEP' && f.newClient === 'ACME' && f.newTitle === 'FILM' && f.letter === letter && f.rollNo === 8 && f.media === 'camera', 'the project, the name parts, media, letter and roll stay');
   ok(L('startReasons')(f, P1, { busy: false, collision: null }).some(t => /Tick at least one/.test(t)), 'with no dates Offload cannot start');
+  f.days = SDAYS; f.allDays = SDAYS.days; L('workOut')(f); L('setTicks')(f, ['2026-12-06']);
+  ok(f.dayNo === 9 && f.dayTouched === true, 'and the Shooting Day set for 6 Dec is there again with that date');
   const B = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'bindings.js'), 'utf8');
   const os = (B.match(/async function openSetup\([\s\S]*?\n\}\n/) || [''])[0], rc = (B.match(/async function readCard\([\s\S]*?\n\}\n/) || [''])[0];
   ok(/await readCard\(su, true\)/.test(os) && !/API\.cardDays/.test(os), 'openSetup reads the card with the function Back uses');
-  ok(/API\.cardDays\(su\.card\.path, hour\)/.test(rc) && /su\.rolloverRead = hour/.test(rc) && /su\.rolloverRead !== hour/.test(rc) && /P\.su !== su/.test(rc) && /await loadProject\(first\)/.test(rc), 'readCard: the hour is kept, an answer after another setup or another hour is dropped, then the project is read');
+  ok(/API\.cardDays\(su\.card\.path, hour\)/.test(rc) && /su\.rolloverRead = hour/.test(rc) && /su\.rolloverRead !== hour/.test(rc) && /P\.su !== su/.test(rc) && /await loadProject\(false\)/.test(rc), 'readCard: the hour is kept, an answer after another setup or another hour is dropped, then the project is read');
   ok(/first \|\| !su\.facts \? API\.cardFacts\(su\.card\.path\)/.test(rc), 'the facts are asked for on the first reading, and again when an earlier one was dropped before they came (G2)');
   ok(/API\.projectCardCheck\(su\.projectName, su\.card\.path, su\.rolloverRead\)/.test(B) && !/projectCardCheck\([^)]*P\.prefs\.rolloverHour/.test(B), 'the card check uses the hour of the reading');
-  ok(/if \(needsReread\(P\.su, P\.prefs\)\) rereadCard\(P\.su\); else loadProject\(false\)/.test(B) && /function rereadCard\(su\) \{\s*forgetDates\(su\);\s*renderSetup\(\);\s*return readCard\(su, false\);/.test(B), 'Back from Settings: another hour reads the card again, the same hour only reads the project');
+  ok(/if \(needsReread\(P\.su, P\.prefs\)\) rereadCard\(P\.su\); else loadProject\(false\)/.test(B) && /function rereadCard\(su\) \{\s*forgetDates\(su\);\s*awaitProject\(su\);\s*return readCard\(su, false\);/.test(B), 'Back from Settings: another hour reads the card again, the same hour only reads the project');
 }
 
 console.log('\nF3: a roll holds as many recordings as the panel showed');
@@ -698,6 +718,211 @@ console.log('\nF5: small');
   ok(/P\.done\.halt = res\.halt \? res\.halt\.text : '';/.test(B) && !/if \(res\.halt\) P\.done\.halt/.test(B), 'one roll: the refusal text of this pass replaces an earlier one, none when this pass has none');
   const R = fs.readFileSync(path.join(ROOT, 'src', 'main', 'recorder-detect.js'), 'utf8');
   ok(!/headIn/.test(R) && !/s\.endsWith\('\/' \+ d\)/.test(R), 'recorder-detect: headIn and the endsWith half are gone');
+}
+
+console.log('\nreview 1: a result is judged by the level the rolls were started with');
+{
+  const sizePrefs = Object.assign({}, PREFS, { verifyLevel: 'size' }), rereadPrefs = Object.assign({}, PREFS, { verifyLevel: 'reread' });
+  const su = ssetup();
+  const bySize = L('rollPayloads')(su, sizePrefs, {}), byReread = L('rollPayloads')(su, rereadPrefs, {});
+  ok(bySize.every(r => r.payload.options.offload.verifyLevel === 'size' && r.payload.options.mode === 'normal') && byReread.every(r => r.payload.options.offload.verifyLevel === 'reread'), 'every request names the level it was made with');
+  ok(L('startedWith')(bySize[0].payload, rereadPrefs).verifyLevel === 'size' && L('startedWith')({ options: {} }, rereadPrefs).verifyLevel === 'reread' && L('startedWith')(null, sizePrefs).verifyLevel === 'size', 'startedWith: the payload\'s level, the prefs when it has none');
+  const g = (o) => Object.assign({ success: true, canceled: false, errors: 0, errorList: [], destPath: '/x', totalFiles: 5, totalBytes: 1000, skippedFiles: 0 }, o || {});
+  const out = { 0: [g()], 1: [g()], 2: [g()] };
+  // Started with the size check, the setting raised to re-read before the result is drawn.
+  const a = L('summarizeRun')(bySize, out, su, rereadPrefs);
+  ok(a.kind === 'copied' && a.title === 'Copied, not verified' && a.rows.every(r => r.state === 'Copied, not verified'), 'size-checked rolls, setting raised afterwards: Copied, not verified, never Verified');
+  const b = L('summarizeRun')(byReread, out, su, sizePrefs);
+  ok(b.kind === 'verified' && b.rows.every(r => r.state === 'Verified'), 'the reverse: read back, setting lowered afterwards: still Verified');
+  const one = L('rollPayloads')(ssetup({ ticked: ['2026-12-06'], fileUnder: '2026-12-06', dayNo: 3 }), sizePrefs, {})[0].payload;
+  ok(L('summarize')([g()], ssetup(), L('startedWith')(one, rereadPrefs)).kind === 'copied', 'one roll the same: the level of its own request');
+  // Main's per-roll verdict.
+  const fins = { 0: { verified: true }, 1: { verified: false }, 2: { verified: true } };
+  const c = L('summarizeRun')(byReread, out, su, rereadPrefs, null, fins);
+  ok(c.rows.map(r => r.state).join() === 'Verified,Copied, not verified,Verified' && c.kind === 'copied', 'a roll main did not call verified is shown copied, and so is the offload');
+  const c2 = L('summarizeRun')(byReread, out, su, rereadPrefs, null, { 0: { verified: true }, 1: { verified: true }, 2: { verified: true } });
+  ok(c2.kind === 'verified', 'main agreeing changes nothing');
+  const sv = L('summarize')([g()], ssetup(), rereadPrefs);
+  ok(sv.kind === 'verified' && L('withMainVerdict')(sv, { verified: false }).kind === 'copied' && L('withMainVerdict')(sv, { verified: true }) === sv && L('withMainVerdict')(sv, null) === sv && L('withMainVerdict')({ kind: 'failed' }, { verified: false }).kind === 'failed', 'one roll: main\'s "not verified" overrules the panel, nothing else changes');
+  const B = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'bindings.js'), 'utf8'), Sc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'screens.js'), 'utf8');
+  ok(/const pf = startedWith\(r\.payload, P\.prefs\)/.test(B) && /summarize\(R, [^\n]*, pf\)/.test(B) && /verifyLevel: levelOf\(pf\), verifyLabel: levelLabel\(pf\)/.test(B), 'a roll is summarized and reported with the level it was started with');
+  ok(/summarizeRun\(run\.rolls, run\.outcome, su, P\.prefs, res\.halt, run\.finishes\)/.test(B) && /dn\.summary = withMainVerdict\(dn\.summary, fin\)/.test(B), 'the result takes main\'s verdict, for several rolls and for one');
+  ok(/else if \(fin\.ejectError\)/.test(Sc), 'the done screens show why the card was not ejected');
+}
+
+console.log('\nreview 3, 4, 5: the running screen between rolls');
+{
+  ok(L('runPhaseWord')({ reporting: true, checking: true }) === 'Writing the reports' && L('runPhaseWord')({ checking: true }) === 'Checking the card' && L('runPhaseWord')({}) === 'Starting' && L('runPhaseWord')(null) === 'Starting', 'the phase word: reports, then the card check, then starting');
+  // screens.js in a page of stand-ins: the elements are plain objects.
+  const els = {};
+  const get = (id) => els[id] || (els[id] = { id, textContent: '', hidden: false, className: '', style: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, classList: { toggle() {}, add() {}, remove() {} } });
+  const c2 = { console, Date, Math, JSON, document: { getElementById: get, querySelectorAll: () => [], createElement: () => get('x' + Math.random()) } };
+  c2.window = c2; c2.self = c2; vm.createContext(c2);
+  for (const f of shared) vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', 'shared', f), 'utf8'), c2, { filename: f });
+  for (const f of ['logic.js', 'state.js', 'screens.js']) vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', f), 'utf8'), c2, { filename: f });
+  const rolls = vm.runInContext('rollPayloads', c2)(ssetup(), PREFS, {});
+  const run = { rolls, i: 1, plan: { destinations: 2, verifies: true, reread: false }, state: {}, reporting: false, checking: false, writing: true };
+  vm.runInContext('P', c2).run = run;
+  const RR = vm.runInContext('renderRunning', c2);
+  const d = { phase: 'verify', pass: 'dest', destIndex: 1, totalFiles: 23, remainingFiles: 0, copiedFiles: 23, copiedBytes: 6e9, totalBytes: 6e9, progress: 1, speed: 3e8, eta: 2, errors: 2, currentFile: 'A/last.WAV' };
+  RR(d);
+  ok(els['rn-bar'].style.width !== '0%' && els['rn-bytes'].textContent !== '' && els['rn-errors'].hidden === false && els['rn-file'].textContent === 'A/last.WAV', 'a copy event fills the gauge');
+  run.reporting = true; RR(null);
+  ok(els['rn-phase'].textContent === 'Writing the reports' && els['rn-bytes'].textContent !== '' && els['rn-errors'].hidden === false, 'while the reports of the roll are written: its full gauge stays');
+  run.reporting = false; run.checking = true; RR(null);
+  ok(els['rn-phase'].textContent === 'Checking the card', 'while the card is compared: "Checking the card", not the reports');
+  ok(els['rn-bar'].style.width === '0%' && els['rn-bar'].className === 'bar-fill' && els['rn-bar-wrap'].attrs['aria-valuenow'] === '0' && ['rn-bytes', 'rn-files', 'rn-speed', 'rn-eta'].every(id => els[id].textContent === '-') && ['rn-file', 'rn-errors'].every(id => els[id].textContent === '') && els['rn-errors'].hidden === true, 'and the gauge, the counts, the file and the errors of the roll before are gone');
+  run.checking = false; RR(null);
+  ok(els['rn-phase'].textContent === 'Starting' && els['rn-roll'].textContent === rolls[1].roll && /^Roll 2 of 3/.test(els['rn-step'].textContent), 'a roll about to start: Starting, under its own name and step');
+  const B = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'bindings.js'), 'utf8');
+  const rf = (B.match(/async function runRollsFrom\([^)]*\) \{[\s\S]*?\n\}\n/) || [''])[0];
+  ok(/run\.checking = true;[^\n]*\n[^\n]*try \{ return cardVerdict/.test(rf) && /finally \{ run\.checking = false; \}/.test(rf), 'the card comparison sets its own phase');
+  ok(/run\.reporting = false; run\.checking = false;\n\s*renderRunning\(null\)/.test(rf) && /run\.ended = ''; run\.reporting = false; run\.checking = false;/.test(rf), 'a Resume and every start clear the phases first');
+  ok(/run\.reporting = reports;/.test(B) && /if \(multi\) \{ run\.reporting = false;/.test(B), 'the reports phase lasts exactly as long as offloadFinish');
+}
+
+console.log('\nreview 7: a date with nothing new makes no roll');
+{
+  const keysAll = { '2026-12-05': ['a|1|1', 'b|1|1', 'c|1|1'], '2026-12-06': ['d|1|1'], '2026-12-07': ['e|1|1'] };   // 3 of 3, 1 of 2, 1 of 1
+  // The setup as the panel holds it: the change that turned the box on went through settleSetup.
+  const mk = (o) => { const x = ssetup(Object.assign({ onlyNew: true, check: { skipKeysByDay: keysAll }, state: Object.assign({}, SSTATE, { days: { '2026-12-04': 1 } }) }, o || {})); if (o && o.media) x.hand = Object.assign(L('emptyHand')(), { media: o.media }); if (o && o.ticked) byHand(x); return L('workOut')(x); };
+  const su = mk();
+  ok(JSON.stringify(L('nothingNewDays')(su)) === '["2026-12-05","2026-12-07"]', 'the dates whose every media file is in the project already');
+  ok(L('nothingNewDays')(mk({ onlyNew: false })).length === 0 && L('nothingNewDays')(mk({ check: null })).length === 0 && L('nothingNewDays')(mk({ media: 'camera' })).length === 0, 'not without "Copy only what is new", a check, or on a camera card');
+  ok(L('nothingNewDays')(mk({ days: { days: [{ day: '2026-12-05', mediaFiles: 0 }] }, ticked: ['2026-12-05'] })).length === 0, 'a date with no media of its own is not "already offloaded"');
+  ok(L('isSplit')(su) === false && L('rollsOf')(su).length === 1 && L('rollsOf')(su)[0].day === '2026-12-06', 'one date has something new: one roll, for that date, not a split');
+  const rp = L('rollPayloads')(su, PREFS, { skipKeysByDay: keysAll });
+  ok(rp.length === 1 && rp[0].payload.options.dayFilter.days.join() === '2026-12-06' && rp[0].payload.options.dayFilter.mediaFiles === 2, 'only that roll is made, with its own count');
+  ok(JSON.stringify(rp[0].payload.options.offload.split) === JSON.stringify({ rolls: [{ day: '2026-12-06', roll: 'S004' }], leftOnCard: ['2026-12-05', '2026-12-07'] }), 'the others are left on the card, as for unticked dates');
+  ok(rp[0].dayNo === 2 && rp[0].roll === 'S004', 'the one roll follows its own Shooting Day (' + rp[0].dayNo + ')');
+  const two = mk({ check: { skipKeysByDay: Object.assign({}, keysAll, { '2026-12-06': ['d|1|1', 'f|1|1'] }) } });
+  ok(L('nothingNewDays')(two).join() === '2026-12-05,2026-12-06,2026-12-07' && L('effective')(two).ticked.length === 0 && L('startReasons')(two, PREFS, {}).length > 0, 'all three have nothing new: no date is left to make a roll, Offload is off');
+  ok(L('splitLine')(two) === '', 'and the sentence is not said a second time under the button (G9)');
+  ok(L('startReasons')(two, PREFS, {}).some(t => /to copy them again\.$/.test(t)) && L('startReasons')(mk({ ticked: ['2026-12-07'], fileUnder: '2026-12-07' }), PREFS, {}).some(t => /^Nothing new on 7 Dec\. Untick Copy only what is new to copy it again\.$/.test(t)), 'several dates: "copy them again"; one date: "copy it again"');
+  const part = L('summarizeRun')(L('rollPayloads')(mk(), PREFS, {}), { 0: [{ success: true, canceled: false, errors: 0, errorList: [], destPath: '/x', totalFiles: 5, totalBytes: 10, skippedFiles: 0 }] }, mk(), PREFS);
+  ok(part.lines.includes('PARTIAL: media from other recording dates stayed on the card. Do not format the card from this result.') && !part.lines.some(l => /unticked/.test(l)), 'a date ticked with nothing new is not "unticked": PARTIAL says "other recording dates" (G9)');
+  ok(L('summarize')([{ success: true, partial: true, errors: 0, errorList: [], destPath: '/x', skippedFiles: 0 }], mk(), PREFS).lines.includes('PARTIAL: media from other recording dates stayed on the card. Do not format the card from this result.'), 'one roll: the same words');
+  ok(L('startReasons')(two, PREFS, {}).some(t => /^Nothing new on 5 Dec, 6 Dec and 7 Dec\. Untick Copy only what is new to copy them again\.$/.test(t)), 'then Offload says why: "' + (L('startReasons')(two, PREFS, {}).find(t => /Nothing new/.test(t)) || '') + '"');
+  const three = mk({ onlyNew: true, check: { skipKeysByDay: { '2026-12-05': ['a|1|1', 'b|1|1', 'c|1|1'] } } });
+  ok(L('splitLine')(three) === '2 rolls, one per recording date. Nothing new on 5 Dec', 'under the button: the split and the date left out: "' + L('splitLine')(three) + '"');
+  ok(L('splitLine')(su) === 'Nothing new on 5 Dec and 7 Dec' && L('splitLine')(mk({ onlyNew: false })) === '3 rolls, one per recording date', 'one roll left: only what was left out; not asked: as before');
+  ok(L('shortDay')('2026-11-29') === '29 Nov' && L('shortDay')('2026-12-01') === '1 Dec' && L('shortDay')('x') === 'x', 'short dates');
+  // The bytes: only what is rolled, none for the date left out.
+  ok(L('selectionBytes')(su) === L('selectionBytes')(Object.assign({}, su, { ticked: ['2026-12-06'] })), 'the size under the button is that of the dates that make a roll');
+  // Nothing dropped: the same object, so nothing else moves.
+  const plain = ssetup();
+  ok(L('effective')(plain) === plain, 'nothing left out: the setup itself');
+  const B = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'bindings.js'), 'utf8');
+  ok(/effective\(su\)\.ticked\.flatMap/.test(B) && /effective\(su\)\.ticked\.length < su\.allDays\.length/.test(B), 'the skip keys and the PARTIAL days follow the dates that make a roll');
+}
+
+console.log('\nG3, G4: the setup holds the date and the number that are copied, and a number set by hand stays with its date');
+{
+  // A project with 16 Dec Day01, 18 Dec Day02, 19 Dec Day03; the card holds 19, 21 and 22 Dec.
+  const PST = { exists: true, path: '/Volumes/RAID/Projects/NIGHT_MARKET', days: { '2026-12-16': 1, '2026-12-18': 2, '2026-12-19': 3 }, byLetter: { S: 2 }, cameras: {} };
+  const D = (day, n) => ({ day, files: n, bytes: 100 * n, mediaFiles: n, side: { files: 0, bytes: 0 } });
+  const CD = { days: [D('2026-12-19', 2), D('2026-12-21', 2), D('2026-12-22', 2)], nonMedia: { files: 0, bytes: 0 }, shared: { files: 0, bytes: 0 }, total: { files: 6, bytes: 600 }, latestDay: '2026-12-22', oldestDay: '2026-12-19' };
+  const mk = (o) => L('workOut')(Object.assign({ card: SND, projectName: 'NIGHT_MARKET', projectExists: true, days: CD, allDays: CD.days, state: PST, onlyNew: false, check: null,
+    projectMode: 'existing', today: '2026-12-24' }, byHand(Object.assign({ allDays: CD.days, ticked: ['2026-12-21'] }, o || {}))));
+  const ticks = (su, list) => L('setTicks')(su, list);
+  const plan = (su) => L('rollsOf')(su).map(r => r.day.slice(8) + ':Day' + r.dayNo).join(' ');
+  const step = (su, n) => L('setDay')(su, su.fileUnder, su.dayNo + n);   // the stepper (bindings.js)
+  // 1. 21 Dec alone, stepped to Day06; tick 22; untick 21; tick 21 again.
+  let su = mk(); step(su, 2);
+  ok(su.dayNo === 6, 'the stepper: 21 Dec is Day06');
+  ticks(su, ['2026-12-21', '2026-12-22']);
+  ok(plan(su) === '21:Day6 22:Day7', 'tick 22: 21 Dec Day06, 22 Dec Day07 (' + plan(su) + ')');
+  ticks(su, ['2026-12-22']);
+  ok(plan(su) === '22:Day4' && su.dayTouched === false, 'untick 21: 22 Dec is Day04, not the number of the other date (' + plan(su) + ')');
+  ticks(su, ['2026-12-21', '2026-12-22']);
+  ok(plan(su) === '21:Day6 22:Day7' && !L('rollsOf')(su).some(r => r.dayConflict), 'tick 21 again: Day06 and Day07, no conflict (' + plan(su) + ')');
+  // 2. 21 Dec alone, stepped; only 22 ticked instead; both ticked.
+  su = mk(); step(su, 2);
+  ticks(su, ['2026-12-22']);
+  ok(su.fileUnder === '2026-12-22' && su.dayNo === 4 && su.dayTouched === false, '22 Dec instead of 21: its own automatic Day04');
+  ticks(su, ['2026-12-21', '2026-12-22']);
+  ok(plan(su) === '21:Day6 22:Day7', 'both: 21 Dec keeps Day06, 22 Dec follows with Day07, the number did not change owner (' + plan(su) + ')');
+  // 3. "Copy only what is new" on, 21 Dec alone, stepped; the box off.
+  const keys = { '2026-12-19': ['a|1|1', 'b|1|1'] };
+  su = mk({ check: { skipKeysByDay: keys }, onlyNew: true }); step(su, 2);
+  L('setOnlyNew')(su, false);
+  ok(su.dayNo === 6 && su.fileUnder === '2026-12-21' && su.dayTouched === true, 'the box off: 21 Dec is still Day06');
+  L('setOnlyNew')(su, true);
+  ok(su.dayNo === 6, 'and on again');
+  // 4. 21 Dec alone, stepped; another project without days picked; tick 19 Dec.
+  su = mk(); step(su, 2);
+  const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
+  su.state = NEW; L('dropNumbers')(su); L('workOut')(su);
+  ok(su.dayNo === 1 && su.dayTouched === false, 'a project picked: the proposal\'s Day01, and dayTouched says it is not by hand');
+  ticks(su, ['2026-12-19', '2026-12-21']);
+  ok(plan(su) === '19:Day1 21:Day2', 'tick 19 Dec: Day01 and Day02, as at f5f01a6 (' + plan(su) + ')');
+  // G3: 19 and 22 Dec offloaded before, 21 Dec new. Tick 22, untick 21, tick 21 again, Copy only what is new.
+  const old2 = { '2026-12-19': ['a|1|1', 'b|1|1'], '2026-12-22': ['c|1|1', 'd|1|1'] };
+  const PST3 = Object.assign({}, PST, { days: Object.assign({}, PST.days, { '2026-12-22': 5 }) });
+  su = mk({ state: PST3, check: { skipKeysByDay: old2 }, ticked: ['2026-12-21'], fileUnder: '2026-12-21', dayNo: 4 });
+  ticks(su, ['2026-12-21', '2026-12-22']); ticks(su, ['2026-12-22']); ticks(su, ['2026-12-21', '2026-12-22']);
+  L('setOnlyNew')(su, true);
+  const shows = (su) => {
+    const p = L('rollPayloads')(su, PREFS, { skipKeysByDay: su.check.skipKeysByDay });
+    const rel = L('destPreview')(su, PREFS, new Date(2026, 11, 24, 12))[0].rel;
+    const fromPayload = S.buildFolderSegments(p[0].payload.options.folderTemplate, p[0].payload.sources[0], new Date(2026, 11, 24, 12)).join('/');
+    return { p, rel, fromPayload, shown: su.fileUnder + ' Day' + su.dayNo };
+  };
+  let sh = shows(su);
+  ok(sh.p.length === 1 && sh.p[0].day === '2026-12-21' && su.fileUnder === '2026-12-21' && su.dayNo === 4, 'only 21 Dec has anything new: the setup says 21 Dec Day04 (' + sh.shown + ')');
+  ok(sh.rel === sh.fromPayload && /^20261221_Day04\/Sound_Media\/S003$/.test(sh.rel), 'the folder the screen shows is the folder copied to: ' + sh.rel + ' / ' + sh.fromPayload);
+  ok(sh.p[0].payload.options.dayFilter.days.join() === '2026-12-21' && sh.p[0].payload.sources[0].shootDate === '20261221', 'and the request, and what the finish is told (r.day is the roll\'s own date)');
+  // G3: 19 Dec (nothing new) and 21 Dec ticked, the one roll filed under today by hand.
+  su = mk({ check: { skipKeysByDay: { '2026-12-19': ['a|1|1', 'b|1|1'] } }, onlyNew: true, ticked: ['2026-12-19', '2026-12-21'], fileUnder: '2026-12-21', dayNo: 4 });
+  L('setDate')(su, '2026-12-24');
+  ok(su.fileUnder === '2026-12-24', 'today picked by hand');
+  ticks(su, ['2026-12-19', '2026-12-21']);
+  ok(su.fileUnder === '2026-12-24', 'a date that is not on the card stays after the next change');
+  sh = shows(su);
+  ok(sh.p.length === 1 && sh.p[0].day === '2026-12-24' && sh.p[0].payload.sources[0].shootDate === '20261224' && sh.rel === sh.fromPayload && /^20261224_/.test(sh.rel), 'the screen says 24 Dec and it is copied to 24 Dec: ' + sh.rel);
+  ok(sh.p[0].payload.options.dayFilter.days.join() === '2026-12-21', 'holding the media of 21 Dec, the only date with anything new');
+  // A date of the card that does not make a roll is not kept.
+  su = mk({ ticked: ['2026-12-21', '2026-12-22'], fileUnder: '2026-12-22' });
+  ticks(su, ['2026-12-21']);
+  ok(su.fileUnder === '2026-12-21', 'the Shooting Date follows the date that is left');
+  // A camera card: the number is the date's it was set for (brief 6b, N4).
+  const cam = () => mk({ card: CARD });
+  su = cam(); step(su, 2);
+  ticks(su, ['2026-12-19', '2026-12-21']);
+  ok(su.dayNo === 6 && su.dayTouched === true && su.fileUnder === '2026-12-21', 'a camera card: the stepped Day06 stays when an earlier date is ticked');
+  ticks(su, ['2026-12-21', '2026-12-22']);
+  ok(su.fileUnder === '2026-12-22' && su.dayNo === 4 && su.dayTouched === false, 'a later date ticked is the Shooting Date, with its own number');
+  ticks(su, ['2026-12-21']);
+  ok(su.dayNo === 6, 'back on 21 Dec: Day06');
+  // The date list: a number set by hand stays with its date.
+  su = mk(); step(su, 2);
+  L('setDate')(su, '2026-12-22');
+  ok(su.fileUnder === '2026-12-22' && su.dayNo === 4 && su.hand.day.sound['2026-12-21'] === 6, 'another date picked: the hand-set Day06 stays with 21 Dec, 22 Dec gets the automatic one');
+}
+
+console.log('\nreview 9, 11, 13: eject on the result of several rolls, one file, the footer');
+{
+  const B = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'bindings.js'), 'utf8');
+  const ej = (B.match(/bind\('#dn-eject'[\s\S]*?\n\}\);/) || [''])[0];
+  ok(/const k = dn\.multi \? 'runFinish' : 'finish';/.test(ej) && /dn\[k\] = mergeFinish\(dn\[k\], /.test(ej), 'a manual Eject on the result of several rolls is written where that result reads it (runFinish)');
+  const Sc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'screens.js'), 'utf8');
+  ok(/fin = \(dn\.multi \? dn\.runFinish : dn\.finish\) \|\| \{\}/.test(Sc), 'and the result of several rolls draws runFinish');
+  const g = (o) => Object.assign({ success: true, canceled: false, errors: 0, errorList: [], destPath: '/x', totalFiles: 5, totalBytes: 1000, skippedFiles: 1 }, o || {});
+  ok(L('skippedLine')(1) === '1 file was already offloaded and was not copied again.' && L('skippedLine')(2) === '2 files were already offloaded and were not copied again.' && L('skippedLine')(14) === '14 files were already offloaded and were not copied again.', 'the line about files already offloaded: one file, several files');
+  const su = ssetup(), rolls = L('rollPayloads')(su, PREFS, {});
+  const run = L('summarizeRun')(rolls, { 0: [g()], 1: [g()], 2: [g()] }, su, PREFS);
+  ok(run.lines.includes('3 files were already offloaded and were not copied again.'), 'several rolls: the total, in the same words');
+  const run1 = L('summarizeRun')(rolls, { 0: [g()], 1: [g({ skippedFiles: 0 })], 2: [g({ skippedFiles: 0 })] }, su, PREFS);
+  ok(run1.lines.includes('1 file was already offloaded and was not copied again.') && !run1.lines.some(l => /1 files/.test(l)), 'several rolls, one file: singular');
+  ok(L('summarize')([g()], su, PREFS).lines.includes('1 file was already offloaded and was not copied again.'), 'one roll: singular');
+  const css = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'popover.css'), 'utf8');
+  const foot = (css.match(/#scr-setup \.actions\{[^}]*\}/) || [''])[0];
+  ok(/margin-left:calc\(-1 \* var\(--edge\)\)/.test(foot) && /margin-right:calc\(-1 \* var\(--edge\)\)/.test(foot) && /padding-left:var\(--edge\)/.test(foot) && /padding-right:var\(--edge\)/.test(foot) && /--edge:\s*24px/.test(css) && /\.screen\{[^}]*padding:var\(--edge\)/.test(css), 'the setup\'s footer reaches the window\'s edges (the screen\'s padding, taken back and put in again)');
+  // A rule with :not() counts for more than the one for the chosen date, so it has to leave that date out.
+  const out = [...css.matchAll(/^(\.cal-grid button\.out[^{]*)\{[^}]*color:/gm)].map(m => m[1]);
+  ok(out.length === 1 && out[0].includes(':not([aria-selected="true"])'), 'the calendar: a chosen date in a neighbouring month keeps the colour of a chosen date (7f, V5)');
+  const lead = L('summarizeRun')(rolls, { 0: [g({ skippedFiles: 0 })], 1: [g({ skippedFiles: 0 })], 2: [g({ skippedFiles: 0 })] }, su, PREFS).lead;
+  ok(/^3 rolls on 3 recording dates, /.test(lead), 'the lead counts recording dates: "' + lead + '"');
 }
 
 console.log('\nthe panel\'s markup and code');

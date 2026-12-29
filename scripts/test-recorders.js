@@ -306,6 +306,30 @@ console.log('\nnot a card (review C5)');
   ok(detectCamera(own) !== null, 'the same sound without them is a card');
 }
 
+console.log('\na destination drive, first roll half copied (review 2)');
+{
+  // The first sound roll of an offload on a fresh drive: files there, no manifest, no report yet.
+  const drive = H.fresh('dest-mid');
+  const roll = path.join(drive, 'NIGHT_MARKET', '20261205_Day01', 'Sound_Media', 'S001');
+  fs.mkdirSync(roll, { recursive: true });
+  W.writeWav(path.join(roll, 'T001.WAV'), { originator: 'Sound Dev: 702T S#1' });
+  ok(detectCamera(drive) === null, 'a drive whose project holds Sound_Media with one WAV copied: not a card');
+  // Reports is no sign of a copy: sound mixers keep a folder of that name, and an offload writes its reports after the roll.
+  const rep = H.fresh('mixer-reports'); fs.mkdirSync(path.join(rep, 'Reports'), { recursive: true });
+  W.writeWav(path.join(rep, 'a.wav'), { originator: 'Sound Dev: 702T S#1' });
+  ok(cameraLabel(detectCamera(rep)) === 'Sound Devices 702T', 'a recorder card with a Reports folder keeps its name');
+  const mix = H.fresh('mixer-dev'); fs.mkdirSync(path.join(mix, 'SOUNDDEV'), { recursive: true }); fs.mkdirSync(path.join(mix, 'TRASH')); fs.mkdirSync(path.join(mix, 'Reports'));
+  fs.writeFileSync(path.join(mix, 'SOUNDDEV', '788T.SUP'), 'x'); fs.writeFileSync(path.join(mix, 'Reports', 'r.csv'), 'x');
+  ok(cameraLabel(detectCamera(mix)) === 'Sound Devices 788T', 'a Sound Devices card with Reports: still named by its layout');
+  const cam = H.fresh('dest-cam'); fs.mkdirSync(path.join(cam, 'P', 'D', 'Camera_Media'), { recursive: true });
+  W.writeWav(path.join(cam, 'a.wav'), { originator: 'Sound Dev: 702T S#1' });
+  ok(detectCamera(cam) === null, 'a folder named Camera_Media: a copy');
+  const lc = H.fresh('dest-lower'); fs.mkdirSync(path.join(lc, 'sound_media'), { recursive: true }); W.writeWav(path.join(lc, 'a.wav'), { originator: 'Sound Dev: 702T S#1' });
+  ok(detectCamera(lc) === null, 'in any case');
+  const real = H.fresh('dest-real'); fs.mkdirSync(path.join(real, 'TAKES'), { recursive: true }); W.writeWav(path.join(real, 'TAKES', 'a.wav'), { originator: 'Sound Dev: 702T S#1' });
+  ok(detectCamera(real) !== null, 'a recorder\'s own folders are still a card (the control)');
+}
+
 console.log('\nthe layout rules read only the root');
 {
   const big = H.fresh('many-folders');

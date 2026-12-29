@@ -42,6 +42,7 @@
     <div id="idle-root" class="notice" hidden>
       <p>Choose where offloads go before the first card.</p>
       <button id="idle-set-root" class="btn btn-primary" type="button">Choose a projects folder</button>
+      <div id="idle-root-hint" class="hint" role="status"></div>
     </div>
     <div id="idle-cards"></div>
     <div id="idle-empty" class="empty">
@@ -216,6 +217,7 @@
           <button id="dn-resume" class="btn btn-primary" type="button" hidden>Resume</button>
         </span>
       </div>
+      <ul id="dn-after" class="lines" role="status"></ul>
     </div>
   </section>
 
@@ -223,11 +225,18 @@
   <section id="scr-settings" class="screen" data-screen="settings">
     <div class="field">
       <div class="label">Projects folder (Main destination)</div>
-      <div class="path-row"><div id="st-root" class="path"></div><button id="st-root-btn" class="btn btn-quiet" type="button">Choose</button></div>
+      <div class="path-row"><div id="st-root" class="path"></div><button id="st-root-btn" class="btn btn-quiet" type="button" aria-describedby="st-root-hint">Choose</button></div>
+      <div id="st-root-hint" class="hint" role="status"></div>
+    </div>
+    <div class="field">
+      <div class="label">If that drive is not connected (optional)</div>
+      <div class="path-row"><div id="st-root2" class="path"></div><button id="st-root2-btn" class="btn btn-quiet" type="button" aria-describedby="st-root2-hint">Choose</button><button id="st-root2-rm" class="btn btn-quiet" type="button">Remove</button></div>
+      <div id="st-root2-hint" class="hint" role="status"></div>
     </div>
     <div class="field">
       <div class="label">Backup destination (optional)</div>
-      <div class="path-row"><div id="st-backup" class="path"></div><button id="st-backup-btn" class="btn btn-quiet" type="button">Choose</button><button id="st-backup-rm" class="btn btn-quiet" type="button">Remove</button></div>
+      <div class="path-row"><div id="st-backup" class="path"></div><button id="st-backup-btn" class="btn btn-quiet" type="button" aria-describedby="st-backup-hint">Choose</button><button id="st-backup-rm" class="btn btn-quiet" type="button">Remove</button></div>
+      <div id="st-backup-hint" class="hint" role="status"></div>
     </div>
     <div class="field">
       <div class="label">Verification</div>
@@ -236,7 +245,7 @@
     <div class="field">
       <label class="check"><input id="st-auto-open" type="checkbox"><span>Open this panel when a card is inserted</span></label>
       <label class="check"><input id="st-auto-start" type="checkbox"><span>Start automatically when a known camera's card is inserted</span></label>
-      <div class="hint indent">Only for today's cards from a camera that already has a letter in the last project, after a 10 second countdown you can cancel.</div>
+      <div class="hint indent">Only for today's cards from a camera that already has a letter in the last project, after a 10 second countdown you can cancel. While this is on, every card starts with the last project instead of a new one.</div>
       <label class="check"><input id="st-eject" type="checkbox"><span>Eject card when verified</span></label>
       <label class="check"><input id="st-login" type="checkbox"><span>Start at login</span></label>
     </div>

@@ -17,9 +17,9 @@ const OUT = path.join(__dirname, '..', 'build-resources');
 
 // ── The glyph, in points on a 16 x 16 grid ──────────────────────────────────
 // Card body: a portrait rectangle with the top right corner cut, as SD cards
-// are. Rounded by drawing everything within R of a polygon inset by R.
+// are. Square corners, as everything in the panel: R only takes the point off.
 const BODY = [[3, 1], [10, 1], [13, 4], [13, 15], [3, 15]];
-const R = 1.4;        // corner radius
+const R = 0.3;        // corner radius
 const STROKE = 1.35;  // outline weight
 // Contacts: short bars under the top edge.
 const CONTACTS = [[5.0, 3.0, 6.1, 6.2], [7.2, 3.0, 8.3, 6.2], [9.4, 3.6, 10.5, 6.2]];
@@ -57,7 +57,7 @@ function distTo(poly, x, y) {
   }
   return inside ? 0 : best;
 }
-const CORE = inset(BODY, R);
+const CORE = inset(BODY, R), HOLE = inset(BODY, STROKE);
 const inContact = (x, y) => CONTACTS.some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
 
 // Coverage of one point of the glyph: 1 ink, 0 transparent.
@@ -65,7 +65,7 @@ function ink(kind, x, y) {
   const d = distTo(CORE, x, y);
   if (d > R) return 0;                              // outside the card
   if (kind === 'filled') return inContact(x, y) ? 0 : 1;
-  if (d > R - STROKE) return 1;                     // the outline
+  if (distTo(HOLE, x, y) > 0) return 1;             // the outline
   return inContact(x, y) ? 1 : 0;                   // the contacts inside
 }
 

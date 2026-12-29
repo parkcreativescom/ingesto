@@ -16,7 +16,7 @@
 'use strict';
 
 const path = require('path');
-const { app, Tray, Menu, BrowserWindow, nativeImage, screen } = require('electron');
+const { app, Tray, Menu, BrowserWindow, nativeImage, nativeTheme, screen } = require('electron');
 
 const WIDTH = 420;
 const GAP = 6;               // between the menu bar and the panel
@@ -26,7 +26,7 @@ const ICONS = path.join(__dirname, '..', '..', 'build-resources');
 let tray = null, win = null, opts = {};
 let rendered = false;        // the panel told us its page is drawn
 let pending = null;          // a show asked for before that, replayed once drawn
-let busy = false, hold = false, cardPresent = false;
+let busy = false, hold = false, run = false, cardPresent = false;
 let contentHeight = 560;
 
 function image(name) {
@@ -64,11 +64,17 @@ function buildMenu() {
   ]);
 }
 
+// The panel's ground (--bg in popover.css), seen until the page is drawn and while the
+// window grows. It follows the Mac between light and dark.
+function ground() { return nativeTheme && nativeTheme.shouldUseDarkColors ? '#0E0F13' : '#FBFAF7'; }
+if (nativeTheme && nativeTheme.on) nativeTheme.on('updated', () => { const p = popover(); if (p) p.setBackgroundColor(ground()); });
+
 function createPopover() {
   win = new BrowserWindow({
     width: WIDTH, height: contentHeight, show: false, frame: false,
     resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
-    skipTaskbar: true, alwaysOnTop: true, transparent: false, backgroundColor: '#0c0c0e',
+    skipTaskbar: true, alwaysOnTop: true, transparent: false,
+    backgroundColor: ground(),
     webPreferences: { preload: opts.preload || path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   // Over full-screen apps too. skipTransformProcessType: the Dock icon is
@@ -85,7 +91,7 @@ function createPopover() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   // --pin-panel (checks and screenshots by hand): never hide on blur.
   const pinned = process.argv.includes('--pin-panel');
-  win.on('blur', () => { if (!busy && !hold && !pinned) hidePopover(); });
+  win.on('blur', () => { if (!busy && !hold && !run && !pinned) hidePopover(); });
   win.on('closed', () => { win = null; rendered = false; });
   if (process.argv.includes('--dev-popover')) win.webContents.openDevTools({ mode: 'detach' });
 }
@@ -135,6 +141,7 @@ function togglePopover() { if (isPopoverShown()) hidePopover(); else showPopover
 // ── Messages from the panel (main.js registers the IPC, see offload-ipc.js) ──
 function onRendered() {
   rendered = true;
+  setRun(false);   // a page drawn again has no offload of its own running
   if (pending) { const r = pending; pending = null; showPopover(r); }
 }
 function onResize(h) {
@@ -152,7 +159,13 @@ function setHold(on) {
   if (p) { try { p.setAlwaysOnTop(!hold); } catch (_) {} }
 }
 
-function setBusy(on) { busy = !!on; if (!busy) setStatusText(null); }
+// An offload is on in the panel, from its first roll to its last: the panel stays
+// open, and on top, between two rolls too (main is not busy for a moment then).
+// The percentage beside the icon stays as long, and goes with the offload. It
+// changes nothing else: a menu's or a dialog's hold works as before.
+function setRun(on) { run = !!on; if (!run && !busy) setStatusText(null); }
+
+function setBusy(on) { busy = !!on; if (!busy && !run) setStatusText(null); }
 function setStatusText(text) {
   if (!tray) return;
   try { tray.setTitle(text ? String(text) : ''); } catch (_) {}
@@ -166,6 +179,6 @@ function setCardPresent(on) {
 
 module.exports = {
   createTray, showPopover, hidePopover, isPopoverShown, togglePopover, popover,
-  setBusy, setStatusText, setCardPresent, setHold, onRendered, onResize,
-  isBusy: () => busy, isHeld: () => hold, WIDTH,
+  setBusy, setStatusText, setCardPresent, setHold, setRun, onRendered, onResize,
+  isBusy: () => busy, isHeld: () => hold, isRun: () => run, WIDTH,
 };
