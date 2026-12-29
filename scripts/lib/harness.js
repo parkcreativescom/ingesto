@@ -135,6 +135,7 @@ function loadMain(opts = {}) {
     screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1440, height: 875 }, workArea: { x: 0, y: 25, width: 1440, height: 875 } }),
               getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } }) },
     shell: { openPath: async () => {}, showItemInFolder: () => {}, openExternal: async () => {} },
+    nativeTheme: opts.nativeTheme,   // Offload: light or dark; most tests have none
     // Offload: which blocks are held, by their number.
     powerSaveBlocker: { start: () => { made.nextBlock = (made.nextBlock || 0) + 1; made.blocks.push(made.nextBlock); return made.nextBlock; }, stop: (id) => { made.blocks = made.blocks.filter(b => b !== id); }, isStarted: (id) => made.blocks.includes(id) },
   };

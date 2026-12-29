@@ -195,7 +195,7 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;border-radius:0
 .cal-grid button{position:relative;height:28px;border:1px solid transparent;background:transparent;
   font-variant-numeric:tabular-nums;cursor:pointer;}
 .cal-grid button:hover{background:var(--hover);}
-.cal-grid button.out:not(:hover){color:var(--text2);}
+.cal-grid button.out:not(:hover):not([aria-selected="true"]){color:var(--text2);}
 .cal-grid button.today{border-color:var(--text);}
 .cal-grid button.rec::after{content:"";position:absolute;left:50%;bottom:2px;width:4px;height:4px;margin-left:-2px;background:var(--text);}
 .cal-grid button[aria-selected="true"]{background:var(--pick);border-color:var(--text);color:var(--text);font-weight:700;}

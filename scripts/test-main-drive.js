@@ -158,6 +158,16 @@ const own = (p) => p.replace(/^\/Volumes\/([^/]+)/, '/Volumes/$1' + (++n));
     ok(eject(await at(both(DIR(3)), sure('/Volumes/RAID'), T)), 'a card at the name of the drive and the drive as RAID 1: nothing starts, "' + CARD + '"');
     ok(eject(await at(both('EACCES'), sure('/Volumes/RAID'), T)) && eject(await at(both(DIR(3)), { isCard: (f) => (f === ONE ? 'like' : 'card') }, T)), 'the same when RAID 1 refuses the question, or only looks like a card');
     ok(second(await at(both(), sure('/Volumes/RAID'), T)) && second(await at(both(LINK), sure('/Volumes/RAID'), T)) && second(await at(both(Object.assign({}, LINK, { dev: 5 })), sure('/Volumes/RAID'), T)) && second(await at(both(DIR(1)), sure('/Volumes/RAID'), T)) && second(await at(both(DIR(3)), sure('/Volumes/RAID', ONE), T)), 'no RAID 1, a link or a plain folder of that name, or a second card for sure: the second choice');
+    // 7f, V3: the same when the setting is a folder on the drive, and the folder is not there.
+    const NOF = 'RAID is connected, but the folder FOOTAGE is not on it. Choose the projects folder again in Settings.', gone = (x) => x.choice === 0 && x.refused === NOF;
+    ok(second(await at(both(), sure('/Volumes/RAID'))) && second(await at(Object.assign({ [RAID]: FILE }, both()), sure('/Volumes/RAID'))), 'a folder on the drive is the setting, a card has the drive\'s name: the drive is away, the second choice');
+    ok(eject(await at(both(DIR(3)), sure('/Volumes/RAID'))) && eject(await at(both('EACCES'), sure('/Volumes/RAID'))), 'and the drive as RAID 1: nothing starts, the same words');
+    ok(second(await at(both(LINK), sure('/Volumes/RAID'))) && second(await at(both(DIR(1)), sure('/Volumes/RAID'))) && second(await at(both(DIR(3)), sure('/Volumes/RAID', ONE))), 'RAID 1 is a link, a plain folder or a second card: the second choice');
+    ok(gone(await at(both(), { isCard: () => 'like' })) && gone(await at(both(DIR(3)), { isCard: () => 'like' })) && gone(await at(both(DIR(3)))), 'what is there only looks like a card, or is a drive: "' + NOF + '"');
+    let asked = 0; const there = await at(Object.assign({ [ONE]: DIR(3) }, drive('RAID')), { isCard: () => { asked++; return 'card'; } });
+    ok(there.choice === 1 && asked === 0, 'the folder is there: the first choice, and the question is not asked');
+    const F = own(RAID); asked = 0; const mute = await at({ [F.replace('/FOOTAGE', '')]: never, [F]: 'ENOENT' }, { isCard: () => { asked++; return 'card'; } }, { projectsRoot: F });
+    ok(mute.first.state === 'nofolder' && asked === 0, 'the volume does not answer: it is not read to see whether it is a card');
     const d = await on(Object.assign({ '/Volumes/SHUTTLE': DIR(1), '/Volumes/SHUTTLE 1': DIR(2) })).decide(settings());
     ok(d.refused === 'Neither RAID nor SHUTTLE is connected.', 'the second choice: as before');
   }

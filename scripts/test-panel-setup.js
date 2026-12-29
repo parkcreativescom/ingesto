@@ -187,6 +187,67 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
 
   ok(/id="st-auto-start"[\s\S]*?<div class="hint indent">[^<]*you can cancel\. While this is on, every card starts with the last project instead of a new one\.<\/div>/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'renderer', 'popover.html'), 'utf8')), 'Settings say it under auto-start (U2)');
 
+  console.log('\n7f, V1: the client typed for the card before is not in the next card\'s setup');
+  for (const how of ['pulled, then the next one', 'both at once', 'closed, then the next one']) for (const at of ['su-new-client', 'su-new-title']) {
+    const page = await withSetup({ card: SND, pick: false, api: { projectState: async () => NEW } }), doc = page.ctx.document;
+    const field = (id) => { const e = page.el(id); e.setSelectionRange = () => {}; return e; };
+    const key = async (id, t) => { field(id).value = t; doc.activeElement = field(id); page.fire('#' + id, 'input'); await page.settle(400); };
+    await key('su-new-client', 'ACME'); await key('su-new-title', 'FILM');
+    const was = su(page).projectName; doc.activeElement = field(at);   // the panel is hidden with the cursor there, and keeps it
+    if (how.startsWith('closed')) page.fire('#su-close', 'click'); else page.events.onCardGone(SND.path);
+    if (!how.startsWith('both')) await page.settle(1500);
+    page.events.onCardInserted(CAM); await page.settle(300);
+    ok(was === '2026-12-22_ACME_FILM' && su(page).card.path === CAM.path && field('su-new-client').value === '' && field('su-new-title').value === '' && isNew(page), how + ', the cursor in ' + (at === 'su-new-client' ? 'Client' : 'Project') + ': both fields are empty, "' + reason(page) + '"');
+    await key('su-new-title', 'NIGHT');
+    ok(su(page).projectName === '' && su(page).newClient === '' && page.el('su-go').disabled && reason(page) === 'Enter the client.', 'Project typed alone: no name, "' + reason(page) + '"');
+    await key('su-new-client', 'NIKE'); page.get('renderSetup')();
+    ok(su(page).projectName === '2026-12-22_NIKE_NIGHT' && field('su-new-client').value === 'NIKE' && field('su-new-title').value === 'NIGHT', 'what is typed now stays');
+  }
+  {
+    // Typed while the new card is still read: that is for the new card.
+    const gate = held(), page = await withSetup({ pick: false, api: { projectState: async () => NEW, cardDays: async () => { await gate.p; return CARD_DAYS; } } });
+    type(page, 'ACME'); page.ctx.document.activeElement = page.el('su-new-client'); gate.release(); await page.settle(400);
+    ok(su(page).projectName === '2026-12-22_ACME' && page.el('su-new-client').value === 'ACME', 'typed while the card is read: it stays');
+  }
+
+  console.log('\n7f, V2: a project menu that is open when the list comes');
+  {
+    const rows = (page) => page.el('su-project-list').children, names = (page) => rows(page).map(li => li.children[0].textContent).join();
+    const chosen = (page) => rows(page).filter(li => li.attrs['aria-selected'] === 'true').map(li => li.children[0].textContent).join();
+    const open = (page) => page.get('openDD') === page.el('su-project-list') && page.el('su-project-list').hidden === false;
+    for (const auto of [false, true]) {
+      const gate = held(); let list = [{ name: 'NIGHT_MARKET' }, { name: 'OTHER' }];
+      const page = await withSetup({ card: CAM, pick: false, api: { offloadPrefsLoad: prefsAnswer({ autoStart: auto }), projectsList: async () => { await gate.p; return list; } } });
+      page.fire('#su-project-btn', 'click'); const before = names(page);
+      gate.release(); await page.settle(50);
+      ok(before === 'New project' && open(page) && names(page) === 'New project,NIGHT_MARKET,OTHER' && chosen(page) === (auto ? 'NIGHT_MARKET' : 'New project'), 'auto-start ' + (auto ? 'on' : 'off') + ', opened before the list has answered: then the projects are in it, "' + chosen(page) + '" is the chosen one');
+      const had = rows(page).slice(), again = async () => { const n = page.calledWith('projectsList').length; page.events.onVolumesChanged(); await page.settle(100); return page.calledWith('projectsList').length > n; };
+      const read = await again(); list = list.slice().reverse(); const turned = await again();
+      ok(read && turned && open(page) && rows(page).length === 3 && rows(page).every((li, i) => li === had[i]), 'the same names again, in another order too: the same rows');
+      list = [{ name: 'THIRD' }].concat(list); await again();
+      ok(open(page) && names(page) === 'New project,THIRD,OTHER,NIGHT_MARKET', 'a drive comes with one more: it is in the menu');
+      rows(page)[1].listeners.click[0]({ stopPropagation() {} }); await page.settle(50);
+      ok(!open(page) && su(page).projectName === 'THIRD' && su(page).projectMode === 'existing' && page.el('su-project-text').textContent === 'THIRD', 'a pick works');
+      const closed = rows(page).slice(); list = [{ name: 'OTHER' }]; await again();
+      ok(!open(page) && rows(page).every((li, i) => li === closed[i]) && su(page).projectName === 'THIRD', 'a menu that is closed is left alone, and the pick stays');
+    }
+  }
+
+  console.log('\n7f, V4: the answer of a project that is not the chosen one, and New project picked by hand');
+  {
+    const gate = held();
+    const page = await withSetup({ card: CAM, pick: false, api: { projectsList: async () => [{ name: 'NIGHT_MARKET' }, { name: 'OTHER' }], projectState: async (n) => { if (n === 'OTHER') await gate.p; return Object.assign({}, PROJECT, { byLetter: { A: n === 'OTHER' ? 20 : 4 }, cameras: { 'Sony FX3': 'A' } }); } } });
+    pickProject(page, 'OTHER'); await page.settle(20); pickProject(page, 'NIGHT_MARKET'); await page.settle(50);
+    const was = page.el('su-roll').textContent; gate.release(); await page.settle(100);
+    ok(was === 'A005' && page.el('su-roll').textContent === 'A005' && su(page).projectName === 'NIGHT_MARKET' && !page.el('su-go').disabled, 'OTHER picked, NIGHT_MARKET picked, OTHER answers late: ' + page.el('su-roll').textContent + ' of NIGHT_MARKET stays');
+  }
+  {
+    const page = await withSetup({ card: CAM, pick: false, api: { offloadPrefsLoad: prefsAnswer({ autoStart: true }) } }), was = su(page).projectName;
+    pickProject(page, 'New project'); await page.settle(50); const n = page.calledWith('projectsList').length;
+    page.events.onVolumesChanged(); await page.settle(100);
+    ok(was === 'NIGHT_MARKET' && page.calledWith('projectsList').length > n && isNew(page), 'auto-start on, New project picked, then a mount event: still New project');
+  }
+
   console.log('\nM5: ticks set by hand belong to their date');
   {
     const WITH21 = { '2026-12-21': { media: 2, ingested: 2 } };

@@ -918,6 +918,9 @@ console.log('\nreview 9, 11, 13: eject on the result of several rolls, one file,
   const css = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'popover.css'), 'utf8');
   const foot = (css.match(/#scr-setup \.actions\{[^}]*\}/) || [''])[0];
   ok(/margin-left:calc\(-1 \* var\(--edge\)\)/.test(foot) && /margin-right:calc\(-1 \* var\(--edge\)\)/.test(foot) && /padding-left:var\(--edge\)/.test(foot) && /padding-right:var\(--edge\)/.test(foot) && /--edge:\s*24px/.test(css) && /\.screen\{[^}]*padding:var\(--edge\)/.test(css), 'the setup\'s footer reaches the window\'s edges (the screen\'s padding, taken back and put in again)');
+  // A rule with :not() counts for more than the one for the chosen date, so it has to leave that date out.
+  const out = [...css.matchAll(/^(\.cal-grid button\.out[^{]*)\{[^}]*color:/gm)].map(m => m[1]);
+  ok(out.length === 1 && out[0].includes(':not([aria-selected="true"])'), 'the calendar: a chosen date in a neighbouring month keeps the colour of a chosen date (7f, V5)');
   const lead = L('summarizeRun')(rolls, { 0: [g({ skippedFiles: 0 })], 1: [g({ skippedFiles: 0 })], 2: [g({ skippedFiles: 0 })] }, su, PREFS).lead;
   ok(/^3 rolls on 3 recording dates, /.test(lead), 'the lead counts recording dates: "' + lead + '"');
 }

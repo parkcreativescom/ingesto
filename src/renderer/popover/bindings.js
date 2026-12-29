@@ -18,6 +18,10 @@ const today = () => window.OffloadShared.dayOf(Date.now(), P.prefs ? P.prefs.rol
 let openDD = null, openDDBtn = null;
 function openDropdown(list, items, onPick) {
   closeDropdown();
+  fillDropdown(list, items, onPick);
+  openPopup(list, list.parentElement.querySelector('.dd-btn'));
+}
+function fillDropdown(list, items, onPick) {
   list.textContent = '';
   for (const it of items) {
     const li = el('li', null, null);
@@ -28,7 +32,6 @@ function openDropdown(list, items, onPick) {
     li.addEventListener('click', (e) => { e.stopPropagation(); closeDropdown(); onPick(it.value); });
     list.appendChild(li);
   }
-  openPopup(list, list.parentElement.querySelector('.dd-btn'));
 }
 // Shows a list or the calendar under its button and holds the panel open.
 function openPopup(pop, btn) {
@@ -64,6 +67,9 @@ async function openSetup(card, auto) {
   show('su-space', false);
   P.su = newSetup(card);
   const su = P.su;
+  // Emptied here: renderSetup leaves the field with the cursor alone, and a hidden panel
+  // keeps its cursor, so the client of the card before would stand in this setup.
+  for (const id of ['su-new-client', 'su-new-title']) $(id).value = '';
   // A new project always has a date: today until the card is read.
   su.newDate = su.today = today();
   // The kind is known from the card alone, so that a press on the other one counts.
@@ -91,12 +97,14 @@ async function readProjects(su) {
   try { list = (await API.projectsList()) || []; } catch (_) {}
   // A read that began later answers for the drives as they are now.
   if (mine !== listReads) return false;
+  const old = P.projects, changed = list.length !== old.length || list.some(p => !old.some(q => q.name === p.name));
   P.projects = list;
-  if (!P.prefs.autoStart) return false;
-  if (P.su !== su || su.projectTouched || su.projectMode === 'existing' || (P.run && P.run.setup === su)) return false;
+  const free = P.prefs.autoStart && P.su === su && !su.projectTouched && su.projectMode !== 'existing' && !(P.run && P.run.setup === su);
   // Whatever its spelling: the two choices can hold it in capitals or not.
-  const last = list.find(p => p.name === P.prefs.lastProject) || list.find(p => sameFolder(p.name, P.prefs.lastProject));
+  const last = free && (list.find(p => p.name === P.prefs.lastProject) || list.find(p => sameFolder(p.name, P.prefs.lastProject)));
   if (last) { su.projectMode = 'existing'; su.projectName = last.name; su.projectExists = true; }
+  // The menu is open: other names, other rows. With the same names no row goes from under a press.
+  if (changed && openDD === $('su-project-list')) { fillDropdown(openDD, ...projectMenu(P.su)); openPopup(openDD, openDDBtn); }
   return !!last;
 }
 
@@ -291,19 +299,22 @@ function checkCollision() {
 // The room question was about what was ticked before.
 function edited() { P.su.rev++; P.su.refused = ''; stopCountdown(); show('su-space', false); renderSetup(); checkCollision(); }
 
-bind('#su-project-btn', 'click', (e) => {
-  e.stopPropagation();
-  const su = P.su;
-  if (openDD === $('su-project-list')) { closeDropdown(); return; }
+// The rows of the project menu, and what a pick does.
+function projectMenu(su) {
   const items = [{ label: 'New project', value: '', selected: su.projectMode === 'new' }]
     .concat(P.projects.map(p => ({ label: p.name, value: p.name, selected: su.projectMode === 'existing' && su.projectName === p.name })));
-  openDropdown($('su-project-list'), items, (v) => {
+  return [items, (v) => {
     stopCountdown();
     su.projectTouched = true; su.refused = '';
     if (!v) { su.projectMode = 'new'; su.projectName = newProjectName(su.newDate, su.newClient, su.newTitle); }
     else { su.projectMode = 'existing'; su.projectName = v; }
     loadProject(true);
-  });
+  }];
+}
+bind('#su-project-btn', 'click', (e) => {
+  e.stopPropagation();
+  if (openDD === $('su-project-list')) { closeDropdown(); return; }
+  openDropdown($('su-project-list'), ...projectMenu(P.su));
 });
 let nameTimer = null;
 // The three parts of a new project's name. The folder name follows each key.

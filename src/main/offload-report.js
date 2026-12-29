@@ -92,8 +92,8 @@ function page(title, body, fontUrl) {
 :root{--blue:#1F3F66;--sand:#E4D9C6;--tint:#F2ECE2;--ink:#1E2329;--ink2:#4E5F73;--night:#14181D;
 --paper:#FBFAF7;--ok:#1B6B45;--ok-f:#8FD6A8;--bad:#B3321D;--warn:#7A5C0E;--bad-f:#E5533D;--warn-f:#E3B23C;
 --disp:'Bebas Neue','Oswald',Impact,'Arial Narrow',sans-serif;--text:'Helvetica Neue',Arial,system-ui,sans-serif;--mono:ui-monospace,Menlo,monospace;
---t1:9pt;--t2:10pt;--t3:12pt;--t4:16pt;--t5:44pt;--s1:4pt;--s2:8pt;--s3:12pt;--s4:18pt;--s5:28pt;}
-@page{size:A4;margin:1in;}
+--t1:9pt;--t2:10pt;--t3:12pt;--t4:16pt;--t5:44pt;--s1:4pt;--s2:8pt;--s3:12pt;--s4:18pt;}
+@page{size:A4;margin:1in;background:#FBFAF7;}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:var(--text);font-size:var(--t2);line-height:1.45;color:var(--ink);background:var(--paper);-webkit-print-color-adjust:exact;print-color-adjust:exact;}
 .sheet{max-width:7.27in;margin:0 auto;}
@@ -108,8 +108,8 @@ td .ok,td .bad,td .warn,td.ok,td.bad,td.warn{font-weight:700;}
 .verdict.ok,.verdict.warn,.verdict.bad{border-color:transparent;}.verdict.ok{background:var(--ok-f);color:var(--night);}.verdict.bad{background:var(--bad-f);color:var(--night);}.verdict.warn{background:var(--warn-f);color:var(--night);}
 /* What is not a filled block keeps the left edge of the text in one. */
 .sheet>dl,.sheet>h2,.sheet>table,.sheet>p,.sheet>footer{margin-left:var(--s4);margin-right:var(--s4);}
-h2{font-family:var(--disp);font-weight:400;font-size:var(--t4);line-height:1.1;letter-spacing:.02em;color:var(--blue);margin-top:var(--s5);margin-bottom:var(--s2);break-after:avoid;}
-dl{display:grid;grid-template-columns:1.5in 1fr;gap:var(--s1) var(--s3);margin-top:var(--s4);}
+h2{font-family:var(--disp);font-weight:400;font-size:var(--t4);line-height:1.1;letter-spacing:.02em;color:var(--blue);margin-top:var(--s4);margin-bottom:var(--s2);break-after:avoid;}
+dl{display:grid;grid-template-columns:1.5in 1fr;gap:var(--s1) var(--s3);margin-top:var(--s3);}
 dt{color:var(--ink2);}
 dd{overflow-wrap:anywhere;font-variant-numeric:tabular-nums;}
 table{width:calc(100% - 2 * var(--s4));border-collapse:collapse;font-size:var(--t1);}
@@ -121,7 +121,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;}
 .note{margin-top:var(--s3);padding:var(--s3) var(--s4);background:var(--tint);color:var(--ink);break-inside:avoid;}
 .note.bad{background:var(--bad-f);color:var(--night);}
 .note.warn{background:var(--warn-f);color:var(--night);}
-footer{margin-top:var(--s5);padding-top:var(--s2);border-top:.75pt solid var(--sand);color:var(--ink2);font-size:var(--t1);}
+footer{margin-top:var(--s4);padding-top:var(--s2);border-top:.75pt solid var(--sand);color:var(--ink2);font-size:var(--t1);}
 tr{break-inside:avoid;}
 </style></head><body><div class="sheet">${body}</div></body></html>`;
 }

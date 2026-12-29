@@ -64,13 +64,17 @@ function buildMenu() {
   ]);
 }
 
+// The panel's ground (--bg in popover.css), seen until the page is drawn and while the
+// window grows. It follows the Mac between light and dark.
+function ground() { return nativeTheme && nativeTheme.shouldUseDarkColors ? '#0E0F13' : '#FBFAF7'; }
+if (nativeTheme && nativeTheme.on) nativeTheme.on('updated', () => { const p = popover(); if (p) p.setBackgroundColor(ground()); });
+
 function createPopover() {
   win = new BrowserWindow({
     width: WIDTH, height: contentHeight, show: false, frame: false,
     resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
     skipTaskbar: true, alwaysOnTop: true, transparent: false,
-    // The panel's ground (--bg in popover.css), seen until the page is drawn.
-    backgroundColor: nativeTheme && nativeTheme.shouldUseDarkColors ? '#0E0F13' : '#FBFAF7',
+    backgroundColor: ground(),
     webPreferences: { preload: opts.preload || path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   // Over full-screen apps too. skipTransformProcessType: the Dock icon is

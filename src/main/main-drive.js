@@ -114,6 +114,8 @@ async function folderState(folder, ask, D) {
     return out;
   }
   out.state = await inFolder();
+  // The folder is not there because a card for sure has the drive's name: the drive is away.
+  if (out.state === 'nofolder' && v.v && D.isCard && D.isCard(at) === 'card') { out.state = 'away'; await beside(await ask('stat', '/')); out.byCard = !!out.as; }
   return out;
 }
 

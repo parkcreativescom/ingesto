@@ -635,14 +635,18 @@ async function real() {
     }
     // 7d, T2: a camera card has the name of the drive, and the drive is beside it.
     put('TOP', dcim); put('TOP 1', (p) => H.card(p, { 'DCIM/100GOPRO/GX010001.MP4': 500, 'OTHER/x.txt': 5 })); fixed.clear(); fixed.add('TOP 1'); silent.clear();
-    await call('offload-prefs-save', { projectsRoot: TOP, projectsRoot2: NEXT }); await sized({ TOP: { totalSize: 128e9 }, 'TOP 1': { totalSize: 1e12 }, NEXT: { totalSize: 4e12 } });
-    {
+    // And 7f, V3: the setting is a folder on the drive.
+    for (const root of [TOP, path.join(TOP, 'FOOTAGE')]) {
+      await call('offload-prefs-save', { projectsRoot: root, projectsRoot2: NEXT }); await sized({ TOP: { totalSize: 128e9 }, 'TOP 1': { totalSize: 1e12 }, NEXT: { totalSize: 4e12 } });
       const was = tree(VOL); page = await load(); await ready(page); await name(page); const off = page.el('su-go').disabled, said = reason(page);
-      page.fire('#su-go', 'click'); await new Promise(r => setTimeout(r, 80)); const no = [await call('project-ensure', 'ACME', card, NEXT), await call('project-ensure', 'ACME', card, TOP)];
-      ok(off && said === 'TOP is connected as TOP 1, because a card has its name. Eject both, then plug in the drive first.' && no.every(x => !x.ok) && !page.calledWith('startCopy').length && tree(VOL) === was, 'a card has the drive\'s name, the drive is "TOP 1": no copy, nothing made on any of the three, "' + said + '"');
+      page.fire('#su-go', 'click'); await new Promise(r => setTimeout(r, 80)); const no = [await call('project-ensure', 'ACME', card, NEXT), await call('project-ensure', 'ACME', card, root)];
+      ok(off && said === 'TOP is connected as TOP 1, because a card has its name. Eject both, then plug in the drive first.' && no.every(x => !x.ok) && !page.calledWith('startCopy').length && tree(VOL) === was, (root === TOP ? '' : 'a folder on the drive is the setting, ') + 'a card has the drive\'s name, the drive is "TOP 1": no copy, nothing made on any of the three, "' + said + '"');
       page.fire('#su-close', 'click');
     }
     silent.clear(); mounted.delete('TOP 1'); fs.rmSync(path.join(VOL, 'TOP 1'), { recursive: true });
+    // The same card without the drive: the drive is away.
+    await sized({ TOP: { totalSize: 128e9 }, NEXT: { totalSize: 4e12 } }); page = await load(); await ready(page); await name(page);
+    ok(dest(page, 0)[0] === 'Main, second choice' && dest(page, 0)[1].startsWith(NEXT) && !page.el('su-go').disabled && reason(page) === '', 'and the drive not plugged in: the second choice'); page.fire('#su-close', 'click');
     put('TOP', (p) => { rollDir(p); dcim(p); fs.mkdirSync(path.join(p, 'FOOTAGE')); }); put('NEXT', dcim); fixed.add('TOP'); await call('offload-prefs-save', { projectsRoot: path.join(TOP, 'FOOTAGE'), projectsRoot2: '' });
     await sized({ TOP: { totalSize: 4e12 }, NEXT: { totalSize: 128e9 } }); const big = await listed(); await sized({ TOP: { totalSize: 1e12 }, NEXT: { totalSize: 128e9 } });
     ok(big === 'CARD,NEXT' && await listed() === big, 'the projects folder on a drive with camera material, 4 TB or 1 TB and Fixed: not listed; a camera card is (' + big + ')');

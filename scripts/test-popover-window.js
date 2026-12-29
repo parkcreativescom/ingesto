@@ -23,10 +23,11 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
   const realStart = cw.start; let watch = null;
   cw.start = (o) => { watch = o; return realStart(o); };
   const asked = [];   // the questions main asked
+  const theme = { shouldUseDarkColors: false, on(ev, fn) { if (ev === 'updated') this.change = fn; } };
   // The eject without a card: what would go to diskutil.
   const Fin = require(path.join(H.ROOT, 'src', 'main', 'offload-finish')), register = Fin.register, ejects = [];
   Fin.register = (ipc, ctx) => register(ipc, Object.assign({}, ctx, { deps: { mounted: async () => true, cardPrint: async () => 'p', eject: async (p) => { ejects.push(p); return { ok: true }; } } }));
-  const { call, handlers, made, sent } = H.loadMain({ ready: true, dialog: { showMessageBox: async (_, o) => { asked.push(o); return { response: 1 }; } } });
+  const { call, handlers, made, sent } = H.loadMain({ ready: true, nativeTheme: theme, dialog: { showMessageBox: async (_, o) => { asked.push(o); return { response: 1 }; } } });
   // whenReady resolves on the next turn of the event loop.
   await new Promise(r => setTimeout(r, 20));
   const { ctl } = require(path.join(H.ROOT, 'src', 'main', 'run-control'));
@@ -44,6 +45,17 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
     ok(panels[0] && /popover\.html$/.test(panels[0].file), 'and loads popover.html');
     ok(panels[0] && panels[0].opts.skipTaskbar && panels[0].opts.alwaysOnTop && panels[0].opts.webPreferences.contextIsolation === true
        && panels[0].opts.webPreferences.nodeIntegration === false, 'frameless, on top, isolated like the full window');
+  }
+
+  console.log('\n7f, V5: the window\'s ground follows the Mac');
+  {
+    const p = made.windows.find(isPanel), css = require('fs').readFileSync(path.join(H.ROOT, 'src', 'renderer', 'popover', 'popover.css'), 'utf8'), got = [p.opts.backgroundColor];
+    p.setBackgroundColor = (c) => got.push(c);
+    for (const dark of [true, false]) { theme.shouldUseDarkColors = dark; if (theme.change) theme.change(); }
+    const bg = [...css.matchAll(/--bg:\s*(#[0-9A-Fa-f]{6})/g)].map(m => m[1].toUpperCase()), light = bg[0], dark = bg[1];
+    ok(light && dark && got.join() === [light, dark, light].join(), 'light at the start, then dark, then light: ' + got.join(', ') + ', as --bg in popover.css');
+    p.destroyed = true; let threw = false; try { theme.change(); } catch (_) { threw = true; } p.destroyed = false;
+    ok(!threw && got.length === 3, 'a window that is gone is left alone');
   }
 
   console.log('\nthe panel\'s IPC');

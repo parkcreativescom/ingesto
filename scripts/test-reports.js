@@ -188,6 +188,10 @@ console.log('\nsecond roll: copy only what is new, the Day report');
     ok(rep({}) === 'ok' && rep({ partial: true }) === 'warn' && rep({ partialDays: ['2026-12-06'] }) === 'warn', 'a verdict with media left on the card does not look like one that is safe to format');
     ok(rep({ partial: true, split: { rolls: [{ day: '2026-12-06', roll: 'A001' }, { day: '2026-12-07', roll: 'A002' }], leftOnCard: [] } }) === 'ok' && rep({ split: { rolls: [{ day: '2026-12-06', roll: 'A001' }], leftOnCard: ['2026-12-07'] } }) === 'warn', 'every date in a roll: verified; one left: not');
   }
+  for (const [what, doc] of [['roll', html], ['Day', day]]) {
+    const paper = (/--paper:(#[0-9A-Fa-f]{6})/.exec(doc) || [])[1], sheet = (/@page\{([^}]*)\}/.exec(doc) || [])[1] || '';
+    ok(!!paper && sheet.split(';').includes('background:' + paper), 'the ' + what + ' report\'s sheet has the paper colour to its edge, margins too (7f, V5)');
+  }
   ok(day.includes('<dt>Rolls</dt><dd>2</dd>') && day.includes('PARTIAL'), 'with the count and the PARTIAL roll marked');
   ok(fs.readFileSync(path.join(repb, DAYF + '_report.html'), 'utf8') === day, 'the same Day report on the backup');
   ok(UR.readExisting(main).records.map(x => x.n).join() === 'A001,A002', 'INGESTO_report.html holds both rolls');
