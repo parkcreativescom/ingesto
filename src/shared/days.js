@@ -34,7 +34,7 @@ const VIDEO_EXT = new Set(['mxf', 'mp4', 'mov', 'braw', 'crm', 'mts', 'm2ts', 'a
 // Video that clips.js counts in its own way or not at all: lrv and lrf are a camera's small
 // copies of its clips, and in VIDEO_EXT each would count as a clip.
 const RAW_VIDEO_EXT = ['r3d', 'ari', 'arx', 'dng', 'nev', 'mdt', 'lrv', 'lrf', 'zraw'];
-const STILL_EXT = ['jpg', 'jpeg', 'heic', 'hif', 'arw', 'cr2', 'cr3', 'nef', 'raf', 'rw2', 'orf', 'dng',
+const STILL_EXT = ['jpg', 'jpeg', 'heic', 'heif', 'hif', 'arw', 'cr2', 'cr3', 'nef', 'raf', 'rw2', 'orf', 'dng',
   'nrw', 'crw', 'pef', 'srw', '3fr', 'fff', 'iiq', 'x3f', 'ori', 'rwl', 'gpr', 'mrw', 'erf', 'dcr', 'kdc', 'mef', 'mos', 'srf', 'sr2'];
 // m4a and flac: phones and some recorders (bp 2026-12-24). w64 and rf64: long takes. A sound
 // ending has to be in this list: recorder-detect.js takes any other media for picture or video.

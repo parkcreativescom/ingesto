@@ -245,10 +245,10 @@ async function main() {
   console.log('\nthe media endings, and a camera\'s small copies follow the ticked dates');
   {
     const { isMediaFile } = require('../src/shared/days');
-    const added = ['nrw', 'crw', 'pef', 'srw', '3fr', 'fff', 'iiq', 'x3f', 'ori', 'rwl', 'gpr', 'mrw', 'erf', 'dcr', 'kdc', 'mef', 'mos', 'srf', 'sr2',
+    const added = ['nrw', 'crw', 'pef', 'srw', '3fr', 'fff', 'iiq', 'x3f', 'ori', 'rwl', 'gpr', 'mrw', 'erf', 'dcr', 'kdc', 'mef', 'mos', 'srf', 'sr2', 'heif',
       'nev', 'mdt', 'lrv', 'lrf', 'zraw', 'w64', 'rf64'];
     const not = added.filter(x => !isMediaFile('CLIPS/A001.' + x) || !isMediaFile('A001.' + x.toUpperCase()));
-    ok(added.length === 26 && not.length === 0, 'all 26 endings added for the damage check are media' + (not.length ? ', but not: ' + not.join(' ') : ''));
+    ok(added.length === 27 && not.length === 0, 'all 27 endings added for the damage check are media' + (not.length ? ', but not: ' + not.join(' ') : ''));
     ok(!['A001.XML', 'A001.THM', 'A001.SRT', 'A001.RMD'].some(isMediaFile), 'XML, THM, SRT and RMD are still not');
 
     const files = { 'DCIM/A.XML': '<x/>' }, small = ['GX010001.LRV', 'DJI_0001.LRF', 'A001C001.MDT', 'IMG_0001.PEF'];
