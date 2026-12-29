@@ -188,6 +188,15 @@ console.log('\nsecond roll: copy only what is new, the Day report');
     ok(rep({}) === 'ok' && rep({ partial: true }) === 'warn' && rep({ partialDays: ['2026-12-06'] }) === 'warn', 'a verdict with media left on the card does not look like one that is safe to format');
     ok(rep({ partial: true, split: { rolls: [{ day: '2026-12-06', roll: 'A001' }, { day: '2026-12-07', roll: 'A002' }], leftOnCard: [] } }) === 'ok' && rep({ split: { rolls: [{ day: '2026-12-06', roll: 'A001' }], leftOnCard: ['2026-12-07'] } }) === 'warn', 'every date in a roll: verified; one left: not');
   }
+  {
+    const where = '/Volumes/RAID/A & B <x>/20261222_Day04/Camera_Media/A_CAM/A003';
+    const doc = RP.rollReportHtml({ project: 'P', roll: 'A003', results: [{ success: true, destPath: where }], destinations: [{ role: 'Main' }], verdict: { kind: 'verified', title: 'Verified' } });
+    const cell = (/<td>Main<\/td><td class="mono">([\s\S]*?)<\/td>/.exec(doc) || [])[1] || '';
+    const parts = [...cell.matchAll(/<span class="part">([^<]*)<\/span>/g)].map(m => m[1]);
+    ok(parts[parts.length - 1] === 'A003' && parts.includes('20261222_Day04/') && parts.includes('A &amp; B &lt;x&gt;/'), 'the folder of a copy: every folder and the roll in one piece, escaped: ' + parts.join(' '));
+    ok(cell.replace(/<[^>]*>/g, '') === where.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'), 'and nothing between the pieces: the text is the path as it is');
+    ok(/\.mono \.part\{[^}]*display:inline-block;max-width:100%/.test(doc), 'a piece breaks only when it is longer than the line');
+  }
   for (const [what, doc] of [['roll', html], ['Day', day]]) {
     const paper = (/--paper:(#[0-9A-Fa-f]{6})/.exec(doc) || [])[1], sheet = (/@page\{([^}]*)\}/.exec(doc) || [])[1] || '';
     ok(!!paper && sheet.split(';').includes('background:' + paper), 'the ' + what + ' report\'s sheet has the paper colour to its edge, margins too (7f, V5)');

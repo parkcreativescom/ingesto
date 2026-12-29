@@ -118,6 +118,7 @@ td{border-bottom:.75pt solid var(--sand);padding:var(--s1) var(--s2) var(--s1) 0
 th:last-child,td:last-child{padding-right:0;}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;}
 .mono{font-family:var(--mono);font-size:var(--t1);overflow-wrap:anywhere;}
+.mono .part{display:inline-block;max-width:100%;vertical-align:top;}
 .note{margin-top:var(--s3);padding:var(--s3) var(--s4);background:var(--tint);color:var(--ink);break-inside:avoid;}
 .note.bad{background:var(--bad-f);color:var(--night);}
 .note.warn{background:var(--warn-f);color:var(--night);}
@@ -125,6 +126,10 @@ footer{margin-top:var(--s4);padding-top:var(--s2);border-top:.75pt solid var(--s
 tr{break-inside:avoid;}
 </style></head><body><div class="sheet">${body}</div></body></html>`;
 }
+
+// A path that breaks between its folders and never inside a name, unless one is longer than
+// the line (as addPath in the panel): a roll name cut in two ("A0" and "03") reads as another one.
+function pathParts(p) { return (String(p || '').match(/[^/]*\/|[^/]+$/g) || []).map(x => `<span class="part">${h(x)}</span>`).join(''); }
 
 // What one destination ended as. 'Verified' needs the run's own word that it
 // read the copies back, never the verdict alone.
@@ -155,7 +160,7 @@ function rollReportHtml(d) {
     const dest = (d.destinations || [])[i] || {};
     const state = destState(r, d, i);
     const sc = state === 'Verified' ? 'ok' : state.startsWith('Copied') ? 'warn' : 'bad';
-    return `<tr><td>${h(dest.role || (i ? 'Backup' : 'Main'))}</td><td class="mono">${h(r.destPath || dest.path || '')}</td><td class="${sc}">${h(state)}${r.errors ? ' (' + r.errors + ' errors)' : ''}</td></tr>`;
+    return `<tr><td>${h(dest.role || (i ? 'Backup' : 'Main'))}</td><td class="mono">${pathParts(r.destPath || dest.path)}</td><td class="${sc}">${h(state)}${r.errors ? ' (' + r.errors + ' errors)' : ''}</td></tr>`;
   }).join('');
   const fails = R.flatMap((r, i) => (r.errorList || []).map(e => ({ dest: ((d.destinations || [])[i] || {}).role || '', file: e.file || '', error: e.error || '' })));
   const notes = [];
