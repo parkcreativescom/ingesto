@@ -11,8 +11,9 @@
 //   displayDay('YYYY-MM-DD') -> 'Sat 6 Dec 2026'
 //   isMediaFile(name) -> true for picture, video and sound files
 //   VIDEO_EXT          the clip extensions clips.js counts (one list, here)
-//   MEDIA_EXT          what the day filter applies to; everything else on a
-//                      card (XML, index files, BDMV) is copied whatever the date
+//   MEDIA_EXT          what the day filter applies to, a camera's small copies of
+//                      its clips (LRV, LRF) included; everything else on a card
+//                      (XML, index files, BDMV) is copied whatever the date
 //   AUDIO_EXT          the sound files among them (recorders, phones)
 //   folderDays(entries) -> Map(folder rel -> Set of days)   entries:
 //                      [{ rel, media, day }]; every folder ('' is the card's
@@ -30,10 +31,14 @@
 'use strict';
 
 const VIDEO_EXT = new Set(['mxf', 'mp4', 'mov', 'braw', 'crm', 'mts', 'm2ts', 'avi', 'mkv', 'm4v', 'mpg', 'insv', '360']);
-const RAW_VIDEO_EXT = ['r3d', 'ari', 'arx', 'dng'];
-const STILL_EXT = ['jpg', 'jpeg', 'heic', 'hif', 'arw', 'cr2', 'cr3', 'nef', 'raf', 'rw2', 'orf', 'dng'];
-// m4a and flac: phones and some recorders (bp 2026-12-24).
-const AUDIO_EXT = new Set(['wav', 'bwf', 'mp3', 'aif', 'aiff', 'm4a', 'flac']);
+// Video that clips.js counts in its own way or not at all: lrv and lrf are a camera's small
+// copies of its clips, and in VIDEO_EXT each would count as a clip.
+const RAW_VIDEO_EXT = ['r3d', 'ari', 'arx', 'dng', 'nev', 'mdt', 'lrv', 'lrf', 'zraw'];
+const STILL_EXT = ['jpg', 'jpeg', 'heic', 'hif', 'arw', 'cr2', 'cr3', 'nef', 'raf', 'rw2', 'orf', 'dng',
+  'nrw', 'crw', 'pef', 'srw', '3fr', 'fff', 'iiq', 'x3f', 'ori', 'rwl', 'gpr', 'mrw', 'erf', 'dcr', 'kdc', 'mef', 'mos', 'srf', 'sr2'];
+// m4a and flac: phones and some recorders (bp 2026-12-24). w64 and rf64: long takes. A sound
+// ending has to be in this list: recorder-detect.js takes any other media for picture or video.
+const AUDIO_EXT = new Set(['wav', 'bwf', 'mp3', 'aif', 'aiff', 'm4a', 'flac', 'w64', 'rf64']);
 const MEDIA_EXT = new Set([...VIDEO_EXT, ...RAW_VIDEO_EXT, ...STILL_EXT, ...AUDIO_EXT]);
 
 const pad2 = n => String(n).padStart(2, '0');

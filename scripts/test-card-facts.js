@@ -81,6 +81,8 @@ const mediaPro = (kind, clips) => `<?xml version="1.0" encoding="UTF-8"?>
     ok(n(dng) === 1, 'CinemaDNG: a folder of frames is one clip');
     ok(n(['DCIM/100MEDIA/DJI_0001.DNG', 'DCIM/100MEDIA/DJI_0002.DNG', 'DCIM/100MEDIA/DJI_0001.JPG']) === null, 'a few DNG photographs are not a clip');
     ok(n(['DCIM/100MEDIA/DJI_0001.MP4', 'DCIM/100MEDIA/DJI_0001.LRF', 'DCIM/100MEDIA/DJI_0002.MOV', 'DCIM/100MEDIA/DJI_0002.SRT']) === 2, 'MP4 and MOV: one per file');
+    ok(n(['DCIM/100GOPRO/GX010012.MP4', 'DCIM/100GOPRO/GX010012.LRV']) === 1 && n(['DCIM/100MEDIA/DJI_0001.MP4', 'DCIM/100MEDIA/DJI_0001.LRF']) === 1,
+       'one MP4 and the camera\'s small copy of it (GoPro LRV, DJI LRF): one clip');
     ok(n(['STEREO/FOLDER01/ZOOM0001.WAV', 'notes.txt']) === null && n([]) === null && n(null) === null,
        'no video this version knows: no figure rather than a wrong one');
     ok(n(['XDROOT\\Clip\\A001C001.MXF', 'XDROOT\\Sub\\A001C001S03.MP4']) === 1, 'Windows paths count the same');

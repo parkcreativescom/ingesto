@@ -242,6 +242,30 @@ async function main() {
     ok(fs.statSync(path.join(roll, 'EMPTY')).isDirectory(), 'the empty folder is still created (no file filter)');
   }
 
+  console.log('\nthe media endings, and a camera\'s small copies follow the ticked dates');
+  {
+    const { isMediaFile } = require('../src/shared/days');
+    const added = ['nrw', 'crw', 'pef', 'srw', '3fr', 'fff', 'iiq', 'x3f', 'ori', 'rwl', 'gpr', 'mrw', 'erf', 'dcr', 'kdc', 'mef', 'mos', 'srf', 'sr2',
+      'nev', 'mdt', 'lrv', 'lrf', 'zraw', 'w64', 'rf64'];
+    const not = added.filter(x => !isMediaFile('CLIPS/A001.' + x) || !isMediaFile('A001.' + x.toUpperCase()));
+    ok(added.length === 26 && not.length === 0, 'all 26 endings added for the damage check are media' + (not.length ? ', but not: ' + not.join(' ') : ''));
+    ok(!['A001.XML', 'A001.THM', 'A001.SRT', 'A001.RMD'].some(isMediaFile), 'XML, THM, SRT and RMD are still not');
+
+    const files = { 'DCIM/A.XML': '<x/>' }, small = ['GX010001.LRV', 'DJI_0001.LRF', 'A001C001.MDT', 'IMG_0001.PEF'];
+    for (const d of ['1', '2']) for (const n of small) files['DCIM/DAY' + d + '/' + n] = 5000;
+    const card = H.card(H.fresh('card-small'), files);
+    for (const n of small) { fs.utimesSync(path.join(card, 'DCIM/DAY1', n), T_DAY1, T_DAY1); fs.utimesSync(path.join(card, 'DCIM/DAY2', n), T_DAY2, T_DAY2); }
+    const dst = H.fresh('dst-small');
+    const R = await call('start-copy', {
+      sources: [{ name: 'A001', path: card }],
+      destinations: [{ name: 'Main', path: dst }],
+      options: opts({ dayFilter: { days: [DAY1], rolloverHour: 4 }, offload: OFFLOAD }) });
+    const has = (rel) => fs.existsSync(path.join(dst, 'Day01', 'Camera_Media', 'A001', 'DCIM', rel));
+    ok(R[0].success === true && small.every(n => has('DAY1/' + n)) && has('A.XML'), 'LRV, LRF, MDT and a RAW photo of the ticked date are copied, and the XML');
+    const came = small.filter(n => has('DAY2/' + n));
+    ok(came.length === 0 && R[0].partial === true, 'those of the unticked date stay on the card' + (came.length ? ', but these were copied: ' + came.join(' ') : ''));
+  }
+
   console.log('\nthe top-level copyEmpty also counts when a file filter is on');
   {
     const card = makeCard('card5');
