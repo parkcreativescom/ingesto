@@ -27,11 +27,16 @@ function fillDropdown(list, items, onPick) {
     const li = el('li', null, null);
     li.setAttribute('role', 'option');
     li.setAttribute('aria-selected', String(!!it.selected));
+    li.dataset.value = String(it.value);
     li.appendChild(el('span', null, it.label));
     if (it.sub) li.appendChild(el('span', 'sub', it.sub));
     li.addEventListener('click', (e) => { e.stopPropagation(); closeDropdown(); onPick(it.value); });
     list.appendChild(li);
   }
+}
+// Moves the mark to the chosen item; the rows stay the elements they are.
+function markChosen(list, items) {
+  for (const li of list.children) li.setAttribute('aria-selected', String(items.some(it => it.selected && String(it.value) === li.dataset.value)));
 }
 // Shows a list or the calendar under its button and holds the panel open.
 function openPopup(pop, btn) {
@@ -103,8 +108,13 @@ async function readProjects(su) {
   // Whatever its spelling: the two choices can hold it in capitals or not.
   const last = free && (list.find(p => p.name === P.prefs.lastProject) || list.find(p => sameFolder(p.name, P.prefs.lastProject)));
   if (last) { su.projectMode = 'existing'; su.projectName = last.name; su.projectExists = true; }
-  // The menu is open: other names, other rows. With the same names no row goes from under a press.
-  if (changed && openDD === $('su-project-list')) { fillDropdown(openDD, ...projectMenu(P.su)); openPopup(openDD, openDDBtn); }
+  // The menu is open: other names, other rows. With the same names no row goes from under a
+  // press; only the mark moves when another project was proposed. By name: the order can differ.
+  if (openDD === $('su-project-list')) {
+    const menu = projectMenu(P.su);
+    if (changed) { fillDropdown(openDD, ...menu); openPopup(openDD, openDDBtn); }
+    else markChosen(openDD, menu[0]);
+  }
   return !!last;
 }
 

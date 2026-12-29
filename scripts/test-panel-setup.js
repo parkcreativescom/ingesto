@@ -233,6 +233,20 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     }
   }
 
+  {
+    // The second card: the names are known from the first one, so the list brings none that is
+    // new, and the project is proposed while the menu is open.
+    let gate = null;
+    const page = await withSetup({ card: CAM, pick: false, api: { offloadPrefsLoad: prefsAnswer({ autoStart: true }), projectsList: async () => { if (gate) await gate.p; return [{ name: 'OTHER' }, { name: 'NIGHT_MARKET' }]; } } });
+    const rows = () => page.el('su-project-list').children, chosen = () => rows().filter(li => li.attrs['aria-selected'] === 'true').map(li => li.children[0].textContent).join();
+    page.events.onCardGone(CAM.path); await page.settle(50);
+    gate = held(); page.events.onCardInserted(SND); await page.settle(50);
+    page.fire('#su-project-btn', 'click'); const had = rows().slice(), first = chosen();
+    gate.release(); await page.settle(50);
+    ok(had.length === 3 && first === 'New project' && su(page).projectName === 'NIGHT_MARKET' && page.get('openDD') === page.el('su-project-list'), 'a second card, the menu opened before the list has answered: "' + first + '" is marked, then NIGHT_MARKET is proposed');
+    ok(rows().length === 3 && rows().every((li, i) => li === had[i]) && chosen() === 'NIGHT_MARKET', 'the rows are the same elements, and the mark is on the proposed project (' + chosen() + ')');
+  }
+
   console.log('\n7f, V4: the answer of a project that is not the chosen one, and New project picked by hand');
   {
     const gate = held();
