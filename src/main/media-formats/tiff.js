@@ -17,6 +17,7 @@ const WIDTH = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4];   // bytes of one valu
 const MAX_TABLES = 100, MAX_ENTRIES = 1000, MAX_VALUES = 1000000;
 const STRIPS = [0x111, 0x117], TILES = [0x144, 0x145];
 const SONY_COMPRESSED = 32767;
+const SONY_A100 = 'DSLR-A100';     // its tag 0x14a leads to the picture data, not to a table
 
 function header(f, base) {
   const h = f.at(base, 8), order = h.toString('latin1', 0, 2);
@@ -55,7 +56,7 @@ function check(f, ext) {
   if (ext === 'iiq') return { what: '', end: false };
   const H = header(f, 0), missing = { what: 'end', end: true };
   if (!H) return missing;
-  const seen = new Set(), queue = [H.first];
+  const seen = new Set(), queue = [H.first], noSub = model(f, 0) === SONY_A100;
   let end = 0;
   while (queue.length && seen.size < MAX_TABLES) {
     const at = queue.shift();
@@ -65,7 +66,7 @@ function check(f, ext) {
     if (!t) return missing;
     const one = (tag) => { const v = t.tags.has(tag) ? values(f, H, t.tags.get(tag)) : null; return v && v.length ? v[0] : 0; };
     if (t.next) queue.push(t.next);
-    if (t.tags.has(0x14a)) { const sub = values(f, H, t.tags.get(0x14a)); if (!sub) return missing; queue.push(...sub); }
+    if (t.tags.has(0x14a) && !noSub) { const sub = values(f, H, t.tags.get(0x14a)); if (!sub) return missing; queue.push(...sub); }
     // The first bit of this tag marks a smaller picture of another one.
     if (one(0xfe) & 1) continue;
     for (const [a, z] of [STRIPS, TILES]) {

@@ -9,7 +9,8 @@
 //            trusted, no test.
 //   raf(f)   Fujifilm: place and length of the raw block stand in the header
 //   x3f(f)   Sigma: the last four bytes lead to the directory
-//   mxf(f)   the header can name the place of the last part, the footer
+//   mxf(f)   the header can name the place of the last part, the footer, and that says
+//            how much metadata and index follow it
 //   rafModel(f)  the camera, from the JPG inside a RAF
 'use strict';
 
@@ -73,23 +74,48 @@ function x3f(f) {
   return MISSING;
 }
 
-// Behind a part of an MXF: 16 bytes of name, the length in one byte or in several.
+// MXF (SMPTE 377). The head of a part: 16 bytes of name, its length in one byte or in
+// several, then its body with, from byte 24, 8 bytes each: the place of the last part,
+// how many bytes of metadata follow this head, and how many of index behind those.
+const PART = /^060e2b340205010.0d010201010[234]/, PART_LIST = /^060e2b340205010.0d0102010111/;
+const COUNTS_END = 48, MAX_PART_HEAD = 1024 * 1024;
+const nameAt = (f, at) => f.at(at, 16).toString('hex');
+// 8 bytes as a number; NaN when it is no place or length that a file can have.
+const long = (f, at) => { const b = f.at(at, 8), n = b.length === 8 ? Number(b.readBigUInt64BE(0)) : NaN; return Number.isSafeInteger(n) ? n : NaN; };
+// null: the file ends in front of the body. length NaN: none that the head of a part can have.
 function mxfPart(f, at) {
   const h = f.at(at, 25);
   if (h.length < 17) return null;
   const more = h[16] & 0x80 ? h[16] & 0x7f : 0;
-  if (more > 8 || h.length < 17 + more) return null;
-  return { body: at + 17 + more, length: more ? Number(BigInt('0x' + (h.toString('hex', 17, 17 + more)))) : h[16] };
+  if (h[16] === 0x80 || more > 8) return { body: 0, length: NaN };
+  if (h.length < 17 + more) return null;
+  const length = more ? Number(BigInt('0x' + h.toString('hex', 17, 17 + more))) : h[16];
+  return { body: at + 17 + more, length: length >= COUNTS_END && length <= MAX_PART_HEAD ? length : NaN };
+}
+// The list of the parts closes a file; its last four bytes are its own length.
+function endsWithList(f) {
+  const b = f.at(f.size - 4, 4), length = b.length === 4 ? b.readUInt32BE(0) : 0;
+  return length > 20 && length < f.size && PART_LIST.test(nameAt(f, f.size - length));
 }
 function mxf(f) {
   const head = mxfPart(f, 0);
-  if (!head) return f.size < 25 ? MISSING : NOT_SAID;
+  if (!head) return MISSING;
+  if (!head.length) return NOT_SAID;
   if (head.body + 32 > f.size) return MISSING;
-  const footer = Number(f.at(head.body + 24, 8).readBigUInt64BE(0));
+  const footer = long(f, head.body + 24);
   if (!footer) return NOT_SAID;
   if (footer + 17 > f.size) return MISSING;
-  const last = f.at(footer, 4).readUInt32BE(0) === 0x060e2b34 ? mxfPart(f, footer) : null;
-  return last ? against(f, last.body + last.length) : { what: '', end: true };
+  if (!PART.test(nameAt(f, footer))) return NOT_SAID;
+  const last = mxfPart(f, footer);
+  if (!last) return MISSING;
+  if (!last.length) return NOT_SAID;
+  if (last.body + last.length > f.size) return MISSING;
+  // Filling between them only makes the file longer: the sum is the least there must be.
+  const follows = long(f, last.body + 32) + long(f, last.body + 40);
+  if (last.body + last.length + follows <= f.size) return { what: '', end: true };
+  // No alarm on numbers that cannot be right: more than the whole clip in front of the
+  // last part, or a file that is closed by its list of parts.
+  return follows <= footer && !endsWithList(f) ? MISSING : NOT_SAID;
 }
 
 module.exports = { rw2, raf, rafModel, x3f, mxf };

@@ -20,9 +20,10 @@ const text = (b, o) => b.toString('latin1', o, o + 4);
 const STILL_ENDING = /^(cr3|heic|heif|hif)$/;
 const STILL_BRAND = /^(crx |hei[cxms]|hev[cxms]|mif[12]|msf1|avi[fs]|MiH[ABE]|MiPr)$/;
 const CODECS = Object.assign({}, ...[
-  ['H.264', 'avc1 avc3 ai1x ai5x aivx'], ['H.265', 'hvc1 hev1 dvh1 dvhe'], ['ProRes', 'apco apcs apcn apch ap4h ap4x'],
+  ['H.264', 'avc1 avc3 aivx'], ['H.265', 'hvc1 hev1 dvh1 dvhe'], ['ProRes', 'apco apcs apcn apch ap4h ap4x'],
   ['ProRes RAW', 'aprn aprh'], ['Canon RAW', 'CRAW'],
 ].map(([name, list]) => Object.fromEntries(list.split(' ').map(c => [c, name]))));
+const AVC_INTRA = /^ai[15][0-9a-z]$/;   // H.264 too: ai12, ai5q and so on
 
 // The boxes from place a to place e: [{ type, body, end, open }]. end can lie behind
 // the end of the file. open: the size 0, which means "to the end". Bytes that are no
@@ -79,7 +80,7 @@ function codecOf(f, tracks) {
     const mdia = down(f, t, 'mdia'), hdlr = down(f, mdia, 'hdlr');
     if (!hdlr || text(f.at(hdlr.body + 8, 4), 0) !== 'vide') continue;
     const stsd = down(f, mdia, 'minf', 'stbl', 'stsd'), code = stsd ? text(f.at(stsd.body + 12, 4), 0) : '';
-    if (/^[\x20-\x7e]{4}$/.test(code) && code.trim()) return CODECS[code] || code.trim();
+    if (/^[\x20-\x7e]{4}$/.test(code) && code.trim()) return AVC_INTRA.test(code) ? 'H.264' : CODECS[code] || code.trim();
   }
   return '';
 }
@@ -119,7 +120,8 @@ function check(f, ext) {
   const top = boxes(f, 0, f.size), all = (type) => top.filter(b => b.type === type), past = (b) => b.end > f.size;
   const brand = top.length && top[0].type === 'ftyp' ? text(f.at(top[0].body, 4), 0) : '';
   const media = all('mdat'), index = all('moov'), meta = all('meta')[0];
-  const still = STILL_ENDING.test(ext) || STILL_BRAND.test(brand) || (!!meta && !index.length);
+  // Canon gives its clips (CRM) the brand of its photos.
+  const still = ext !== 'crm' && (STILL_ENDING.test(ext) || STILL_BRAND.test(brand) || (!!meta && !index.length));
   const tracks = index.flatMap(b => inside(f, b, 'trak')), codec = codecOf(f, tracks);
   const say = (what, end) => ({ what, end, codec });
 

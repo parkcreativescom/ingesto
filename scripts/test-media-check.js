@@ -181,7 +181,7 @@ const KINDS = [
   ['JPG', M.makeJpg()], ['JPEG', M.makeJpg({ gray: true })], ['JPG', M.makeJpg({ progressive: true })], ['JPG', M.makeJpg({ mpf: true })], ['JPG', M.makeJpg({ small: true, restart: 3 })],
   ['MOV', M.makeMov()], ['MOV', M.makeMov({ indexFirst: true })], ['MOV', M.makeMov({ codec: 'apch' })], ['MOV', M.makeMov({ codec: 'aprn' })], ['MP4', M.makeMp4({ codec: 'hvc1' })],
   ['M4V', M.makeMp4()], ['M4A', M.makeMp4()], ['INSV', M.makeMp4()], ['360', M.makeMp4()], ['LRV', M.makeMp4()], ['LRF', M.makeMp4()],
-  ['CRM', M.makeMp4({ codec: 'CRAW' })], ['NEV', M.makeMp4()], ['BRAW', M.makeMov()], ['MXF', M.makeMxf()],
+  ['CRM', M.makeMp4({ codec: 'CRAW', brand: 'crx ' })], ['NEV', M.makeMp4()], ['BRAW', M.makeMov()], ['MXF', M.makeMxf()], ['MXF', M.makeMxf({ metadata: 700, index: 900 })],
   ['WAV', wav()], ['WAV', wav({ rf64: true })], ['BWF', wav()], ['RF64', wav({ rf64: true })],
 ];
 console.log('Every kind with an end: whole, cut, empty, without its beginning');
@@ -274,11 +274,36 @@ console.log('RAW photos');
   gives('A.DNG', M.cut(none, 0.6), 'noend', 'a RAW photo that names no picture data');
   const loop = M.makeTiffRaw(); loop.writeUInt32LE(8, 10 + 12 * loop.readUInt16LE(8));
   gives('A.CR2', loop, 'whole', 'tables that lead to each other in a circle');
+  // The Sony A100 names its picture data with the tag that other cameras use for a table.
+  const sony = (model) => { const b = M.makeTiffRaw({ sub: true, model }).fill(5, 512); b.writeUInt16LE(28, 512); b.writeUInt32LE(0x7ffffff0, 512 + 2 + 12 * 28); return b; };
+  gives('A.ARW', sony('DSLR-A100'), 'noend', 'an ARW of the Sony A100, whose picture data look like a table');
+  gives('A.ARW', sony('DSLR-A200'), 'damaged end', 'the same bytes from another camera: a table that leads out of the file');
+  gives('A.ARW', M.makeTiffRaw({ sub: true, model: 'DSLR-A200' }), 'whole', 'a whole ARW of another camera');
   const x = M.makeX3f();
   gives('A.X3F', joined(x, 'SECd', junk(3000)), 'whole', 'X3F with a word like its directory behind the end');
   gives('A.X3F', joined(M.cut(x, 0.5), 'SECd', junk(300)), 'damaged end', 'that word alone is no directory');
   hurt('A.MXF', M.makeMxf(), M.makeMxf().subarray(0, -40), 'damaged end', 'MXF cut inside its last part');
   gives('A.MXF', M.cut(M.makeMxf({ noFooter: true }), 0.5), 'noend', 'MXF whose header does not name the last part');
+  // What the last part says of itself: the bytes of metadata and of index behind its head.
+  for (const [o, label] of [[{ metadata: 700 }, 'metadata'], [{ index: 900 }, 'an index'], [{ metadata: 700, index: 900 }, 'metadata and an index'], [{ index: 900, list: true }, 'an index and a list of parts']]) {
+    const m = M.makeMxf(o), end = m.length - (o.list ? 48 : 0);
+    gives('A.MXF', m, 'whole', 'MXF with ' + label + ' behind its last part');
+    gives('A.MXF', joined(m, junk(300)), 'whole', 'the same with bytes behind the end');
+    hurt('A.MXF', m, m.subarray(0, end - 1), 'damaged end', 'the same, one byte of it missing');
+    hurt('A.MXF', m, m.subarray(0, end - 690), 'damaged end', 'the same, 690 bytes of it missing');
+  }
+  gives('A.MXF', M.makeMxf({ list: true }), 'whole', 'MXF with nothing but a list of parts behind the last one');
+  const m = M.makeMxf(), at = m.lastIndexOf(Buffer.from('060e2b34', 'hex')), counts = at + 20 + 32;
+  const says = (b, place, n) => { const c = Buffer.from(b); c.writeBigUInt64BE(BigInt(n), place); return c; };
+  hurt('A.MXF', m, says(m, counts, 1), 'damaged end', 'one byte of metadata that is not there');
+  hurt('A.MXF', m, says(m, counts + 8, 1), 'damaged end', 'one byte of index that is not there');
+  gives('A.MXF', says(M.makeMxf({ index: 900, list: true }), counts + 8, 1200), 'noend', 'an index stated too long in a file that is closed by its list of parts');
+  for (const n of ['0xffffffffffffffff', '0x7fffffffffffffff', 2 ** 40]) gives('A.MXF', says(m, counts + 8, n), 'noend', 'an index of ' + n + ' bytes, which no such file has');
+  gives('A.MXF', says(m, 20 + 24, '0xffffffffffffffff'), 'noend', 'a place of the last part that is none');
+  for (const n of [17, 18, 19]) hurt('A.MXF', m, m.subarray(0, at + n), 'damaged end', 'MXF cut ' + n + ' bytes behind the place of its last part');
+  gives('A.MXF', M.zeros(m, at, m.length), 'noend', 'zeros where the last part should be');
+  gives('A.MXF', joined(m.subarray(0, at), junk(108)), 'noend', 'other bytes there');
+  gives('A.MXF', joined(m.subarray(0, at), m.subarray(108, 124), m.subarray(at + 16)), 'noend', 'a name there that is no part');
 }
 
 console.log('HEIC');
@@ -319,6 +344,23 @@ console.log('JPG');
   const wide = joined(m.subarray(0, 2), ...[1, 2].map(() => joined(bytes(0xff, 0xe4, 0xff, 0xff), Buffer.alloc(65533, 7))), m.subarray(2));
   gives('A.JPG', joined(wide, junk(9)), 'whole', 'an index behind 128 KB of header');
   hurt('A.JPG', wide, wide.subarray(0, -200), 'damaged end', 'the same one cut');
+  // A header longer than what reached the card: from there on the file is zeros, or FF.
+  const app = bytes(0xff, 0xe4, 0xff, 0xff), next = b.indexOf(bytes(0xff, 0xdb), smallEnd);
+  const header = (fill) => joined(b.subarray(0, next), app, Buffer.alloc(65533, fill), b.subarray(next)), tall = header(7), scanAt = tall.lastIndexOf(bytes(0xff, 0xda));
+  gives('A.JPG', tall, 'whole', 'a small picture and 64 KB in the header');
+  gives('A.JPG', header(0), 'whole', 'a header part that holds only zeros');
+  gives('A.JPG', header(0xff), 'whole', 'a header part that holds only FF');
+  gives('A.JPG', joined(tall.subarray(0, next), Buffer.alloc(40, 0xff), tall.subarray(next)), 'whole', 'FF as filling between two parts');
+  for (const from of [smallEnd + 100, 32768, 65536]) {
+    hurt('A.JPG', tall, M.zeros(tall, from, tall.length), 'damaged end', 'zeros from byte ' + from + ' of the header on');
+    hurt('A.JPG', tall, joined(tall.subarray(0, from), Buffer.alloc(tall.length - from, 0xff)), 'damaged end', 'FF from byte ' + from + ' of the header on');
+  }
+  for (const v of [0, 0xff]) hurt('A.JPG', tall, joined(tall.subarray(0, 32768), Buffer.alloc(9 * 1024 * 1024, v)), 'damaged end', '9 MB of ' + (v ? 'FF' : 'zeros') + ' from there on');
+  const behindPart = next + 4 + 65533;
+  ok(behindPart + 40 < scanAt, 'the gap below lies in the header');
+  gives('A.JPG', M.zeros(tall, 32768, behindPart + 40), 'noend', 'a gap of zeros in the header, the end mark is there');
+  gives('A.JPG', joined(M.zeros(tall, 32768, behindPart + 40), Buffer.alloc(5000)), 'noend', 'the same with zeros behind the end mark');
+  gives('A.JPG', joined(tall.subarray(0, behindPart), junk(3000).map(v => v % 200)), 'noend', 'other bytes where a header part should be');
 }
 
 console.log('Clips');
@@ -328,7 +370,11 @@ console.log('Clips');
   hurt('A.MOV', back, back.subarray(0, moov(back) + 60), 'damaged end', 'a clip cut inside its index');
   hurt('A.MOV', front, M.zeros(front, moov(front), mdat(front)), 'damaged open', 'a clip whose index area is zeros');
   hurt('A.MOV', front, M.zeros(front, moov(front) + 8, mdat(front)), 'damaged open', 'the same, only the head of the index is left');
-  hurt('A.CRM', M.makeMp4({ codec: 'CRAW' }), M.makeMp4({ codec: 'CRAW', open: true }), 'damaged open', 'a CRM that was never closed');
+  const crm = (o) => M.makeMp4(Object.assign({ codec: 'CRAW', brand: 'crx ' }, o)), canon = crm({ indexFirst: true });
+  hurt('A.CRM', crm(), crm({ open: true }), 'damaged open', 'a CRM that was never closed');
+  gives('A.CRM', canon, 'whole', 'a CRM with its index in front');
+  hurt('A.CRM', canon, M.zeros(canon, moov(canon), mdat(canon)), 'damaged open', 'the same, its index area is zeros');
+  gives('A.CR3', crm({ open: true }), 'noend', 'the same brand in a photo is never "not finished"');
   hurt('A.BRAW', back, M.makeMov({ open: true }), 'damaged open', 'a BRAW that was never closed');
   for (const t of ['wide', 'skip', 'free']) gives('A.MOV', joined(bytes(0, 0, 0, 8), t, M.makeMov({ open: true }).subarray(20), bytes(0, 0, 0, 1, 0x0a)), 'damaged open', 'an open clip that starts with ' + t);
   // The same start in a whole clip: its places move by as much as the head shrinks.
@@ -353,7 +399,7 @@ console.log('Clips');
   const noTrack = joined(bytes(0, 0, 0, 116), 'moov', bytes(0, 0, 0, 108), 'mvhd', Buffer.alloc(100)), brand = M.makeMov({ open: true }).subarray(0, 20);
   gives('A.M4A', joined(brand, bytes(0, 0, 0, 8), 'mdat', noTrack), 'noend', 'a closed file with no recording in it');
   gives('A.M4A', joined(M.makeMov({ open: true }), noTrack), 'damaged open', 'an index without a track, but there are picture data');
-  const kinds = [['avc1', 'H.264'], ['avc3', 'H.264'], ['ai12', 'ai12'], ['ai15', 'ai15'], ['aivx', 'H.264'], ['hvc1', 'H.265'], ['hev1', 'H.265'], ['dvh1', 'H.265'], ['dvhe', 'H.265'], ['apco', 'ProRes'], ['apcs', 'ProRes'],
+  const kinds = [['avc1', 'H.264'], ['avc3', 'H.264'], ['ai12', 'H.264'], ['ai15', 'H.264'], ['ai1q', 'H.264'], ['ai5p', 'H.264'], ['ai32', 'ai32'], ['aivx', 'H.264'], ['hvc1', 'H.265'], ['hev1', 'H.265'], ['dvh1', 'H.265'], ['dvhe', 'H.265'], ['apco', 'ProRes'], ['apcs', 'ProRes'],
     ['apcn', 'ProRes'], ['apch', 'ProRes'], ['ap4h', 'ProRes'], ['ap4x', 'ProRes'], ['aprn', 'ProRes RAW'], ['aprh', 'ProRes RAW'], ['CRAW', 'Canon RAW'], ['mjpg', 'mjpg'], ['dvc ', 'dvc']];
   const wrong = kinds.filter(([code, name]) => { const b = Buffer.from(back); b.write(code, b.indexOf('avc1', moov(back)), 'latin1'); return ask('A.MOV', b).kind !== 'MOV in ' + name; });
   ok(!wrong.length, 'the codec stands in the kind, for ' + kinds.length + ' codes' + (wrong.length ? ', not: ' + wrong.join(' ') : ''));

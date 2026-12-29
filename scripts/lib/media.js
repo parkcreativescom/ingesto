@@ -40,6 +40,8 @@
 //               compression, stated   the length the strip states (default: its own)
 //   makeRaf, makeX3f, makeCr3 (model), makeHeic (thumb: [place, length] of a small picture)
 //   makeMxf     noFooter  the header does not name the place of the last part
+//               metadata, index   so many bytes of them behind the head of the last part
+//               list     a list of the parts closes the file (random index pack)
 //
 // What can be decoded: RW2, JPG, and the clips with avc1 (H.264, every macroblock
 // as plain samples) and ProRes 422. The clips with hvc1 and aprn only have the
@@ -460,8 +462,10 @@ function makeHeic(opts) {
 function makeMxf(opts) {
   const o = opts || {}, key = (text) => Buffer.from('060e2b34' + text, 'hex'), long = (n) => Buffer.concat([Buffer.from([0x83]), b32(n).subarray(1)]);
   const b64 = (n) => Buffer.concat([b32(0), b32(n)]), body = filling(3000, seedOf(o)), PACK = 88, footer = 20 + PACK + 20 + body.length;
-  const part = (kind, at, before) => Buffer.concat([key('020501010d010201010' + kind + '0400'), long(PACK), b16(1), b16(3), b32(1), b64(at), b64(before), b64(o.noFooter ? 0 : footer), zero(PACK - 32)]);
-  return Buffer.concat([part(2, 0, 0), key('01020101 0d010301 15010500'.replace(/ /g, '')), long(body.length), body, part(4, footer, 0), behind(o)]);
+  const metadata = o.metadata || 0, index = o.index || 0;
+  const part = (kind, at, before, more) => Buffer.concat([key('020501010d010201010' + kind + '0400'), long(PACK), b16(1), b16(3), b32(1), b64(at), b64(before), b64(o.noFooter ? 0 : footer), b64(more ? metadata : 0), b64(more ? index : 0), zero(PACK - 48)]);
+  const list = o.list ? Buffer.concat([key('020501010d01020101110100'), long(28), b32(1), b64(0), b32(0), b64(footer), b32(48)]) : zero(0);
+  return Buffer.concat([part(2, 0, 0, false), key('01020101 0d010301 15010500'.replace(/ /g, '')), long(body.length), body, part(4, footer, 0, true), filling(metadata + index, seedOf(o) + 1), list, behind(o)]);
 }
 
 // ── Damage, and a set of files on a folder ──────────────────────────────────

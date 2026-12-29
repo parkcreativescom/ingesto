@@ -4,7 +4,8 @@
 // does not, an index of several pictures (MPF) says where the last one ends;
 // without an index the end mark is looked for behind the start of the picture data,
 // and a baseline picture without one is decoded: when its codes come out to the last
-// block, only the mark is missing.
+// block, only the mark is missing. A header that turns into zeros and has no end
+// mark behind that place has no picture.
 //
 //   check(f) -> { what: '' | 'end', end }      end false: not checked
 //   decode(b) -> true when the picture in the Buffer b is there to its last
@@ -21,25 +22,25 @@ const noLength = (mark) => mark === 0x01 || (mark >= 0xd0 && mark <= 0xd7);
 const isFrame = (mark) => mark >= 0xc0 && mark <= 0xcf && mark !== 0xc4 && mark !== 0xc8 && mark !== 0xcc;
 
 // The parts in front of the picture data, by their lengths: { list: [{ mark, at, size }],
-// scan, past }. scan: where the picture data start, 0 when they were not reached.
-// past: the file ends before them.
+// scan, past, stop }. scan: where the picture data start, 0 when they were not reached.
+// past: the file ends before them. stop: the place that is no part, when it was not that.
 function parts(f, base) {
   const list = [];
   let p = base + 2;
   for (let n = 0; n < MAX_PARTS; n++) {
     const h = f.at(p, 4);
     if (h.length < 2) return { list, scan: 0, past: true };
-    if (h[0] !== 0xff || h[1] === 0xd9 || h[1] === 0) return { list, scan: 0, past: false };
+    if (h[0] !== 0xff || h[1] === 0xd9 || h[1] === 0) return { list, scan: 0, past: false, stop: p };
     if (h[1] === 0xff) { p++; continue; }
     if (noLength(h[1])) { p += 2; continue; }
     if (h.length < 4) return { list, scan: 0, past: true };
     const part = { mark: h[1], at: p + 4, size: h.readUInt16BE(2) - 2 };
-    if (part.size < 0) return { list, scan: 0, past: false };
+    if (part.size < 0) return { list, scan: 0, past: false, stop: p };
     list.push(part);
     p = part.at + part.size;
     if (part.mark === 0xda) return { list, scan: p, past: p > f.size };
   }
-  return { list, scan: 0, past: false };
+  return { list, scan: 0, past: false, stop: p };
 }
 const starts = (f, part, mark, text) => part.mark === mark && f.at(part.at, text.length).toString('latin1') === text;
 
@@ -64,9 +65,14 @@ function hasEnd(f, a) {
 }
 
 function check(f) {
-  const { list, scan, past } = parts(f, 0), missing = { what: 'end', end: true }, whole = { what: '', end: true }, notSaid = { what: '', end: false };
+  const { list, scan, past, stop } = parts(f, 0), missing = { what: 'end', end: true }, whole = { what: '', end: true }, notSaid = { what: '', end: false };
   if (past) return missing;
-  if (!scan) return notSaid;
+  // Looked for from that place on: the small pictures in the header have end marks of
+  // their own. With one behind it there is only a gap in the header: not checked.
+  if (!scan) {
+    const b = f.at(stop, 16), blank = b.every(v => v === 0) || b.every(v => v === 0xff);
+    return blank && f.size <= MAX_READ && !hasEnd(f, stop) ? missing : notSaid;
+  }
   if (f.at(f.size - 2, 2).equals(END)) return whole;
   const last = lastPicture(f, list);
   if (last) return last.end <= f.size && f.at(last.at, 2).equals(Buffer.from([0xff, 0xd8])) && f.at(last.end - 2, 2).equals(END) ? whole : missing;
