@@ -457,8 +457,12 @@ const refusal = (R, code) => R.length > 0 && R.every(r => r.refused === true && 
     const P = await call('resume-probe', { source: { name: 'A001', path: k.card, counter: '001' }, destinations: dests([k.d1]), options: opts({}), relFolder: '001_A001' });
     ok(P.ok === true, 'started again at once: the stopped ingest can be resumed (' + JSON.stringify(P) + ')');
     const R = await start(k.card, [k.d1], {}, { resume: { relFolder: '001_A001' } });
-    ok(R[0].success === true && R[0].resumed === true && !fs.existsSync(part) && !fs.existsSync(path.join(folder, MARK)) && same(media(folder), media(k.card)),
-       'and the resume ends with the card whole and checked, nothing left behind');
+    const there = media(folder), card = media(k.card);
+    const whole = R[0].success === true && R[0].resumed === true && !fs.existsSync(part) && !fs.existsSync(path.join(folder, MARK)) && same(there, card);
+    ok(whole, 'and the resume ends with the card whole and checked, nothing left behind' + (whole ? '' : ': ' + JSON.stringify({
+      success: R[0].success, resumed: R[0].resumed, refused: R[0].refused, refusalCode: R[0].refusalCode, refusalData: R[0].refusalData, errorList: R[0].errorList,
+      partLeft: fs.existsSync(part), markerLeft: fs.existsSync(path.join(folder, MARK)),
+      differ: [...new Set(Object.keys(card).concat(Object.keys(there)))].filter(f => !same(there[f], card[f])), sameOrder: same(Object.keys(there), Object.keys(card)) })));
   }
 
   H.cleanup();

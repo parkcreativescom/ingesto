@@ -122,8 +122,9 @@ function judge(file) {
   const ext = extOf(file);
   const say = (state, what, codec) => ({ state, what: what || '', kind: ext.toUpperCase() + (codec || ''), model: '' });
   // Only an error of the system means that the drive did not give the file. A
-  // fault in the code here is no reason to leave a drive, nor to alarm.
-  const failed = (e) => (e && e.syscall ? say('failed', e.code || 'EIO') : say(NO_END.has(ext) ? 'start' : 'noend'));
+  // fault in the code here is no reason to leave a drive, nor to alarm; nor does it
+  // say that the beginning was tested, as 'start' would.
+  const failed = (e) => (e && e.syscall ? say('failed', e.code || 'EIO') : say('noend'));
   let f;
   try { f = new Reader(file); } catch (e) { return say('failed', (e && e.code) || 'EIO'); }
   try {

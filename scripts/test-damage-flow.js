@@ -97,7 +97,7 @@ const reset = () => { onFork = null; Object.assign(MC.limits, LIMITS); };
       ['B1.RW2', Buffer.alloc(0)], ['B2.RW2', hurt(rw, M.withBeginningOf(rw, 0, 4096), 'an RW2')], ['B3.RW2', hurt(rw, M.cut(rw, 0.99), 'an RW2')],
       ['B4.RW2', hurt(rw4, M.cut(rw4, 0.5), 'an RW2')], ['B5.JPG', cutJpg(5)], ['B6.MOV', hurt(mov, M.cut(mov, 0.5), 'a MOV')], ['B7.MOV', M.makeMov({ open: true })],
       ['B8.MDT', M.makeMov({ seed: 9 })], ['B9.WAV', hurt(wav, M.cut(wav, 0.5), 'a WAV')], ['C1.WAV', hurt(wav, open, 'a WAV')], ['C2.WAV', hurt(wav, open.subarray(0, at + 4), 'a WAV')],
-      ['D1.MTS', Buffer.from('nothing known '.repeat(60))], ['D2.R3D', Buffer.concat([Buffer.from([0, 0, 0, 90]), Buffer.from('RED2'), H.bytes('r', 900)])], ['D3.JPG', Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), H.bytes('p', 900)])],
+      ['D1.MTS', Buffer.from('nothing known '.repeat(60))], ['D2.R3D', Buffer.concat([Buffer.from([0, 0, 0, 90]), Buffer.from('RED2'), H.bytes('r', 900)])], ['D4.MTS', Buffer.from('not known either '.repeat(60))], ['D3.JPG', Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), H.bytes('p', 900)])],
       // Nothing is said about these.
       ['E1.THM', Buffer.alloc(0)], ['PRIVATE/M4ROOT/THMBNL/E2.JPG', Buffer.alloc(0)], ['E3.TDT', Buffer.alloc(0)], ['._A2.JPG', Buffer.alloc(0)],
     ]);
@@ -107,9 +107,9 @@ const reset = () => { onFork = null; Object.assign(MC.limits, LIMITS); };
     eq(d.damaged.map(x => path.basename(x.path) + ' ' + x.what), ['B1.RW2 empty', 'B2.RW2 beginning', 'B3.RW2 end', 'B4.RW2 end', 'B5.JPG end', 'B6.MOV end', 'B7.MOV open', 'B8.MDT open', 'B9.WAV end', 'C1.WAV open', 'C2.WAV empty-sound'], 'each is named, with what is wrong');
     ok(d.damaged.every(x => x.card === 'same' && x.copy === 'Main' && x.size === fs.statSync(path.join(card, x.path)).size && x.mtime === Math.floor(fs.statSync(path.join(card, x.path)).mtimeMs / 1000)), 'the card gave the same once more; size and date are the card\'s');
     eq(Object.keys(d).sort(), ['checked', 'damaged', 'failed', 'files', 'known', 'left', 'models', 'noend', 'notChecked', 'readAgain', 'sameContent', 'skipped', 'start', 'unknown', 'unknownFiles', 'whole'], 'every field of the contract');
-    ok(d.files === 19 && d.checked === 19 && d.left === 0 && !d.skipped && !d.failed, 'nineteen files judged: no THM, no THMBNL, no "._", no link, no other file');
-    eq([Object.entries(d.whole).map(e => e.join()).sort(), d.start, d.noend, d.unknown, names(d.unknownFiles.map(p => ({ path: p })))], [['JPG,2', 'MOV in H.264,1', 'RW2,1', 'WAV,1'], { R3D: 1 }, { JPG: 1 }, { MTS: 1 }, ['D1.MTS']], 'the others counted per kind');
-    eq(d.notChecked.map(p => path.basename(p)).sort(), ['D1.MTS', 'D2.R3D', 'D3.JPG'], 'notChecked names every file that is neither whole nor damaged');
+    ok(d.files === 20 && d.checked === 20 && d.left === 0 && !d.skipped && !d.failed, 'twenty files judged: no THM, no THMBNL, no "._", no link, no other file');
+    eq([Object.entries(d.whole).map(e => e.join()).sort(), d.start, d.noend, d.unknown, names(d.unknownFiles.map(p => ({ path: p })))], [['JPG,2', 'MOV in H.264,1', 'RW2,1', 'WAV,1'], { R3D: 1 }, { JPG: 1 }, { MTS: 2 }, ['D1.MTS', 'D4.MTS']], 'the others counted per kind');
+    eq(d.notChecked.map(p => path.basename(p)).sort(), ['D1.MTS', 'D2.R3D', 'D3.JPG', 'D4.MTS'], 'notChecked names every file that is neither whole nor damaged');
     eq(d.sameContent.map(p => p.map(x => path.basename(x))), [['A2.JPG', 'A5.JPG']], 'two files with the same content; empty ones do not count');
     ok(d.models.includes('DC-S1M2') && d.models.includes('DC-GH5') && d.models.length === 2, 'the cameras the check read itself');
     ok(r[0].damage === r[1].damage && kids.length === before + 1 && await until(() => alive() === 0), 'one answer on both results, one process, gone afterwards');
@@ -352,9 +352,12 @@ const reset = () => { onFork = null; Object.assign(MC.limits, LIMITS); };
   }
 
   console.log('\na card that another reader gives whole');
-  for (const backupFails of [false, true]) {
-    const name = project(backupFails ? 'READER_B' : 'READER'), rel = 'DCIM/P5.RW2', w = M.makeRw2({ seed: 5, width: 400, height: 300 }), bad = hurt(w, M.withBeginningOf(w, 0, 4096), 'an RW2'), T = new Date('2026-12-19T10:00:00Z');
-    const c = cardOf([['P1.JPG', jpg(1)], ['P5.RW2', bad]]), put = (b) => { fs.writeFileSync(path.join(c, rel), b); fs.utimesSync(path.join(c, rel), T, T); };
+  // An MTS has no end test: its answer is "start", and that ends the entry as "whole" does.
+  const mts = Buffer.concat(Array.from({ length: 1600 }, (_, i) => Buffer.concat([Buffer.from([0x47]), H.bytes('ts' + i, 187)])));
+  for (const [kind, backupFails] of [['RW2', false], ['RW2', true], ['MTS', false], ['MTS', true]]) {
+    console.log('  ' + kind);
+    const name = project('READER_' + kind + (backupFails ? '_B' : '')), rel = 'DCIM/P5.' + kind, w = kind === 'MTS' ? mts : M.makeRw2({ seed: 5, width: 400, height: 300 }), bad = hurt(w, M.withBeginningOf(w, 0, 4096), 'an ' + kind), T = new Date('2026-12-19T10:00:00Z');
+    const c = cardOf([['P1.JPG', jpg(1)], ['P5.' + kind, bad]]), put = (b) => { fs.writeFileSync(path.join(c, rel), b); fs.utimesSync(path.join(c, rel), T, T); };
     ok((await roll(c, name, 'A001')).d.damaged[0].what === 'beginning', 'read badly: the beginning is missing');
     put(w); let k = await newOnly(name, c);
     ok(k.check.totalIngested === 2 && k.check.perDay[DAY].damaged === 1 && (await call('card-days', c, 4)).damagedBefore[0].n === 1, 'whole now, not offloaded again: the setup still warns, twice');
@@ -363,7 +366,7 @@ const reset = () => { onFork = null; Object.assign(MC.limits, LIMITS); };
     // The copy on the Backup is spoiled before it is read back.
     const off = patch(nocache, 'purgeFileCache', (f) => { if (backupFails && f === target) otherBytes(f); return purge(f); });
     const r = await roll(c, name, 'A003'); off();
-    ok(r[0].success && r[1].success === !backupFails && !r.d.damaged.length && r.d.whole.RW2 === 1, 'offloaded again' + (backupFails ? ', and the copy on the Backup fails' : ''));
+    ok(r[0].success && r[1].success === !backupFails && !r.d.damaged.length && r.d[kind === 'MTS' ? 'start' : 'whole'][kind] === 1, 'offloaded again' + (backupFails ? ', and the copy on the Backup fails' : ''));
     ok(damagedIn(main).length === 0 && damagedIn(backup).length === (backupFails ? 1 : 0), 'the entry has ended on Main' + (backupFails ? ' and stays on the Backup' : ' and on the Backup'));
     k = await newOnly(name, c);
     ok(k.check.knownDamaged.length === (backupFails ? 1 : 0) && k.check.perDay[DAY].damaged === (backupFails ? 1 : 0) && (await call('card-days', c, 4)).damagedBefore.length === (backupFails ? 1 : 0), backupFails ? 'the setup goes on warning' : 'and the setup is silent');

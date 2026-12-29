@@ -11,7 +11,8 @@
 //
 //   node scripts/test-side-hash.js
 //
-process.env.INGESTO_STALL_MS = '1200';   // a silent card is given up after this
+const STALL_MS = 1200;                   // a silent card is given up after this
+process.env.INGESTO_STALL_MS = String(STALL_MS);
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -27,7 +28,7 @@ const MB = 1024 * 1024;
 // Every thread the engine starts goes through here: counted, and replaced by
 // a bad one when a test asks for it. Set before the engine is loaded.
 const RealWorker = wt.Worker;
-const threads = { started: 0, living: 0, inside: null };
+const threads = { started: 0, living: 0, inside: null, now: [], told: false };
 const BAD = {
   // Breaks at the first piece of the n-th file it is given.
   breaks: (n) => `const {parentPort:p}=require('worker_threads'),c=require('crypto');const o=new Map();let seen=0;
@@ -35,20 +36,22 @@ const BAD = {
     if(m.end){p.postMessage({id:m.id,hex:o.get(m.id).digest('hex')});return;}o.get(m.id).update(new Uint8Array(m.b,0,m.n));p.postMessage({cap:m.b.byteLength});});`,
   // Takes everything and never answers.
   mute: `require('worker_threads').parentPort.on('message',()=>{});`,
-  // Answers nothing until told, then works through what waited.
-  late: (ms) => `const {parentPort:p}=require('worker_threads'),c=require('crypto');const o=new Map();let q=[];
+  // Answers nothing until the test says so (tell), then works through what waited.
+  late: `const {parentPort:p}=require('worker_threads'),c=require('crypto');const o=new Map();let q=[];
     const go=m=>{if(m.drop){o.delete(m.id);return;}if(!o.has(m.id))o.set(m.id,c.createHash('md5'));
     if(m.end){p.postMessage({id:m.id,hex:o.get(m.id).digest('hex')});return;}o.get(m.id).update(new Uint8Array(m.b,0,m.n));p.postMessage({cap:m.b.byteLength});};
-    p.on('message',m=>{if(q)q.push(m);else go(m);});setTimeout(()=>{const r=q;q=null;r.forEach(go);},${ms});`,
+    p.on('message',m=>{if(m.go){const r=q||[];q=null;r.forEach(go);}else if(q)q.push(m);else go(m);});`,
 };
 wt.Worker = class extends RealWorker {
   constructor(file, o) {
     if (threads.inside) super(threads.inside, { ...o, eval: true }); else super(file, o);
-    threads.started++; threads.living++;
-    this.once('exit', () => { threads.living--; });
+    threads.started++; threads.living++; threads.now.push(this);
+    this.once('exit', () => { threads.living--; threads.now = threads.now.filter(w => w !== this); });
+    if (threads.told) this.postMessage({ go: true });
   }
 };
-async function withThreads(code, fn) { threads.inside = code; threads.started = 0; try { return await fn(); } finally { threads.inside = null; } }
+const tell = () => { threads.told = true; for (const w of threads.now) w.postMessage({ go: true }); };
+async function withThreads(code, fn) { threads.inside = code; threads.started = 0; threads.told = false; try { return await fn(); } finally { threads.inside = null; threads.told = false; } }
 async function allGone() { for (let i = 0; i < 50 && threads.living; i++) await sleep(20); return threads.living === 0; }
 
 const H = require('./lib/harness');
@@ -75,7 +78,7 @@ const right = (dir, card, rels) => { const l = listed(dir);
   return rels.every(r => l[r.normalize('NFC')] && l[r.normalize('NFC')].md5 === md5(fs.readFileSync(path.join(card, r)))) && Object.keys(l).length === rels.length; };
 const warned = (R) => R.flatMap(r => r.errorList).filter(e => e.file === '(MD5)');
 const big = (dir, name, mb) => { const p = path.join(dir, name); fs.writeFileSync(p, crypto.randomBytes(1000)); fs.truncateSync(p, mb * MB); return p; };
-const until = async (f, ms = 8000) => { const t = Date.now(); while (!f() && Date.now() - t < ms) await sleep(10); return f(); };
+const until = async (f, ms = 60000) => { const t = Date.now(); while (!f() && Date.now() - t < ms) await sleep(10); return f(); };
 const inTime = (p, ms) => Promise.race([p, sleep(ms).then(() => 'still waiting')]);
 
 (async () => {
@@ -134,13 +137,14 @@ const inTime = (p, ms) => Promise.race([p, sleep(ms).then(() => 'still waiting')
   {
     ok(MAX_IN_FLIGHT === 256 * MB, 'the limit');
     const src = big(H.fresh('lim'), 'BIG.MOV', 400), out = path.join(H.fresh('lim-d'), 'x');
-    await withThreads(BAD.late(700), async () => {
+    await withThreads(BAD.late, async () => {
       const side = createSideHash(), job = side.begin();
       let got = 0;
       const p = copyFanOut(src, [out], n => { got += n; }, await newProHasher('xxh64'), 1200, job);
       await until(() => got >= 256 * MB);
       await sleep(200);
       ok(got === 256 * MB && side.state().inFlight === 256 * MB, 'the read stops in the middle of the clip at 256 MB', [got / MB, side.state()]);
+      tell();
       const r = await p; job.finish(); side.close();
       ok(r.complete && !r.failed[0] && got === 400 * MB && await job.hex === md5(fs.readFileSync(src)), 'and goes on when the threads catch up; the MD5 is right');
       ok(side.state().peak === 256 * MB && await allGone(), 'never more than 256 MB, and the threads end', side.state());
@@ -181,26 +185,30 @@ const inTime = (p, ms) => Promise.race([p, sleep(ms).then(() => 'still waiting')
       ok(h.stopped && R[0] && R[0].success === false && R[0].errorList.some(e => /drive gone/.test(e.error) && e.origin === 'destination') && Date.now() - t < 1500, 'a drive that fails is reported at once', R);
       ok(await allGone(), 'and no thread is left');
     });
-    await withThreads(BAD.late(2600), async () => {
+    await withThreads(BAD.late, async () => {
       const h = await held();
-      const R = await inTime(h.run, 9000);
-      ok(h.stopped && R[0] && R[0].success === true && right(R[0].destPath, h.c, ['BIG.MOV']), 'a wait longer than the card may be silent is not blamed on the card', R[0] && R[0].errorList);
+      const early = await inTime(h.run, 2 * STALL_MS);
+      tell();
+      const R = await inTime(h.run, 60000);
+      ok(h.stopped && early === 'still waiting' && R[0] && R[0].success === true && right(R[0].destPath, h.c, ['BIG.MOV']), 'a wait longer than the card may be silent is not blamed on the card', R[0] && R[0].errorList);
     });
-    await withThreads(BAD.late(1500), async () => {
+    await withThreads(BAD.late, async () => {
       const h = await held();
       await call('pause-copy');
-      const early = await inTime(h.run, 3500);
-      ok(h.stopped && (early === 'still waiting'), 'Pause holds the run once the file is through');
+      tell();
+      const through = await until(() => h.seen.n === 400 * MB), early = await inTime(h.run, 1500);
+      ok(h.stopped && through && early === 'still waiting', 'Pause holds the run once the file is through');
       await call('resume-copy');
-      const R = await inTime(h.run, 8000);
+      const R = await inTime(h.run, 60000);
       ok(R[0] && R[0].success === true && right(R[0].destPath, h.c, ['BIG.MOV']), 'and it goes on afterwards', R);
     });
-    await withThreads(BAD.late(300), async () => {
+    await withThreads(BAD.late, async () => {
       const open = fs.createReadStream; let n = 0;
       fs.createReadStream = (p, o) => new Readable({ highWaterMark: 8 * MB, read() { if (n++ < 40) this.push(Buffer.alloc(8 * MB, n)); } });
       const side = createSideHash(), job = side.begin();
       let err = null;
-      try { await inTime(copyFanOut('card', [path.join(H.fresh('sil'), 'x')], () => {}, await newProHasher('xxh64'), 1200, job), 8000); }
+      until(() => side.state().inFlight === 256 * MB).then(tell);
+      try { await inTime(copyFanOut('card', [path.join(H.fresh('sil'), 'x')], () => {}, await newProHasher('xxh64'), STALL_MS, job), 60000); }
       catch (e) { err = e; } finally { fs.createReadStream = open; }
       ok(err && err.stalled === true && side.state().peak === 256 * MB, 'a card that goes silent after such a wait is still noticed', err && err.message);
       side.stop();

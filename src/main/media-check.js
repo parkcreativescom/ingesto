@@ -284,8 +284,10 @@ function takeOut(j, results) {
 }
 
 // Into .offload.json on every drive of the offload, so that a card that comes back is
-// known; and the entries of earlier rolls end where this roll has the file whole.
-async function remember(j, a, destinations, results) {
+// known; and the entries of earlier rolls end where this roll has the file whole. For a
+// kind without an end test "start" says as much: only an empty file or a lost beginning
+// can have been damaged there, and both were tested.
+async function remember(j, a, unstable, destinations, results) {
   const { rememberDamage, rollOf } = require('./projects');
   const byRel = new Map(j.files.map(f => [f.rel, f]));
   const sample = async (f) => {
@@ -300,8 +302,8 @@ async function remember(j, a, destinations, results) {
   const entries = [];
   for (const d of a.damaged) if (d.card !== 'whole') entries.push({ path: d.path, size: d.size, mtime: d.mtime, kind: d.kind, what: d.what, card: d.card, sample: await sample(byRel.get(d.path)) });
   for (const rel of a.readAgain) { const f = byRel.get(rel); entries.push({ path: rel, size: f.size, mtime: seconds(f), kind: f.answer.kind, readAgain: true, card: 'other', sample: await sample(f) }); }
-  const odd = new Set(a.notChecked), answered = j.files.filter(f => f.answer).map(f => f.rel);
-  const whole = j.files.filter(f => f.answer && f.answer.state === 'whole' && !odd.has(f.rel));
+  const answered = j.files.filter(f => f.answer).map(f => f.rel);
+  const whole = j.files.filter(f => f.answer && /^(whole|start)$/.test(f.answer.state) && f.card !== 'other' && !unstable.has(f.rel));
   let failed = false;
   for (let i = 0; i < results.length; i++) {
     const r = results[i], root = destinations[i] && destinations[i].path;
@@ -339,7 +341,7 @@ async function answer(o) {
   finally { clearTimeout(timer); if (job === j) job = null; end(j); }
   const a = tally(j, unstable, known);
   takeOut(j, results);
-  try { await remember(j, a, destinations, results); } catch (_) { a.failed = true; }
+  try { await remember(j, a, unstable, destinations, results); } catch (_) { a.failed = true; }
   return a;
 }
 
