@@ -895,6 +895,22 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
     ok(asks() === 'none,md5', 'switched on again: the next one asks for it');
   }
 
+  console.log('\nLook for damaged files: the switch in Settings');
+  {
+    // Main keeps the setting (src/main/offload-prefs.js); here a stand-in does.
+    let kept = await prefsAnswer()();
+    const page = await withSetup({ card: CAM, api: { offloadPrefsLoad: async () => Object.assign({}, kept), offloadPrefsSave: async (p) => (kept = Object.assign({}, kept, p)), startCopy: async () => [OK_RESULT(), OK_RESULT()], offloadFinish: async () => ANSWER() } });
+    const box = page.el('st-damage'), asks = () => page.calledWith('startCopy').map(c => c.args[0].options.offload.damageCheck).join();
+    const back = async () => { page.fire('#btn-back', 'click'); await page.settle(50); };
+    page.fire('#btn-settings', 'click'); ok(box.checked === true, 'on when nothing was set');
+    page.fire('#st-damage', 'change', { checked: false }); await page.settle(20);
+    ok(kept.damageCheck === false && box.checked === false && JSON.stringify(page.calledWith('offloadPrefsSave').map(c => c.args[0])) === '[{"damageCheck":false}]', 'switched off: kept as damageCheck, alone');
+    await back(); page.fire('#su-go', 'click'); await page.settle(250); ok(asks() === 'false', 'an offload now asks for no check');
+    page.fire('#btn-settings', 'click'); page.fire('#st-damage', 'change', { checked: true }); await page.settle(20); await back();
+    page.fire('#dn-done', 'click'); page.events.onCardGone(CAM.path); page.events.onCardInserted(CAM); await page.settle(250); await pickLast(page);
+    page.fire('#su-go', 'click'); await page.settle(250); ok(asks() === 'false,true', 'switched on again: the next one asks for it');
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

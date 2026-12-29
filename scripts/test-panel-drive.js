@@ -370,8 +370,10 @@ async function real() {
   const F = (n) => { const d = path.join(VOL, n, 'FOOTAGE'); fs.mkdirSync(d, { recursive: true }); return d; };
   const one = F('RAID'), two = F('SHUTTLE'), back = F('BACKUP');
   const T = new Date(2026, 11, 22, 14, 0, 0);
-  const card = cardVol.path = H.card(H.fresh('CARD'), { 'CLIP/C0001.MP4': 5000, 'CLIP/C0002.MP4': 4000 });
-  for (const f of ['C0001', 'C0002']) fs.utimesSync(path.join(card, 'CLIP', f + '.MP4'), T, T);
+  // Whole clips and recordings: the damage check looks at every copy.
+  const FILES = require('./lib/media'), SOUND = require('./lib/wav');
+  const card = cardVol.path = H.fresh('CARD');
+  FILES.writeCard(card, [1, 2].map(n => ({ name: 'CLIP/C000' + n + '.MP4', data: FILES.makeMp4({ seed: n }), mtime: T })));
   await call('offload-prefs-save', { projectsRoot: one, projectsRoot2: two, backupRoot: back, verifyLevel: 'verify', lastProject: 'NIGHT_MARKET' });
   // Names, sizes and dates of everything under a folder, the folder itself included.
   const tree = (d) => [d].concat(fs.readdirSync(d, { recursive: true }).sort().map(x => path.join(d, x))).map(p => { const s = fs.lstatSync(p); return path.relative(VOL, p) + '|' + s.size + '|' + s.mtimeMs; }).join('\n');
@@ -455,7 +457,7 @@ async function real() {
   const unplug = () => { fs.renameSync(path.join(VOL, 'RAID'), path.join(H.TMP, 'RAID-away')); mounted.delete('RAID'); };
   const plugIn = () => { fs.renameSync(path.join(H.TMP, 'RAID-away'), path.join(VOL, 'RAID')); mounted.add('RAID'); };
   const cut = (r) => r.map(x => (x.destPath.startsWith(VOL) && x.destPath.includes('/RAID/') ? Object.assign({}, x, { success: false, errors: 1, errorList: [{ file: 'CLIP/C0002.MP4', error: 'ENXIO' }] }) : x));
-  const shoot = (...days) => { fs.rmSync(card, { recursive: true, force: true }); for (const d of days) { H.card(card, { ['D' + d + '/C' + d + '.' + (cardVol.camera.audio ? 'WAV' : 'MP4')]: 3000 + d }); const t = new Date(2026, 11, d, 14); fs.utimesSync(path.join(card, 'D' + d, 'C' + d + '.' + (cardVol.camera.audio ? 'WAV' : 'MP4')), t, t); } };
+  const shoot = (...days) => { fs.rmSync(card, { recursive: true, force: true }); FILES.writeCard(card, days.map(d => ({ name: 'D' + d + '/C' + d + '.' + (cardVol.camera.audio ? 'WAV' : 'MP4'), data: cardVol.camera.audio ? SOUND.makeWav({ dataBytes: 3000 + 2 * d }) : FILES.makeMp4({ seed: d }), mtime: new Date(2026, 11, d, 14) }))); };
   await call('offload-prefs-save', { backupRoot: '' });
   shoot(23); page = await load({ startCopy: async (o) => { const r = await call('start-copy', o); unplug(); return cut(r); } }); await ready(page);
   const at = [page.el('su-roll').textContent, P(page).su.dayNo].join(' Day');

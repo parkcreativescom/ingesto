@@ -140,6 +140,15 @@ function renderSetup() {
   if (!existing && su.projectExists) hint = 'A project with this name already exists; the roll goes into it.';
   setText('su-project-hint', hint);
 
+  // What earlier offloads found on this card: said as soon as the card is read.
+  const hurt = $('su-damaged'); hurt.textContent = '';
+  for (const parts of damagedBeforeLines(su.damagedBefore)) {
+    const li = el('li', null);
+    parts.forEach((t, i) => li.appendChild(el('span', i === 1 ? 'whole' : null, t)));
+    hurt.appendChild(li);
+  }
+  show('su-damaged', (su.damagedBefore || []).length > 0);
+
   // Dates
   const box = $('su-days'); box.textContent = '';
   // Until the project has answered for the first time nothing is known: which dates are
@@ -162,7 +171,9 @@ function renderSetup() {
     const c = check[d.day];
     if (c && c.ingested > 0) {
       const where = (c.rolls || []).map(r => r.roll + (r.dayFolder ? ' (' + r.dayFolder + ')' : '')).join(', ');
-      m.appendChild(el('div', 'day-done', c.ingested + ' of ' + c.media + ' files already offloaded' + (where ? ' as ' + where : '')));
+      const bad = damagedOfThem(c.damaged);
+      m.appendChild(el('div', 'day-done', c.ingested + ' of ' + c.media + ' files already offloaded' + (where ? ' as ' + where : '') + (bad ? '.' : '')));
+      if (bad) m.appendChild(el('div', 'warn day-damaged', bad));
     }
     row.appendChild(m);
     box.appendChild(row);
@@ -305,6 +316,11 @@ function renderRunning(d) {
   setText('rn-roll', cur.roll);
   // Several rolls: which one, its date and its day.
   setText('rn-step', run.rolls.length > 1 ? 'Roll ' + (run.i + 1) + ' of ' + run.rolls.length + ', ' + window.OffloadShared.displayDay(cur.day) + ', ' + dayLabel(cur.dayNo) : '');
+  const checks = !!d && isCheckPhase(d.phase);
+  if (checks) { renderCheck(run, d); return; }
+  // The copy is not done yet, or the check is over: the button stops the offload.
+  run.checksDamage = false;
+  drawCancel(run);
   if (!d) {
     setText('rn-phase', runPhaseWord(run));
     $('rn-phase').className = 'phase';
@@ -337,6 +353,27 @@ function renderRunning(d) {
   show('rn-errors', errs > 0);
 }
 
+// The damage check goes on after the copy: its own word, the files, and a button that ends
+// it. The other values read "-"; the errors so far stay as the copy left them.
+function renderCheck(run, d) {
+  // A stop question asked before is over: there is no copy left to stop.
+  if (!run.checksDamage) { run.checksDamage = true; show('rn-stop', false); }
+  const g = checkGauge(d, run.state.again = run.state.again || {}, Date.now());
+  const ph = $('rn-phase'); ph.textContent = g.word; ph.className = 'phase';
+  const bar = $('rn-bar'); bar.style.width = (g.fraction * 100).toFixed(1) + '%'; bar.className = 'bar-fill';
+  $('rn-bar-wrap').setAttribute('aria-valuenow', String(Math.floor(g.fraction * 100)));
+  for (const id of ['rn-bytes', 'rn-speed']) setText(id, '-');
+  setText('rn-files', g.files);
+  setText('rn-eta', fmtLeft(g.left));
+  setText('rn-file', d.currentFile || '');
+  drawCancel(run);
+}
+// The one button of the running screen. Pressed once, the skip is under way.
+function drawCancel(run) {
+  setText('rn-cancel', run.checksDamage ? 'Skip damage check' : 'Cancel');
+  $('rn-cancel').disabled = !!run.checksDamage && run.skipped === run.i;
+}
+
 // A button as logic.js decided it: { shown, disabled, title }.
 function drawButton(id, b) { show(id, b.shown); $(id).disabled = b.disabled; $(id).title = b.title; }
 
@@ -345,9 +382,17 @@ function drawButton(id, b) { show(id, b.shown); $(id).disabled = b.disabled; $(i
 // media on the card has a look of its own: its band never looks like the band of a card
 // that is safe to format.
 function drawVerdict(s) {
+  // "damaged" wins over dates left on the card; their line stays.
   const v = $('dn-verdict'); v.textContent = s.title; v.className = 'verdict ' + s.kind;
   const left = (s.kind === 'verified' || s.kind === 'copied') && s.lines.some(t => /^PARTIAL/.test(t));
   $('scr-done').dataset.kind = left ? 'partial' : s.kind;
+}
+// The lines of a result: the damaged files and what to do with the card in the color of
+// the text, the rest in grey, the dates left on the card as a band. Under a title of
+// today (Failed, Stopped) the damaged files are lines like the errors beside them.
+function drawLines(ul, s) {
+  const strong = s.kind === 'damaged' ? s.files : [];
+  for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial left' : t === s.hint ? 'file hint-card' : strong.includes(t) ? 'file' : null, t));
 }
 function renderDone() {
   const dn = P.done; if (!dn) return;
@@ -365,7 +410,7 @@ function renderDone() {
   drawVerdict(s);
   setText('dn-lead', s.lead);
   const ul = $('dn-lines'); ul.textContent = '';
-  for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial left' : null, t));
+  drawLines(ul, s);
   if (dn.resume && dn.resume.why) drawNoResume(ul, dn);
   { const note = resumeNote(dn, P.cards.some(c => c.path === dn.cardPath)); if (note) ul.appendChild(el('li', null, note)); }
   setText('dn-copies', s.copies);
@@ -438,7 +483,7 @@ function renderDoneRun(dn) {
   });
   show('dn-rolls', true);
   const ul = $('dn-lines'); ul.textContent = '';
-  for (const t of s.lines) ul.appendChild(el('li', /^PARTIAL/.test(t) ? 'partial left' : null, t));
+  drawLines(ul, s);
   if (dn.resume && dn.resume.why) drawNoResume(ul, dn);
   { const note = resumeNote(dn, P.cards.some(c => c.path === dn.cardPath)); if (note) ul.appendChild(el('li', null, note)); }
   const notes = new Set();
@@ -478,6 +523,7 @@ function renderSettings() {
     box.appendChild(row);
   }
   $('st-md5').checked = md5On(p);
+  $('st-damage').checked = damageCheckOn(p);
   $('st-auto-open').checked = !!p.autoOpen;
   $('st-auto-start').checked = !!p.autoStart;
   $('st-eject').checked = !!p.ejectAfterVerified;

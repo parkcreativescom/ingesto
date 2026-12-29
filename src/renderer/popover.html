@@ -104,6 +104,7 @@
 
     <div class="field">
       <div class="label">Recording dates on the card</div>
+      <ul id="su-damaged" class="warn damaged" hidden></ul>
       <div id="su-days"></div>
       <label id="su-only-new-row" class="check" hidden>
         <input id="su-only-new" type="checkbox"><span>Copy only what is new</span>
@@ -245,6 +246,8 @@
     <div class="field">
       <label class="check"><input id="st-md5" type="checkbox" aria-describedby="st-md5-hint"><span>Also write MD5</span></label>
       <div id="st-md5-hint" class="hint indent">An MD5 of every file beside its xxHash64, in the ASC MHL and the CSV report. The two levels without verification write no MD5.</div>
+      <label class="check"><input id="st-damage" type="checkbox" aria-describedby="st-damage-hint"><span>Look for damaged files</span></label>
+      <div id="st-damage-hint" class="hint indent">The check looks for files that are empty, cut short or never finished. Missing pieces inside a file are not found.</div>
     </div>
     <div class="field">
       <label class="check"><input id="st-auto-open" type="checkbox"><span>Open this panel when a card is inserted</span></label>

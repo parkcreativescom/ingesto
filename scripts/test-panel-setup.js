@@ -475,6 +475,36 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     ok(/\.dest \.path \.part\{[^}]*display:inline-block;max-width:100%/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'renderer', 'popover', 'popover.css'), 'utf8')), 'a piece breaks only when it is longer than the line');
   }
 
+  console.log('\nA card with damaged files comes back');
+  {
+    const HURT = [{ project: 'SHOW', roll: 'A001', n: 3 }, { project: 'OTHER', roll: 'A004', n: 1 }], L1 = '3 files on this card were damaged when it was offloaded as A001 in SHOW. Do not format this card.', L2 = '1 file on this card was damaged when it was offloaded as A004 in OTHER. Do not format this card.';
+    const said = (page) => (page.el('su-damaged').hidden ? '' : page.el('su-damaged').children.map(c => c.children.map(x => x.textContent).join('')).join('|'));
+    const withHurt = (l) => Object.assign({}, CARD_DAYS, { damagedBefore: l });
+    const page = await withSetup({ pick: false, api: { cardDays: async () => withHurt(HURT) } });
+    ok(su(page).projectMode === 'new' && said(page) === L1 + '|' + L2, 'no project picked: one line per roll');
+    const none = await withSetup({}); ok(said(none) === '' && none.el('su-damaged').hidden, 'a card without: no line');
+    // The project drive comes after the card.
+    let days = CARD_DAYS, names = [], gate = null;
+    const late = await withSetup({ pick: false, api: { projectsList: async () => names, cardDays: async () => { const d = days; if (gate) await gate.p; return d; } } });
+    const n = late.calledWith('cardDays').length; names = [{ name: 'SHOW' }]; days = withHurt([HURT[0]]);
+    const ticked = su(late).ticked.join(); late.events.onVolumesChanged(); await late.settle(100);
+    ok(said(late) === L1 && late.calledWith('cardDays').length > n && su(late).ticked.join() === ticked, 'the project list is read again: the card is asked once more, and only that is taken');
+    days = Object.assign(withHurt([]), { print: 'another' }); late.events.onVolumesChanged(); await late.settle(100);
+    ok(said(late) === L1, 'an answer about another card is not taken');
+    // Under the date, for the picked project.
+    const per = (d) => ({ perDay: { '2026-12-19': { media: 512, ingested: 512, rolls: [{ roll: 'A001' }], damaged: d } }, skipKeysByDay: {}, totalIngested: 512 });
+    const under = async (d) => { const p = await withSetup({ check: per(d) }); return p.el('su-days').children[0].children[1].children.slice(2).map(c => c.textContent).join(' / '); };
+    ok(await under(3) === '512 of 512 files already offloaded as A001. / 3 of them are damaged. Do not format this card.' && await under(1) === '512 of 512 files already offloaded as A001. / 1 of them is damaged. Do not format this card.', 'under the date: how many of them are damaged');
+    ok(await under(0) === '512 of 512 files already offloaded as A001', 'none: the line of today');
+    // Auto-start.
+    const today = none.get('today')(), TODAY = (l) => ({ days: [D(today, 2)], nonMedia: { files: 0, bytes: 0 }, shared: { files: 0, bytes: 0 }, total: { files: 2, bytes: 200 }, latestDay: today, oldestDay: today, print: 'p', damagedBefore: l });
+    const auto = async (first, then) => { let k = 0; const p = await withSetup({ card: CAM, pick: false, project: Object.assign({}, PROJECT, { cameras: { 'Sony FX3': 'A' } }), api: { offloadPrefsLoad: prefsAnswer({ autoStart: true }), cardDays: async () => TODAY(k++ ? then : first) } }); return p; };
+    ok(su(await auto([])).countdown > 0, 'auto-start on, a known camera, media of today: the countdown runs');
+    ok(!su(await auto([HURT[0]])).countdown, 'the same card with damaged files: no countdown');
+    const p2 = await auto([], [HURT[0]]); const ran = su(p2).countdown > 0; p2.ctx.rereadList(su(p2)); await p2.settle(50);
+    ok(ran && !su(p2).countdown && !su(p2).countdownTimer && said(p2) === L1, 'known only when the project drive comes: the countdown stops');
+  }
+
   console.log('\nThe look of a result');
   {
     const page = await withSetup({}), kind = (k, lines) => { page.ctx.drawVerdict({ title: 'x', kind: k, lines: lines || [] }); return page.el('scr-done').dataset.kind; };

@@ -219,6 +219,62 @@ const FAILED = (list) => OK_RESULT({ success: false, errors: list.length, errorL
     ok(other.ejectError === USED && !ejects.length, 'an offload that begins while the card is read for the eject: it stays in');
   }
 
+  console.log('\nthe damage check on the running screen and on the result');
+  {
+    const D = (o) => Object.assign({ files: 2, checked: 2, whole: { WAV: 2 }, start: {}, noend: {}, unknown: {}, unknownFiles: [], damaged: [], known: [], sameContent: [], readAgain: [], models: [], left: 0, skipped: false, failed: false }, o || {});
+    const BAD = { path: 'T/T2.WAV', size: 1, mtime: 1, kind: 'WAV', what: 'end', card: 'same', copy: 'Main' };
+    const with2 = (d) => [OK_RESULT({ damage: d }), OK_RESULT({ damage: d })];
+    const said = (page) => ['rn-phase', 'rn-files', 'rn-bytes', 'rn-speed', 'rn-cancel'].map(id => page.el(id).textContent).join('|');
+    for (const multi of [false, true]) {
+      const what = (multi ? 'several rolls' : 'one roll') + ': ', gates = [held(), held(), held()]; let n = 0, skips = 0;
+      const page = await withSetup({ api: { startCopy: async () => { const k = n++; await gates[k].p; return with2(D({ skipped: k === 0, left: k === 0 ? 1 : 0 })); }, skipDamageCheck: async () => { skips++; }, offloadFinish: async () => ANSWER(), offloadFinishRun: async () => ({}) } });
+      if (!multi) one(page);
+      await go(page, 100);
+      const tell = (o) => page.events.onCopyProgress(o);
+      tell({ phase: 'verify', pass: 'dest', destIndex: 0, copiedFiles: 1, totalFiles: 4, copiedBytes: 50, totalBytes: 400, speed: 9e6, eta: 9, errors: 2 });
+      ok(page.el('rn-cancel').textContent === 'Cancel', what + 'while it verifies the button is Cancel');
+      page.fire('#rn-cancel', 'click'); const asked = page.el('rn-stop').hidden === false;
+      tell({ phase: 'check', copiedFiles: 120, totalFiles: 512 });
+      ok(asked && page.el('rn-stop').hidden === true, what + 'an open stop question closes when the check appears');
+      ok(said(page) === 'Checking for damage|120 of 512|-|-|Skip damage check' && page.el('rn-eta').textContent === '-', what + said(page));
+      ok(!page.el('rn-errors').hidden && page.el('rn-errors').textContent === '2 errors so far. Do not format this card.', what + 'the red line with the errors stays');
+      tell({ phase: 'check-card', copiedFiles: 1, totalFiles: 1, bytes: 10, totalBytes: 100 });
+      ok(said(page) === 'Reading the card again|1 of 1|-|-|Skip damage check', what + said(page));
+      page.fire('#rn-cancel', 'click'); page.fire('#rn-cancel', 'click'); await page.settle(5);
+      tell({ phase: 'check', copiedFiles: 121, totalFiles: 512 });
+      ok(skips === 1 && page.el('rn-stop').hidden === true && !page.calledWith('cancelCopy').length && page.el('rn-cancel').disabled, what + 'Skip asks nothing, stops no copy, and is sent once');
+      gates[0].release(); await page.settle(200);
+      if (multi) {
+        ok(page.get('P').run.i === 1 && page.el('rn-cancel').textContent === 'Cancel' && !page.el('rn-cancel').disabled && page.el('rn-errors').hidden, what + 'the next roll: Cancel again, nothing left of the check');
+        tell({ phase: 'check', copiedFiles: 1, totalFiles: 2 }); page.fire('#rn-cancel', 'click'); ok(skips === 2, what + 'its check can be skipped on its own');
+        gates[1].release(); gates[2].release(); await page.settle(300);
+      }
+      ok(page.get('P').screen === 'done' && page.el('dn-verdict').textContent === 'Verified' && list(page, 'dn-lines').includes((multi ? 'S003: ' : '') + 'The damage check was skipped.'), what + 'the result is verified and says that the check was skipped');
+    }
+    // A call that main refuses: the button works again.
+    { const g = held(), page = await withSetup({ api: { startCopy: async () => { await g.p; return with2(D()); }, skipDamageCheck: async () => { throw new Error('x'); }, offloadFinish: async () => ANSWER() } }); one(page); await go(page, 100);
+      page.events.onCopyProgress({ phase: 'check', copiedFiles: 1, totalFiles: 2 }); page.fire('#rn-cancel', 'click'); await page.settle(5);
+      ok(!page.el('rn-cancel').disabled, 'a Skip that did not arrive can be pressed again'); g.release(); await page.settle(50); }
+    for (const multi of [false, true]) {
+      const what = (multi ? 'several rolls' : 'one roll') + ', a damaged file: ', stays = '1 file is damaged; the card stays in.'; let n = 0; const asks = [], kinds = [];
+      const page = await withSetup({ api: { offloadPrefsLoad: prefsAnswer({ ejectAfterVerified: true }), startCopy: async () => with2(D(n++ === 0 ? { damaged: [BAD] } : {})),
+        offloadFinish: async (p) => { kinds.push(p.summary.kind); if (!multi) asks.push(p.eject); return ANSWER(multi ? {} : { ejectError: stays }); }, offloadFinishRun: async (p) => { asks.push(p.eject); return { ejectError: stays }; } } });
+      if (!multi) one(page);
+      await go(page, 500); const P = page.get('P');
+      ok(page.el('dn-verdict').textContent === '1 file damaged' && page.el('scr-done').dataset.kind === 'damaged' && kinds[0] === 'damaged', what + 'the title, and the band of its own');
+      if (multi) ok(page.el('dn-rolls').children[0].children[0].children[2].className === 'dr-state damaged', what + 'its row says so');
+      ok(page.el('dn-lines').children[0].className === 'file' && list(page, 'dn-lines')[0] === (multi ? 'S003: ' : '') + 'T2.WAV: the end is missing', what + 'the line of the file');
+      ok(asks.join() === 'true' && list(page, 'dn-after').includes(stays), what + 'main is asked for the eject and says why the card stays in');
+      page.events.onCardInserted(CAM, true); await page.settle(100);
+      ok(P.screen === 'done' && P.cards.length === 2 && !P.su.countdown && P.done.summary.namesDamage, what + 'the next card is only listed');
+      page.fire('#dn-done', 'click'); ok(P.screen === 'idle' && page.el('idle-cards').children.length === 2, what + 'after Done both cards are there');
+    }
+    { const page = await withSetup({ api: { startCopy: async () => with2(D({ damaged: [BAD] })).map(r => Object.assign(r, { partial: true })), offloadFinish: async () => ANSWER() } }); one(page); await go(page);
+      ok(list(page, 'dn-lines').some(t => /^PARTIAL/.test(t)) && page.el('scr-done').dataset.kind === 'damaged', 'dates left on the card as well: the damaged look wins, the PARTIAL line stays'); }
+    { const page = await withSetup({ api: { startCopy: async () => with2({ damaged: 'odd', left: {} }), offloadFinish: async () => ANSWER() } }); one(page); await go(page);
+      ok(page.el('dn-verdict').textContent === 'Verified', 'an odd answer of the check: the result is there, Verified'); }
+  }
+
   H.cleanup();
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

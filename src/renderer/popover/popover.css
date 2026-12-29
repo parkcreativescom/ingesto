@@ -209,6 +209,13 @@ input[type="checkbox"]:checked::after{content:"";position:absolute;inset:1px;bac
 input[type="radio"]:checked{border-width:5px;}
 input[type="checkbox"]:disabled{cursor:default;}
 
+/* what earlier offloads found on this card: above the dates, one line per roll, and under a date */
+.warn.damaged{width:auto;margin:var(--s1) 0 var(--s2);padding:var(--s2) var(--s3);list-style:none;overflow-wrap:anywhere;}
+.warn.damaged li + li{margin-top:var(--s2);}
+/* The date a project's name begins with is not cut at its hyphens. */
+.warn.damaged .whole{white-space:nowrap;}
+.day-damaged{margin-top:var(--s1);}
+
 /* dates on the card */
 #su-days{display:flex;flex-direction:column;gap:1px;}
 /* a row reaches the window's edges so the box and text stay on the column's edge */
@@ -287,6 +294,9 @@ input[type="checkbox"]:disabled{cursor:default;}
 #scr-done[data-kind="verified"]{--fill:var(--ok);--on-fill:var(--night);--glyph:var(--g-check);}
 #scr-done[data-kind="partial"]{--fill:var(--warn);--on-fill:var(--night);--glyph:var(--g-half);}
 #scr-done[data-kind="copied"]{--fill:var(--warn);--on-fill:var(--night);--glyph:var(--g-open);}
+/* The copies are complete, files on the card are damaged: yellow, with an exclamation mark. */
+:root{--g-bang:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6.25 1h3.5v9h-3.5zM6.25 11.75h3.5V15h-3.5z'/%3E%3C/svg%3E");}
+#scr-done[data-kind="damaged"]{--fill:var(--warn);--on-fill:var(--night);--glyph:var(--g-bang);}
 #scr-done[data-kind="failed"]{--fill:var(--bad);--on-fill:var(--night);--glyph:var(--g-cross);}
 #scr-done[data-kind="cancelled"]{--fill:var(--bad);--on-fill:var(--night);--glyph:var(--g-stop);}
 .done-hd,.lead{margin-left:calc(-1 * var(--edge));margin-right:calc(-1 * var(--edge));padding-left:var(--edge);padding-right:var(--edge);background:var(--fill);color:var(--on-fill);}
@@ -305,9 +315,10 @@ input[type="checkbox"]:disabled{cursor:default;}
 .dr-when{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .dr-state{--glyph:var(--g-none);font-weight:700;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;padding:1px 0;}
 .dr-state::before{content:"";flex:none;width:11px;height:11px;background:currentColor;-webkit-mask:var(--glyph) center/contain no-repeat;mask:var(--glyph) center/contain no-repeat;}
-.dr-state.verified{color:var(--ok-t);--glyph:var(--g-check);} .dr-state.copied{background:var(--warn);color:var(--night);padding:1px 6px;--glyph:var(--g-open);}
+.dr-state.verified{color:var(--ok-t);--glyph:var(--g-check);} .dr-state.copied,.dr-state.damaged{background:var(--warn);color:var(--night);padding:1px 6px;--glyph:var(--g-open);}
 .dr-state.failed,.dr-state.cancelled{background:var(--bad);color:var(--night);padding:1px 6px;}
 .dr-state.failed{--glyph:var(--g-cross);} .dr-state.cancelled{--glyph:var(--g-stop);}
+.dr-state.damaged{--glyph:var(--g-bang);}
 .dr-state.none,.dr-state.refused{color:var(--text2);}
 .dr-sub{font-size:var(--t-sm);color:var(--text2);padding-left:calc(40px + var(--s2));font-variant-numeric:tabular-nums;}
 .dr-facts{flex:1;min-width:0;}
@@ -317,6 +328,9 @@ input[type="checkbox"]:disabled{cursor:default;}
 .lines{list-style:none;font-size:var(--t-sm);color:var(--text2);}
 .lines li{padding:3px 0;overflow-wrap:anywhere;}
 .lines li.partial{color:var(--warn-t);font-weight:700;}
+/* The damaged files, and what to do with the card: to be read before the grey lines. */
+.lines li.file{color:var(--text);}
+.lines li.hint-card{font-weight:700;margin-bottom:var(--s2);}
 /* Media stayed on the card: never a line among others. */
 .lines li.left{margin:var(--s2) calc(-1 * var(--edge)) var(--s3);padding:var(--s3) var(--edge);background:var(--warn);color:var(--night);font-size:var(--t-md);font-weight:700;}
 /* What main adds to the result: under the buttons, so that none of them moves. */

@@ -138,7 +138,23 @@ function driveChanged(d) {
   }
   rereadList(su);
 }
-function rereadList(su) { readProjects(su).then((other) => { if (other && P.su === su && setupOpen()) loadProject(false); }); }
+function rereadList(su) { askDamaged(su); readProjects(su).then((other) => { if (other && P.su === su && setupOpen()) loadProject(false); }); }
+// What earlier offloads found on this card, over all listed projects: main says it with the
+// card's dates. The project drive is often plugged in after the card, so it is asked once more
+// when the project list is read again; of that answer only this is taken. The answer to
+// the question asked last counts, whenever it comes.
+async function askDamaged(su) {
+  const mine = ++su.damageAsked;
+  const days = await API.cardDays(su.card.path, su.rolloverRead).catch(() => null);
+  if (days && takeDamaged(su, days, mine) && P.su === su && P.screen === 'setup' && !P.run) renderSetup();
+}
+function takeDamaged(su, days, asked) {
+  // Another card under the same name has an announcement of its own.
+  if (asked < su.damageTaken || (su.days && su.days.print !== days.print)) return false;
+  su.damageTaken = asked; su.damagedBefore = damagedBeforeOf(days);
+  if (su.damagedBefore.length && P.su === su) stopCountdown();
+  return true;
+}
 // An answer that came with a project just read: its numbers are for that folder. The list
 // is read again when it is not the folder the page knew.
 function takeDrive(su, d) {
@@ -198,6 +214,7 @@ async function askDrive() {
 async function readCard(su, first) {
   const hour = P.prefs.rolloverHour;
   su.rolloverRead = hour;
+  const asked = ++su.damageAsked;
   const [facts, days] = await Promise.all([
     // The facts once: the first reading, or when an earlier one was dropped before they came.
     first || !su.facts ? API.cardFacts(su.card.path).catch(() => null) : Promise.resolve(su.facts),
@@ -208,6 +225,7 @@ async function readCard(su, first) {
   // Date field empty, bp 2026-12-07).
   if (P.su !== su || su.rolloverRead !== hour || (P.run && P.run.setup === su)) return false;
   su.facts = facts; su.days = days; su.allDays = (days && days.days) || []; su.cardRead = true;
+  if (days) takeDamaged(su, days, asked);
   // A new project's date is suggested from the card's latest recording date,
   // unless one was picked meanwhile.
   if (!su.dateTouched && days && days.latestDay) su.newDate = days.latestDay;
@@ -606,7 +624,7 @@ async function runRollsFrom(run, from, firstPayload, resume, prior) {
   renderRunning(null);
   const res = await runRolls(run.rolls, from, {
     start: (i, payload) => {
-      run.i = i; run.state = {}; run.ended = ''; run.reporting = false; run.checking = false; run.rollStarted = Date.now();
+      run.i = i; run.state = {}; run.skipped = -1; run.ended = ''; run.reporting = false; run.checking = false; run.rollStarted = Date.now();
       // A stop question left open belongs to the roll that starts now.
       setText('rn-stop-text', stopText(run.rolls, i));
       if (P.run === run) renderRunning(null);
@@ -651,6 +669,15 @@ async function runRollsFrom(run, from, firstPayload, resume, prior) {
 // ── Running ─────────────────────────────────────────────────────────────────
 API.onCopyProgress((d) => { if (P.run && P.screen === 'running') renderRunning(d); });
 bind('#rn-cancel', 'click', () => {
+  // Only the damage check is left: it ends for this roll, and nothing is asked, because the
+  // copy is complete. The next roll is checked again.
+  if (P.run && P.run.checksDamage) {
+    const run = P.run, i = run.i;
+    if (run.skipped === i) return;
+    run.skipped = i; drawCancel(run);
+    API.skipDamageCheck().catch(() => { if (run.skipped === i) run.skipped = -1; if (P.run === run) drawCancel(run); });
+    return;
+  }
   if (P.run) setText('rn-stop-text', stopText(P.run.rolls, P.run.i, P.run.ended, P.run.stopRequested));
   // Stopped already: the question only says what happens, there is nothing to keep or stop.
   const over = !!P.run && P.run.stopRequested;
@@ -712,7 +739,7 @@ async function finishRoll(run, i, results) {
       last: i === run.rolls.length - 1 || summary.kind === 'cancelled',
       autoStarted: run.autoStarted, startedAt: multi ? run.rollStarted : run.started, endedAt: Date.now(),
       source: cardOf(su),
-      eject: !multi && !!P.prefs.ejectAfterVerified && summary.kind === 'verified',
+      eject: !multi && asksEject(summary),
     });
   } catch (e) { fin = { verified: false, errors: ['The report of ' + r.roll + ' could not be written: ' + String((e && e.message) || e)] }; }
   run.finishes[i] = fin || {};
@@ -720,6 +747,8 @@ async function finishRoll(run, i, results) {
   // What main decided about the verification overrules the panel's word.
   if (!multi) takeFinish(mine, fin);
 }
+// With damaged files too: main then keeps the card in, and says why.
+function asksEject(summary) { return !!P.prefs.ejectAfterVerified && (summary.kind === 'verified' || summary.kind === 'damaged'); }
 // The card for main's finish steps: its print too, so that only this card is ejected.
 function cardOf(su) { return { path: su.card.path, name: su.card.label || su.card.name, print: (su.days && su.days.print) || '' }; }
 // Main has answered for this result: the answer goes into what it holds already.
@@ -750,7 +779,7 @@ async function finishRun(run, res) {
     fin = await API.offloadFinishRun({
       runId: run.runId, project: su.projectName, source: cardOf(su),
       rolls: run.rolls.map(x => ({ roll: x.roll, dayNo: x.dayNo, shootDate: x.day })), leftOnCard: leftOnCard(su),
-      eject: !!P.prefs.ejectAfterVerified && summary.kind === 'verified',
+      eject: asksEject(summary),
     });
   } catch (_) { fin = null; }
   takeFinish(done, fin);
@@ -842,6 +871,7 @@ bind('#st-verify', 'change', (e) => { if (e.target && e.target.name === 'verify'
 bind('#st-auto-open', 'change', function () { savePrefs({ autoOpen: this.checked }); });
 bind('#st-auto-start', 'change', function () { savePrefs({ autoStart: this.checked }); });
 bind('#st-md5', 'change', function () { savePrefs({ alsoMd5: this.checked }); });
+bind('#st-damage', 'change', function () { savePrefs({ damageCheck: this.checked }); });
 bind('#st-eject', 'change', function () { savePrefs({ ejectAfterVerified: this.checked }); });
 bind('#st-login', 'change', async function () { P.loginItem = await API.setLoginItem(this.checked).catch(() => P.loginItem); renderSettings(); });
 bind('#st-operator', 'change', function () { savePrefs({ operator: this.value.trim() }); });
