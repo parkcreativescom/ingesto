@@ -24,17 +24,28 @@
 //               gray     one channel, with the sampling 2x2 in the header
 //               progressive
 //               mpf      an index of pictures (MPF) and a second picture
+//               small    a small picture in the EXIF block, behind its tables
+//               restart  a restart mark after so many units of blocks
+//               blank    the lower half has one colour
 //   makeMov     brand    'qt  ' (default) or 'mp42'
 //               codec    'avc1' (default), 'apch' or another ProRes 422 tag, 'hvc1', 'aprn'
 //               indexFirst  the index in front of the picture data, as the S1 II writes it
 //               frames   default 3
 //               open     no index: a recording that was never closed
 //   makeMp4     makeMov with the brand mp42
+//   makeTiffRaw order    'II' (default) or 'MM'; magic, two characters (default '*\0')
+//               model, tiles (4 of them in place of one strip)
+//               sub      the picture data in a sub table, a preview in the first one
+//               preview  a preview with [place, length] in the first table, inside the file or not
+//               compression, stated   the length the strip states (default: its own)
+//   makeRaf, makeX3f, makeCr3 (model), makeHeic (thumb: [place, length] of a small picture)
+//   makeMxf     noFooter  the header does not name the place of the last part
 //
 // What can be decoded: RW2, JPG, and the clips with avc1 (H.264, every macroblock
 // as plain samples) and ProRes 422. The clips with hvc1 and aprn only have the
 // right shape: the tables, and in hvc1 the chain of units with their lengths, are
-// in order, but there is no picture in them.
+// in order, but there is no picture in them. The same goes for makeTiffRaw and the
+// makers below it: every piece is where the file says, the picture data are any bytes.
 //
 //   cut(buf, share)                 the first part of a file, 0.5 is half of it
 //   zeros(buf, from, to)            a copy with zeros in that place
@@ -97,18 +108,21 @@ function putDiff(bits, codes, diff, run) {
 
 // A TIFF directory with its values behind it. tags: [tag, type, value], type 2 text,
 // 3 and 4 numbers, 7 bytes. at: where it stands, counted as the places in it are.
-function tiffDir(tags, at) {
-  const head = [u16(tags.length)], tail = [];
+// 3 and 4 may be lists. big: the high byte of a number first.
+function tiffDir(tags, at, big) {
+  const [n16, n32] = big ? [b16, b32] : [u16, u32];
+  const head = [n16(tags.length)], tail = [];
   let free = at + 2 + 12 * tags.length + 4;
   for (const [tag, type, value] of tags) {
-    let v = type === 3 ? u16(value) : type === 4 ? u32(value) : type === 2 ? Buffer.from(value + '\0', 'latin1') : value;
-    const count = type === 3 || type === 4 ? 1 : v.length;
+    const list = [].concat(value);
+    let v = type === 3 ? Buffer.concat(list.map(n16)) : type === 4 ? Buffer.concat(list.map(n32)) : type === 2 ? Buffer.from(value + '\0', 'latin1') : value;
+    const count = type === 3 || type === 4 ? list.length : v.length;
     if (v.length <= 4) v = Buffer.concat([v, Buffer.alloc(4 - v.length)]);
     else {
       if (v.length % 2) v = Buffer.concat([v, Buffer.alloc(1)]);
-      tail.push(v); free += v.length; v = u32(free - v.length);
+      tail.push(v); free += v.length; v = n32(free - v.length);
     }
-    head.push(u16(tag), u16(type), u32(count), v);
+    head.push(n16(tag), n16(type), n32(count), v);
   }
   return Buffer.concat([...head, u32(0), ...tail]);
 }
@@ -202,7 +216,8 @@ function exif(o) {
   const date = o.date || '2026:12:19 10:00:00';
   const main = (sub) => tiffDir([[0x10f, 2, 'Panasonic'], [0x110, 2, o.model || 'DC-S1M2'], [0x112, 3, 1], [0x132, 2, date], [0x8769, 4, sub]], 8);
   const sub = 8 + main(0).length;
-  return segment(0xe1, Buffer.from('Exif\0\0II*\0', 'latin1'), u32(8), main(sub), tiffDir([[0x9000, 7, Buffer.from('0230')], [0x9003, 2, date]], sub));
+  const small = o.small ? jpg({ width: 32, height: 16 }, seedOf(o) + 3333) : Buffer.alloc(0);
+  return segment(0xe1, Buffer.from('Exif\0\0II*\0', 'latin1'), u32(8), main(sub), tiffDir([[0x9000, 7, Buffer.from('0230')], [0x9003, 2, date]], sub), small);
 }
 // The index of pictures. Places count from the 'II' in it, the first picture is 0.
 function mpf(first, second, at) {
@@ -220,12 +235,15 @@ function jpg(o, seed, index) {
   for (const p of parts) {
     p.wide = p.h * across;
     p.blocks = Array.from({ length: p.wide * p.v * down }, () => [random(61) - 30, ...Array.from({ length: 63 }, (_, i) => (i < 12 && !random(3) ? random(15) - 7 : 0))]);
+    if (o.blank) for (let i = p.blocks.length >> 1; i < p.blocks.length; i++) p.blocks[i].fill(0);
     p.cols = Math.ceil(Math.ceil(width * p.h / maxH) / 8); p.rows = Math.ceil(Math.ceil(height * p.v / maxV) / 8);
   }
   const dcCodes = codesOf(DC_CODES), acCodes = codesOf(AC_CODES);
   // One scan: which channels, from which number of a block to which.
   const scan = (list, from, to) => {
-    const bits = new Bits(), last = parts.map(() => 0);
+    let bits = new Bits();
+    const last = parts.map(() => 0), data = [];
+    const close = () => { for (const v of bits.align(1).bytes()) { data.push(v); if (v === 0xff) data.push(0); } bits = new Bits(); last.fill(0); };
     const put = (p, x, y) => {
       const b = p.blocks[y * p.wide + x], c = parts.indexOf(p);
       if (!from) { putDiff(bits, dcCodes, b[0] - last[c]); last[c] = b[0]; }
@@ -237,10 +255,11 @@ function jpg(o, seed, index) {
       if (run) bits.put(...acCodes.get(0));
     };
     if (list.length === 1) for (let y = 0; y < list[0].rows; y++) for (let x = 0; x < list[0].cols; x++) put(list[0], x, y);
-    else for (let my = 0; my < down; my++) for (let mx = 0; mx < across; mx++)
+    else for (let my = 0, n = 0; my < down; my++) for (let mx = 0; mx < across; mx++, n++) {
+      if (o.restart && n && n % o.restart === 0) { close(); data.push(0xff, 0xd0 | (n / o.restart - 1) % 8); }
       for (const p of list) for (let y = 0; y < p.v; y++) for (let x = 0; x < p.h; x++) put(p, mx * p.h + x, my * p.v + y);
-    const data = [];
-    for (const v of bits.align(1).bytes()) { data.push(v); if (v === 0xff) data.push(0); }
+    }
+    close();
     return Buffer.concat([segment(0xda, Buffer.from([list.length, ...list.flatMap(p => [parts.indexOf(p) + 1, 0]), from, to, 0])), Buffer.from(data)]);
   };
   // Never more than three zeros between two numbers.
@@ -254,6 +273,7 @@ function jpg(o, seed, index) {
     segment(0xdb, Buffer.from([0]), Buffer.from(Array.from({ length: 64 }, (_, i) => 8 + (i >> 2)))),
     segment(o.progressive ? 0xc2 : 0xc0, Buffer.from([8]), b16(height), b16(width), Buffer.from([parts.length, ...parts.flatMap((p, i) => [i + 1, p.h << 4 | p.v, 0])])),
     segment(0xc4, codeTable(0x00, DC_CODES), codeTable(0x10, AC_CODES)),
+    o.restart ? segment(0xdd, b16(o.restart)) : Buffer.alloc(0),
     ...(o.progressive ? [scan(parts, 0, 0), ...parts.map(p => scan([p], 1, 63))] : [scan(parts, 0, 63)]),
     Buffer.from([0xff, 0xd9]),
   ]);
@@ -383,6 +403,67 @@ function makeMov(opts) {
 }
 const makeMp4 = (opts) => makeMov(Object.assign({ brand: 'mp42' }, opts));
 
+// ── Other photos, and MXF: the right shape, no picture ──────────────────────
+
+// Bytes that hold no FF and no zero, so nothing in them looks like a mark.
+const filling = (n, seed) => randomBytes(n, seed).map(v => 16 + v % 200);
+
+function makeTiffRaw(opts) {
+  const o = Object.assign({ order: 'II', magic: '*\0', model: 'Test RAW', width: 64, height: 40 }, opts), big = o.order === 'MM';
+  const RAW = 1024, n = o.tiles ? 4 : 1, size = o.width * o.height / n, places = Array.from({ length: n }, (_, i) => RAW + i * size);
+  const picture = [[0x100, 4, o.width], [0x101, 4, o.height], [0x103, 3, o.compression || 1]].concat(o.tiles
+    ? [[0x144, 4, places], [0x145, 4, places.map(() => size)]] : [[0x111, 4, places], [0x117, 4, o.stated || size]]);
+  const names = [[0x10f, 2, 'Offload'], [0x110, 2, o.model]], preview = o.preview ? [[0x201, 4, o.preview[0]], [0x202, 4, o.preview[1]]] : [];
+  const order = (tags) => tags.sort((a, b) => a[0] - b[0]);
+  const head = Buffer.alloc(RAW), put = (b, at) => b.copy(head, at);
+  put(Buffer.concat([Buffer.from(o.order + o.magic, 'latin1'), (big ? b32 : u32)(8)]), 0);
+  if (o.sub) {
+    // The strip of the first table is a small picture: here it even lies outside the file.
+    put(tiffDir(order([[0xfe, 4, 1], [0x111, 4, 9000000], [0x117, 4, 500], [0x14a, 4, 512], ...names, ...preview]), 8, big), 8);
+    put(tiffDir([[0xfe, 4, 0], ...picture], 512, big), 512);
+  } else put(tiffDir(order([...picture, ...names, ...preview]), 8, big), 8);
+  return Buffer.concat([head, filling(o.width * o.height, seedOf(o)), behind(o)]);
+}
+
+function makeRaf(opts) {
+  const o = opts || {}, small = jpg({ model: o.model || 'X-Test' }, seedOf(o)), at = up(160 + small.length, 16), head = Buffer.alloc(at);
+  head.write('FUJIFILMCCD-RAW 0201', 0, 'latin1');
+  [160, small.length, 0, 0, at, 3000].forEach((v, i) => head.writeUInt32BE(v, 84 + 4 * i));
+  small.copy(head, 160);
+  return Buffer.concat([head, filling(3000, seedOf(o)), behind(o)]);
+}
+function makeX3f(opts) {
+  const o = opts || {}, head = Buffer.alloc(264), sections = [['PROP', 200], ['IMAG', 3000]], list = [];
+  head.write('FOVb', 0, 'latin1'); head.writeUInt32LE(0x20002, 4);
+  let at = head.length;
+  const data = sections.map(([name, n], i) => { list.push(u32(at), u32(n), Buffer.from(name)); at += n; return filling(n, seedOf(o) + i); });
+  return Buffer.concat([head, ...data, Buffer.from('SECd'), u32(0x20000), u32(sections.length), ...list, u32(at), behind(o)]);
+}
+function makeCr3(opts) {
+  const o = Object.assign({ width: 48, height: 32, brand: 'crx ' }, opts), random = randomFrom(seedOf(o)), { samples } = shapeOfProresRaw(o.width, o.height, 1, random);
+  const ftyp = box('ftyp', Buffer.from('crx '), b32(1), Buffer.from('crx isom'));
+  const tags = Buffer.concat([Buffer.from('II*\0', 'latin1'), u32(8), tiffDir([[0x10f, 2, 'Canon'], [0x110, 2, o.model || 'Canon EOS Test']], 8)]);
+  const own = box('uuid', Buffer.from('85c0b687820f11e08111f4ce462b6a48', 'hex'), box('CMT1', tags));
+  const moov = (at) => box('moov', own, index(o, o.width, o.height, 'CRAW', zero(0), samples, at).subarray(8));
+  return Buffer.concat([ftyp, moov(ftyp.length + moov(0).length + 8), box('mdat', ...samples), behind(o)]);
+}
+function makeHeic(opts) {
+  const o = opts || {}, picture = filling(3000, seedOf(o)), brand = Buffer.from(o.brand || 'heic');
+  const ftyp = box('ftyp', brand, zero(4), Buffer.from('mif1'), brand);
+  const item = (id, place, length) => Buffer.concat([b16(id), b16(0), b16(1), b32(place), b32(length)]);
+  const meta = (at) => box('meta', zero(4),
+    box('hdlr', zero(8), Buffer.from('pict'), zero(13)), box('pitm', zero(4), b16(1)),
+    box('iloc', zero(4), Buffer.from([0x44, 0]), b16(o.thumb ? 3 : 2), item(1, at, 2000), item(2, at + 2000, 1000), ...(o.thumb ? [item(3, ...o.thumb)] : [])),
+    ...(o.thumb ? [box('iref', zero(4), box('thmb', b16(3), b16(1), b16(1)))] : []));
+  return Buffer.concat([ftyp, meta(ftyp.length + meta(0).length + 8), box('mdat', picture), behind(o)]);
+}
+function makeMxf(opts) {
+  const o = opts || {}, key = (text) => Buffer.from('060e2b34' + text, 'hex'), long = (n) => Buffer.concat([Buffer.from([0x83]), b32(n).subarray(1)]);
+  const b64 = (n) => Buffer.concat([b32(0), b32(n)]), body = filling(3000, seedOf(o)), PACK = 88, footer = 20 + PACK + 20 + body.length;
+  const part = (kind, at, before) => Buffer.concat([key('020501010d010201010' + kind + '0400'), long(PACK), b16(1), b16(3), b32(1), b64(at), b64(before), b64(o.noFooter ? 0 : footer), zero(PACK - 32)]);
+  return Buffer.concat([part(2, 0, 0), key('01020101 0d010301 15010500'.replace(/ /g, '')), long(body.length), body, part(4, footer, 0), behind(o)]);
+}
+
 // ── Damage, and a set of files on a folder ──────────────────────────────────
 
 const cut = (buf, share) => Buffer.from(buf.subarray(0, Math.floor(buf.length * share)));
@@ -401,4 +482,4 @@ function writeCard(folder, files) {
   });
 }
 
-module.exports = { makeRw2, makeJpg, makeMov, makeMp4, cut, zeros, withBeginningOf, writeCard };
+module.exports = { makeRw2, makeJpg, makeMov, makeMp4, makeTiffRaw, makeRaf, makeX3f, makeCr3, makeHeic, makeMxf, cut, zeros, withBeginningOf, writeCard };
