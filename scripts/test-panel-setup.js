@@ -247,6 +247,33 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     ok(rows().length === 3 && rows().every((li, i) => li === had[i]) && chosen() === 'NIGHT_MARKET', 'the rows are the same elements, and the mark is on the proposed project (' + chosen() + ')');
   }
 
+  // The Shooting Date menu: the answer about the project moves the date on screen while it is open.
+  for (const how of ['the main drive changes', 'a drive comes back', 'a name is typed', 'a Control-click on a date']) {
+    let gate = null, state = PROJECT, check = null;
+    const own = how === 'the main drive changes' ? { projectsRoot2: '/Volumes/SSD/Projects' } : {};
+    const page = await withSetup({ card: CAM, pick: how !== 'a name is typed', api: { offloadPrefsLoad: prefsAnswer(own), projectState: async () => { if (gate) await gate.p; return state; }, projectCardCheck: async () => check } });
+    const drive = (n) => ({ key: 'k' + n, choice: n, folder: n === 1 ? '/Volumes/RAID/Projects' : '/Volumes/SSD/Projects', refused: '', first: { folder: '/Volumes/RAID/Projects', name: 'RAID' }, second: { folder: '/Volumes/SSD/Projects', name: 'SSD' } });
+    if (how === 'a drive comes back') { state = Object.assign({}, PROJECT, { missing: ['/Volumes/BACKUP/Projects'] }); page.get('loadProject')(false); await page.settle(50); state = PROJECT; }
+    const rows = () => page.el('su-date-list').children, chosen = () => rows().filter(li => li.attrs['aria-selected'] === 'true').map(li => li.dataset.value).join();
+    // 22 Dec is in the project already, so that date comes up unticked.
+    const press = () => { page.fire('#su-date-btn', 'click'); return [rows().slice(), chosen()]; };
+    let had, first, from = '2026-12-22', to = '2026-12-21';
+    if (how === 'a Control-click on a date') {
+      // 22 Dec unticked, then every date flips: it is ticked alone.
+      dayClick(page, '2026-12-22'); [from, to] = [to, from]; [had, first] = press();
+      page.fire('#su-days', 'contextmenu', { ctrlKey: true, target: { closest: () => ({ querySelector: () => ({ dataset: { day: '2026-12-22' }, disabled: false }) }) } });
+    } else {
+      gate = held(); check = { perDay: { '2026-12-22': { media: 2, ingested: 2, rolls: [] } }, skipKeysByDay: {}, totalIngested: 2 };
+      if (how === 'the main drive changes') { state = Object.assign({}, PROJECT, { drive: drive(2) }); page.events.onMainDrive(drive(2)); }
+      else if (how === 'a drive comes back') page.events.onVolumesChanged();
+      else type(page, 'ACME');
+      await page.settle(20); [had, first] = press();
+      gate.release(); await page.settle(500);
+    }
+    ok(first === from && su(page).fileUnder === to && !page.el('su-date-list').hidden && page.get('openDD') === page.el('su-date-list'), how + ', the Shooting Date menu is open: ' + first + ' is marked, then the date on screen is ' + su(page).fileUnder);
+    ok(had.length > 2 && rows().length === had.length && rows().every((li, i) => li === had[i]) && chosen() === su(page).fileUnder, 'the rows are the same elements, and the mark is on it (' + chosen() + ')');
+  }
+
   console.log('\n7f, V4: the answer of a project that is not the chosen one, and New project picked by hand');
   {
     const gate = held();

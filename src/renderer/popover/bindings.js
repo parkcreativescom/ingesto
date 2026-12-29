@@ -410,18 +410,17 @@ bind('#su-days', 'click', onDayClick);
 bind('#su-days', 'contextmenu', onDayClick);
 function setTicked(list) { setTicks(P.su, list); edited(); }
 bind('#su-only-new', 'change', function () { setOnlyNew(P.su, this.checked); edited(); });
+// The rows of the Shooting Date menu. Any date of the card, or today: a card shot
+// before midnight and offloaded the next morning is filed under the day it was shot.
+function dateMenu(su) {
+  const opts = [...new Set(su.allDays.map(d => d.day).concat([today()]))].sort();
+  return opts.map(d => ({ label: window.OffloadShared.displayDay(d), value: d, selected: d === su.fileUnder, sub: d === today() ? 'today' : '' }));
+}
 bind('#su-date-btn', 'click', (e) => {
   e.stopPropagation();
   const su = P.su; if (numbersWait(su)) return;
   if (openDD === $('su-date-list')) { closeDropdown(); return; }
-  // Any date of the card, or today: a card shot before midnight and offloaded
-  // the next morning is filed under the day it was shot.
-  const opts = [...new Set(su.allDays.map(d => d.day).concat([today()]))].sort();
-  openDropdown($('su-date-list'), opts.map(d => ({ label: window.OffloadShared.displayDay(d), value: d, selected: d === su.fileUnder,
-    sub: d === today() ? 'today' : '' })), (v) => {
-    setDate(su, v);
-    edited();
-  });
+  openDropdown($('su-date-list'), dateMenu(su), (v) => { setDate(su, v); edited(); });
 });
 bind('.step', 'click', function () {
   const d = Number(this.dataset.d), what = this.dataset.step;

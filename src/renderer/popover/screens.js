@@ -187,6 +187,8 @@ function renderSetup() {
   setText('su-roll', val(rollName(su)));
   setText('su-roll-src', known ? rollSourceText(su) : '');
   setText('su-date-text', val(su.fileUnder && S.displayDay(su.fileUnder)));
+  // The menu is open while the date moves (the project was read again): the mark goes along.
+  if (typeof openDD !== 'undefined' && openDD && openDD === $('su-date-list')) markChosen(openDD, dateMenu(su));
   setText('su-day', val(dayLabel(su.dayNo)));
   for (const b of document.querySelectorAll('.seg-btn')) b.setAttribute('aria-checked', String(b.dataset.media === su.media));
   show('su-letter-cell', su.media === 'camera');
