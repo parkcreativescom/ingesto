@@ -94,6 +94,12 @@ window.INGESTO_LANG_ZH_CN = {
     "Settings": "设置",
     "Language": "语言",
     "Language of the interface and of the reports.": "界面和报告使用的语言。",
+    // Offload: the switch between light and dark
+    "Appearance": "外观",
+    "Light or dark, for this window and the menu bar panel. System follows the computer.": "浅色或深色，用于此窗口和菜单栏面板。“系统”跟随电脑的设置。",
+    "System": "系统",
+    "Light": "浅色",
+    "Dark": "深色",
     "Card Tracking": "存储卡追踪",
     "Card tracking": "存储卡追踪",
     "Enable tracking": "开启追踪",

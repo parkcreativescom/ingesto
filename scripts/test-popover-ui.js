@@ -531,8 +531,9 @@ console.log('\nthe words of the panel (review D)');
   ok(/\.dd-list\{[^}]*z-index:10/.test(css) && /\.cal-pop\{[^}]*z-index:10/.test(css), 'the dropdowns and the calendar are above them');
   ok(/\.lead\{[^}]*margin-bottom:var\(--s3\)/.test(css), 'the done list sits --s3 under its lead');
   const lb = (css.match(/\.link-btn\{[^}]*\}/) || [''])[0];
-  const tsm = Number((css.match(/--t-sm:\s*(\d+(?:\.\d+)?)px/) || [])[1]);
-  const pad = Number((css.match(/--s2:\s*(\d+)px/) || [])[1]);
+  const theme = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'theme.css'), 'utf8');
+  const tsm = Number((theme.match(/--t-sm:\s*(\d+(?:\.\d+)?)px/) || [])[1]);
+  const pad = Number((theme.match(/--s2:\s*(\d+)px/) || [])[1]);
   ok(/padding:var\(--s2\) var\(--s1\)/.test(lb) && /margin:calc\(-1 \* var\(--s2\)\) calc\(-1 \* var\(--s1\)\)/.test(lb) && tsm * 1.4 + 2 * pad >= 24, 'the Report links get padding and the margin that cancels it: a target ' + Math.round(tsm * 1.4 + 2 * pad) + ' px high, the text where it was');
   const Sc2 = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'screens.js'), 'utf8');
   ok(/dayConflictText\(rows\)/.test(Sc2) && /copiesWord\(r\.copies\)/.test(Sc2) && /clipsWord\(f, su\.media\)/.test(Sc2) && /rollSourceText\(su\)/.test(Sc2) && /resumeNote\(dn, P\.cards\.some\(c => c\.path === dn\.cardPath\)\)/.test(Sc2) && !/RESUME_NOTE/.test(Sc2), 'the screens use those words');
@@ -921,7 +922,7 @@ console.log('\nreview 9, 11, 13: eject on the result of several rolls, one file,
   ok(L('summarize')([g()], su, PREFS).lines.includes('1 file was already offloaded: not copied again, not checked for damage.'), 'one roll: singular');
   const css = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'popover.css'), 'utf8');
   const foot = (css.match(/#scr-setup \.actions\{[^}]*\}/) || [''])[0];
-  ok(/margin-left:calc\(-1 \* var\(--edge\)\)/.test(foot) && /margin-right:calc\(-1 \* var\(--edge\)\)/.test(foot) && /padding-left:var\(--edge\)/.test(foot) && /padding-right:var\(--edge\)/.test(foot) && /--edge:\s*24px/.test(css) && /\.screen\{[^}]*padding:var\(--edge\)/.test(css), 'the setup\'s footer reaches the window\'s edges (the screen\'s padding, taken back and put in again)');
+  ok(/margin-left:calc\(-1 \* var\(--edge\)\)/.test(foot) && /margin-right:calc\(-1 \* var\(--edge\)\)/.test(foot) && /padding-left:var\(--edge\)/.test(foot) && /padding-right:var\(--edge\)/.test(foot) && /--edge:\s*24px/.test(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'theme.css'), 'utf8')) && /\.screen\{[^}]*padding:var\(--edge\)/.test(css), 'the setup\'s footer reaches the window\'s edges (the screen\'s padding, taken back and put in again)');
   // A rule with :not() counts for more than the one for the chosen date, so it has to leave that date out.
   const out = [...css.matchAll(/^(\.cal-grid button\.out[^{]*)\{[^}]*color:/gm)].map(m => m[1]);
   ok(out.length === 1 && out[0].includes(':not([aria-selected="true"])'), 'the calendar: a chosen date in a neighbouring month keeps the colour of a chosen date (7f, V5)');

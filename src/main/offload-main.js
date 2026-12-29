@@ -24,10 +24,11 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { app, ipcMain, dialog, powerSaveBlocker } = require('electron');
+const { app, ipcMain, dialog, powerSaveBlocker, nativeTheme } = require('electron');
 const tray = require('./tray');
 const cardWatch = require('./card-watch');
 const offloadPrefs = require('./offload-prefs');
+const appearance = require('./appearance');
 const mainDrive = require('./main-drive');
 const { getMountedVolumes } = require('./volumes');
 const { tryExecFile } = require('./util');
@@ -49,6 +50,8 @@ const isMac = process.platform === 'darwin';
 
 function init(c) {
   ctx = Object.assign(ctx, c || {});
+  // Light or dark, before a window is made.
+  appearance.init({ ipcMain, nativeTheme, userData: userData(), windows: () => [tray.popover(), ctx.getMainWindow()] });
   // The panel's window plumbing. Fire and forget: nothing waits on them.
   // A page drawn again has no offload of its own.
   ipcMain.on('popover-rendered', () => { setOpen([]); tray.onRendered(); });
@@ -70,7 +73,8 @@ function init(c) {
   ipcMain.handle('cards-refresh', async () => { await cardWatch.refresh(); return cardWatch.current(); });
   ipcMain.handle('offload-prefs-load', async () => prefs());
   ipcMain.handle('offload-prefs-save', async (_, p) => {
-    const saved = withDefaults(offloadPrefs.save(userData(), p));
+    // Never the appearance: the page's copy of it can be old, and appearance.js owns it.
+    const saved = withDefaults(offloadPrefs.save(userData(), Object.assign({}, p, { appearance: undefined })));
     // A drive with a folder on it is no card any more, or is one again: the scan says so, and tells the drive.
     if (['projectsRoot', 'projectsRoot2', 'backupRoot'].some(k => p && k in p)) cardWatch.refresh();
     return saved;

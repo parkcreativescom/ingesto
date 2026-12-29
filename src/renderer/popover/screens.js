@@ -201,7 +201,7 @@ function renderSetup() {
   // The menu is open while the date moves (the project was read again): the mark goes along.
   if (typeof openDD !== 'undefined' && openDD && openDD === $('su-date-list')) markChosen(openDD, dateMenu(su));
   setText('su-day', val(dayLabel(su.dayNo)));
-  for (const b of document.querySelectorAll('.seg-btn')) b.setAttribute('aria-checked', String(b.dataset.media === su.media));
+  for (const b of document.querySelectorAll('.seg-btn')) if (b.dataset.media) b.setAttribute('aria-checked', String(b.dataset.media === su.media));
   show('su-letter-cell', su.media === 'camera');
   setText('su-letter', val(su.letter));
   setText('su-rollno', val(pad3(su.rollNo)));

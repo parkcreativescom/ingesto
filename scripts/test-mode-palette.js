@@ -1,94 +1,72 @@
 #!/usr/bin/env node
-// The four copy modes are named and coloured in several places, and those
-// places used to disagree. SIZE CHECK wore GREEN on its COPY MODE badge (a
-// leftover from when the mode was called VERIFIED) while the end-of-ingest
-// window painted the same mode ORANGE, and the info panel still called it
-// "VERIFIED". Green also means "the transfer worked" everywhere else in the
-// app, so the one mode that does NOT check contents wore the colour meaning
-// "verified".
+// The four copy modes are named and drawn in several places, and those places
+// used to disagree: SIZE CHECK wore the green that means "verified" on its
+// COPY MODE badge while the end-of-ingest window painted it orange.
 //
-// Nothing enforced the agreement, so this suite reads the real CSS and the real
-// tables out of index.html and pins them together:
+// Offload (bp 2026-12-29): a mode wears no color of a result at all. Its badge
+// says how much is checked: the fuller, the more.
 //
-//   FAST        grey    no check
-//   SIZE CHECK  blue    partial check (sizes)
-//   SECURE      orange  contents verified
-//   PRO         violet  verified and the card read back
+//   FAST        outline only     no check
+//   SIZE CHECK  --hover          partial check (sizes)
+//   SECURE      --pick           contents verified
+//   PRO         --act, --on-act  verified, with checksum lists
+//
+// One badge class per mode, used everywhere; this suite pins the class, the
+// name and the tokens together, from the real CSS and the real tables.
 //
 //   node scripts/test-mode-palette.js
 //
-const fs   = require('fs');
-const path = require('path');
-
 const REND = require('./lib/source').RENDERER;
 
 let pass = 0, fail = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fail++; console.log('  FAIL ' + l); } };
 
-// The palette, once. Every check below reads back to this table.
+// The badges, once. Every check below reads back to this table.
 const WANT = {
-  fast:   { badge: 'bf', name: 'FAST',       token: '--grey',   sel: '#mode-fast.on'   },
-  normal: { badge: 'bn', name: 'SIZE CHECK', token: '--blue',   sel: '#mode-normal.on' },
-  slow:   { badge: 'bs', name: 'SECURE',     token: '--orange', sel: '#mode-slow.on'   },
-  pro:    { badge: 'bp', name: 'PRO',        token: '--pro',    sel: '#mode-pro.on'    },
+  fast:   { badge: 'bf', name: 'FAST',       token: '--m-fast',   type: 'var(--text)',   fill: 'transparent',  sel: '#mode-fast.on'   },
+  normal: { badge: 'bn', name: 'SIZE CHECK', token: '--m-size',   type: 'var(--text)',   fill: 'var(--hover)', sel: '#mode-normal.on' },
+  slow:   { badge: 'bs', name: 'SECURE',     token: '--m-secure', type: 'var(--text)',   fill: 'var(--pick)',  sel: '#mode-slow.on'   },
+  pro:    { badge: 'bp', name: 'PRO',        token: '--m-pro',    type: 'var(--on-act)', fill: 'var(--act)',   sel: '#mode-pro.on'    },
 };
+// window.css comes last, so its rule is the one in force.
+const last = (re) => [...REND.matchAll(re)].map(m => m[1]).pop() || '';
 
 console.log('\nthe COPY MODE badges');
 for (const k of Object.keys(WANT)) {
-  const w = WANT[k];
-  const m = REND.match(new RegExp('^\\.' + w.badge + '\\{([^}]*)\\}', 'm'));
-  ok(!!m, `.${w.badge} exists`);
-  if (m) ok(new RegExp('color:var\\(' + w.token + '\\)').test(m[1]),
-            `${w.name} badge is ${w.token} (${(m[1] || '').trim()})`);
-  // The badge text must be the mode's real name: "VERIFIED" lived on for two
-  // versions after the mode was renamed.
-  ok(new RegExp('class="mbadge ' + w.badge + '">' + w.name + '<').test(REND),
-     `and it reads "${w.name}"`);
+  const w = WANT[k], rule = last(new RegExp('^\\.' + w.badge + '\\{([^}]*)\\}', 'gm'));
+  ok(rule.includes(`color:var(${w.token});`) && rule.includes(`background:var(${w.token}-f);`), `${w.name} badge is ${w.token} (${rule})`);
+  ok(REND.includes(`${w.token}:${w.type};`) && REND.includes(`${w.token}-f:${w.fill};`), `which is ${w.type} on ${w.fill}`);
+  // "VERIFIED" lived on for two versions after the mode was renamed.
+  ok(REND.includes(`class="mbadge ${w.badge}">${w.name}<`), `and it reads "${w.name}"`);
 }
 
-console.log('\nthe selected-button tint agrees with the badge');
-for (const k of Object.keys(WANT)) {
-  const w = WANT[k];
-  const m = REND.match(new RegExp('^' + w.sel.replace(/[.#]/g, '\\$&') + '\\s*\\{([^}]*)\\}', 'm'));
-  ok(!!m && new RegExp('border-color:var\\(' + w.token + '\\)').test(m[1]),
-     `${w.sel} borders in ${w.token}`);
-  const s = REND.match(new RegExp('^' + w.sel.replace(/[.#]/g, '\\$&') + ' \\.msel\\{([^}]*)\\}', 'm'));
-  ok(!!s && new RegExp('color:var\\(' + w.token + '\\)').test(s[1]),
-     `and its "Selected" label too`);
-}
-
-console.log('\nthe end-of-ingest window uses the same four colours');
+console.log('\nthe chosen mode is chosen as everything else is');
 {
-  const m = REND.match(/const MODE_UI=\{([\s\S]*?)\};/);
-  ok(!!m, 'MODE_UI is there');
-  const body = m ? m[1] : '';
+  const m = /^(#mode-fast\.on,#mode-normal\.on,#mode-slow\.on,#mode-pro\.on)\{([^}]*)\}/m.exec(REND);
+  ok(!!m && m[2].includes('background:var(--pick);'), 'one rule for the four, in --pick');
+}
+
+console.log('\nthe end-of-ingest window wears the same badges');
+{
+  const body = (REND.match(/const MODE_UI=\{([\s\S]*?)\};/) || [])[1] || '';
   for (const k of Object.keys(WANT)) {
-    const w = WANT[k];
-    const e = body.match(new RegExp(k + ":\\['([^']*)','var\\((--[a-z0-9]+)\\)'\\]"));
-    ok(!!e, `MODE_UI.${k} is declared`);
-    if (e) {
-      ok(e[1] === w.name, `MODE_UI.${k} is named "${w.name}" (found "${e[1]}")`);
-      ok(e[2] === w.token, `MODE_UI.${k} is ${w.token} (found ${e[2]})`);
-    }
+    const e = body.match(new RegExp(k + ":\\['([^']*)','([^']*)'\\]"));
+    ok(!!e && e[1] === WANT[k].name && e[2] === WANT[k].badge, `MODE_UI.${k} is "${WANT[k].name}" in .${WANT[k].badge} (found ${e ? e.slice(1).join(', ') : 'nothing'})`);
   }
+  ok(/<span class="mbadge \$\{mBadge\}">\$\{mName\}<\/span>/.test(REND), 'and draws them as badges');
 }
 
 console.log('\nthe info panel says the same thing');
-for (const k of Object.keys(WANT)) {
-  const w = WANT[k];
-  ok(new RegExp('mi-badge[^>]*color:var\\(' + w.token + '\\)[^>]*>' + w.name + '(</span>| ·)').test(REND),
-     `the "${w.name}" entry carries ${w.token}`);
-}
+for (const w of Object.values(WANT))
+  ok(new RegExp('<span class="mi-badge ' + w.badge + '">' + w.name + '(</span>| ·)').test(REND), `the "${w.name}" entry wears .${w.badge}`);
 ok(!/>VERIFIED</.test(REND), 'and the old "VERIFIED" name is gone from the interface');
 
-console.log('\ngreen and red stay reserved for the result of a transfer');
+console.log('\ngreen, yellow and signal stay reserved for how a copy ended');
 {
-  const badges = Object.values(WANT).map(w => {
-    const m = REND.match(new RegExp('^\\.' + w.badge + '\\{([^}]*)\\}', 'm'));
-    return m ? m[1] : '';
-  }).join(' ');
-  ok(!/var\(--green\)/.test(badges), 'no mode badge is green');
-  ok(!/var\(--red\)/.test(badges), 'no mode badge is red');
+  const tokens = Object.values(WANT).map(w => w.type + w.fill).join(' ');
+  ok(!/--(ok|warn|bad|green|orange|red)\b/.test(tokens), 'no mode badge wears one of them');
+  const phases = (REND.match(/const TF_COL = \{([\s\S]*?)\};/) || [])[1] || '';
+  for (const p of ['copy', 'copied', 'verify', 'source']) ok(new RegExp(`${p}:'var\\(--(act|text2|third)\\)'`).test(phases), `the bar of "${p}" is none of them either`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

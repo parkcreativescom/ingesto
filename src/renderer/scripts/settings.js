@@ -78,6 +78,31 @@ function openSettings(){
 }
 function closeSettings(){ document.getElementById('settings-ov').classList.remove('open'); }
 
+// ── Offload: Appearance (light, dark or as the computer) ──────────────────
+// Main keeps the value for both windows (src/main/appearance.js), not the
+// preferences of this one. The page sends a choice and draws what main answers,
+// and hears of a change made in the panel.
+function drawLook(v) {
+  for (const b of document.querySelectorAll('#set-look .seg-btn')) {
+    const on = b.dataset.look === v;
+    b.setAttribute('aria-checked', String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+}
+async function chooseLook(b) {
+  const v = await window.ingesto.setAppearance(b.dataset.look).catch(() => null);
+  if (v) drawLook(v);
+}
+// The arrow keys move and choose, as in any group of radio buttons.
+function onLookKey(e) {
+  const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+  const all = [...document.querySelectorAll('#set-look .seg-btn')], i = all.indexOf(e.target);
+  if (!d || i < 0) return;
+  e.preventDefault();
+  const b = all[(i + d + all.length) % all.length];
+  b.focus(); chooseLook(b);
+}
+
 // Show a section's details only while its master switch is on
 function updateSettingsDetails(){
   const map = {

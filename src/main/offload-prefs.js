@@ -42,7 +42,10 @@ const DEFAULTS = Object.freeze({
   soundTemplate: SOUND_TEMPLATE,
   autoStart: false,
   lastProject: '',
+  appearance: 'system',   // light or dark: only appearance.js changes it
 });
+
+const APPEARANCES = ['system', 'light', 'dark'];
 
 const FILE = 'offload-prefs.json';
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max || 1000) : null);
@@ -61,6 +64,7 @@ function clean(raw, base) {
   if (Number.isInteger(h) && h >= 0 && h <= 11) out.rolloverHour = h;
   for (const k of ['operator', 'role', 'lastProject']) { const v = str(r[k], 200); if (v !== null) out[k] = v.trim(); }
   for (const k of ['cameraTemplate', 'soundTemplate']) { const v = str(r[k], 400); if (v && v.trim()) out[k] = v.trim(); }
+  if (APPEARANCES.includes(r.appearance)) out.appearance = r.appearance;
   if (!out.role) out.role = DEFAULTS.role;
   return out;
 }
@@ -85,4 +89,4 @@ function verifyOptions(level) {
   return { mode: l.mode, proDoubleRead: l.proDoubleRead, ascMhl: l.ascMhl, label: l.label };
 }
 
-module.exports = { load, save, clean, verifyOptions, DEFAULTS, VERIFY_LEVELS, CAMERA_TEMPLATE, SOUND_TEMPLATE };
+module.exports = { load, save, clean, verifyOptions, DEFAULTS, APPEARANCES, VERIFY_LEVELS, CAMERA_TEMPLATE, SOUND_TEMPLATE };

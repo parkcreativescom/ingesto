@@ -180,3 +180,11 @@ on('#sx-filter', 'change', function (event) { onExportInc(); });
 on('[data-js="export-settings-file"]', 'click', function (event) { exportSettingsFile(); });
 on('[data-js="import-settings-file"]', 'click', function (event) { importSettingsFile(); });
 on('[data-js="close-settings"]', 'click', function (event) { closeSettings(); });
+// Offload: the switch between light and dark (settings.js). A stand-in for main
+// (docs/qa) may not know these calls.
+on('#set-look', 'click', function (event) { const b = event.target.closest('.seg-btn'); if (b) chooseLook(b); });
+on('#set-look', 'keydown', function (event) { onLookKey(event); });
+if (window.ingesto.onAppearance) {
+  window.ingesto.onAppearance(drawLook);
+  window.ingesto.appearance().then(v => { if (v) drawLook(v); }).catch(() => {});
+}

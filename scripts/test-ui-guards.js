@@ -235,10 +235,10 @@ console.log('\nEscape closes the window that only informs');
 console.log('\nwhere a value came from is said beside its label');
 {
   ok(/MARK_A/.test(REND) && /MARK_M/.test(REND), 'two marks exist');
-  ok(/#35c98b/.test(REND.slice(REND.indexOf('const MARK_A'), REND.indexOf('const MARK_M'))),
-     'the detected one is green');
-  ok(/#8b909b/.test(REND.slice(REND.indexOf('const MARK_M'), REND.indexOf('const MARK_M') + 500)),
-     'the typed one is grey');
+  ok(/var\(--text\)/.test(REND.slice(REND.indexOf('const MARK_A'), REND.indexOf('const MARK_M'))),
+     'the detected one is in the color of the type: green is for a verified copy');
+  ok(/var\(--text2\)/.test(REND.slice(REND.indexOf('const MARK_M'), REND.indexOf('const MARK_M') + 500)),
+     'the typed one is paler');
   const mk = extractFn(REND, 'srcMark');
   ok(/_forced/.test(mk), 'a field typed by hand loses the green mark');
   const mf = extractFn(REND, 'markForced');
@@ -338,7 +338,7 @@ console.log('\nthe skin repairs, measured in the running app');
      'the drop zone has a surface and its dashed outline again');
   ok(/input:focus-visible[^{]*\{[^}]*box-shadow:inset/.test(fixes),
      'a focused field shows where the caret is, which the skin had removed');
-  ok(/\.pillbtn\.on[^{]*\{[^}]*rgba\(242,85,90,\.15\)/.test(fixes), 'an active filter pill is visibly active');
+  ok(/\.pillbtn\.on[^{]*\{background:var\(--pick\) !important/.test(REND.slice(REND.indexOf('/* ---- controls ---- */'))), 'an active filter pill is visibly active');
   ok(/\.tpl-box\{background:var\(--ins\)/.test(fixes), 'the token strip matches the field it turns into');
   ok(/\.modes-row \.mbtn\{container-type:inline-size;\}/.test(fixes) &&
      /@container \(max-width:224px\)\{ \.msel\{display:none !important;\} \}/.test(fixes),
@@ -423,9 +423,9 @@ console.log('\nInsert > Text, said the way it is looked for');
   ok(/\.ins-menu\.on\{display:grid !important;grid-template-columns:1fr 1fr;/.test(fx), 'laid out side by side');
   ok(/\.ins-menu\{left:0;right:0;width:auto !important;/.test(fx) && /\.tpl-hd > \.tipwrap:first-child\{position:static;\}/.test(fx),
      'as wide as the Folder Structure block, so the side panel never cuts it');
-  ok(/\.ins-menu\{[^}]*background:#1b1d24 !important/.test(fx), 'on the surface of what floats, per the charter');
-  ok(/::-webkit-scrollbar\{width:8px;/.test(fx) && /::-webkit-scrollbar-thumb\{background:#2a2d36;/.test(fx),
-     'and scroll bars are dark, thin and always drawn');
+  ok(/\.ins-menu\{[^}]*background:var\(--field\) !important/.test(fx), 'on the surface of what floats');
+  ok(/::-webkit-scrollbar\{width:8px;/.test(fx) && /::-webkit-scrollbar-thumb\{background:var\(--text2\);/.test(fx),
+     'and scroll bars are thin and always drawn');
 }
 
 console.log('\nan ingest history line opens on its details');
@@ -679,10 +679,10 @@ console.log('\nthe history says VERIFIED only when the copy was read back (2.9.1
   // renderSessionLog() run on three records, its HTML read back.
   const c = vm.createContext({ S: { historyHidden: [] }, _sessOpen: new Set(), historyKey: r => r.n, historyViewNow: () => 'drives',
     esc: x => String(x == null ? '' : x).replace(/[&<>"]/g, ''), fmtSize: () => '1 GB', sessDetails: () => '',
-    SESS_ICON: { 'r-ok': '', 'r-err': '', 'r-suspect': '' }, Number, String, Array, Set, Math,
+    Number, String, Array, Set, Math,
     document: { getElementById: (id) => (c.__els[id] = c.__els[id] || { innerHTML: '', textContent: '', disabled: false, querySelector: () => null, querySelectorAll: () => [] }) },
     __els: {} });
-  vm.runInContext(extractFn(REND, 'renderSessionLog'), c);
+  vm.runInContext(extractFn(REND, 'sessKind') + '\n' + extractFn(REND, 'renderSessionLog'), c);
   const row = (n, modeClass, rclass) => ({ rec: { n, card: 'A' + n, modeClass, rclass: rclass || 'r-ok' }, drives: ['D'] });
   c.renderSessionLog([row('1', 'm-fast'), row('2', 'm-sizecheck'), row('3', 'm-secure'), row('4', 'm-pro'), row('5', 'm-fast', 'r-err')]);
   const html = c.__els['sess-list'].innerHTML;

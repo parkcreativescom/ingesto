@@ -237,7 +237,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: winW, height: winH, minWidth: 1200, minHeight: 720,
     center: true,
-    backgroundColor: '#0c0c0e',
+    backgroundColor: require('./appearance').ground(),   // Offload: light or dark, --bg of theme.css
     ...winOpts,
     webPreferences: {
       nodeIntegration: false,
