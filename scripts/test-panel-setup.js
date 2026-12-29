@@ -323,6 +323,27 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     answer = { ok: true }; page.fire('#su-eject', 'click'); await page.settle(10); ok(page.get('P').screen === 'idle' && su(page) === null, 'ejected: the first screen');
   }
 
+  console.log('\nThe look of a result');
+  {
+    const page = await withSetup({}), kind = (k, lines) => { page.ctx.drawVerdict({ title: 'x', kind: k, lines: lines || [] }); return page.el('scr-done').dataset.kind; };
+    const LEFT = ['PARTIAL: media from other recording dates stayed on the card.'];
+    ok(['verified', 'copied', 'failed', 'cancelled', 'refused'].every(k => kind(k) === k), 'the band is drawn by how the offload ended');
+    ok(kind('verified', LEFT) === 'partial' && kind('copied', LEFT) === 'partial', 'media left on the card: never the band of a card that is safe to format');
+    ok(kind('failed', LEFT) === 'failed' && kind('cancelled', LEFT) === 'cancelled', 'a failure stays a failure');
+    const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'renderer', 'popover', 'popover.css'), 'utf8');
+    const val = (block, name) => (new RegExp('--' + name + ':(#[0-9A-Fa-f]{6})').exec(block) || [])[1];
+    const lum = (h) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (x, y) => { const a = lum(x), b = lum(y); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
+    const light = css.slice(css.indexOf(':root{'), css.indexOf('@media (prefers-color-scheme:dark)')), dark = css.slice(css.indexOf('@media (prefers-color-scheme:dark)'));
+    for (const [name, block] of [['light', light], ['dark', dark]]) {
+      const v = (n) => val(block, n) || val(light, n), pairs = [];
+      for (const g of ['bg', 'band', 'field', 'hover']) for (const t of ['text', 'text2', 'cap']) pairs.push([t, g]);
+      pairs.push(['text', 'pick'], ['warn-t', 'bg'], ['on-act', 'act'], ['on-act', 'act-h'], ['night', 'ok'], ['ok-t', 'bg'], ['night', 'warn'], ['night', 'bad']);
+      const low = pairs.filter(([t, g]) => !(ratio(v(t), v(g)) >= 4.5));
+      ok(!low.length, name + ': every text has 4.5:1 on every ground it is used on' + (low.length ? ' (' + low.map(x => x.join(' on ')).join(', ') + ')' : ''));
+    }
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -79,40 +79,49 @@ function manifestHashes(rollFolder) {
 }
 
 // ── Shared page frame: print first (A4, 1 inch margins), readable on screen ──
-// One display face (Poppins Bold, from the app) and one text face (Charter,
-// a serif every Mac has), one type scale, one spacing scale.
+// The light colors of the Park Creatives design system: off-white paper, a sand
+// block for the header, park-blue type, Bebas Neue (from the app) for the report's own words and
+// roll names, Helvetica Neue for everything else, square corners. A project keeps
+// the letters it has on disk: Bebas Neue has no lowercase. One type scale, one
+// spacing scale. State fills carry dark text and always the word itself.
 function page(title, body, fontUrl) {
-  const font = fontUrl ? `@font-face{font-family:'Poppins';src:url('${fontUrl}') format('truetype');font-weight:700;}` : '';
+  const font = fontUrl ? `@font-face{font-family:'Bebas Neue';src:url('${fontUrl}') format('truetype');font-weight:400;}` : '';
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src file: data:; img-src data:">
 <title>${h(title)}</title><style>${font}
-:root{--ink:#16181d;--ink2:#4c525c;--ink3:#767c87;--rule:#d9dbe0;--wash:#f4f4f6;--ok:#1d7f55;--bad:#b8333a;--warn:#9a5c0b;--accent:#5b3fd0;
---disp:'Poppins',-apple-system,'Helvetica Neue',sans-serif;--text:Charter,'Iowan Old Style',Georgia,serif;--mono:ui-monospace,Menlo,monospace;
---t1:9pt;--t2:10.5pt;--t3:13pt;--t4:20pt;--t5:34pt;--s1:4pt;--s2:8pt;--s3:12pt;--s4:18pt;--s5:28pt;}
+:root{--blue:#1F3F66;--sand:#E4D9C6;--tint:#F2ECE2;--ink:#1E2329;--ink2:#4E5F73;--night:#14181D;
+--paper:#FBFAF7;--ok:#1B6B45;--ok-f:#8FD6A8;--bad:#B3321D;--warn:#7A5C0E;--bad-f:#E5533D;--warn-f:#E3B23C;
+--disp:'Bebas Neue','Oswald',Impact,'Arial Narrow',sans-serif;--text:'Helvetica Neue',Arial,system-ui,sans-serif;--mono:ui-monospace,Menlo,monospace;
+--t1:9pt;--t2:10pt;--t3:12pt;--t4:16pt;--t5:44pt;--s1:4pt;--s2:8pt;--s3:12pt;--s4:18pt;--s5:28pt;}
 @page{size:A4;margin:1in;}
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:var(--text);font-size:var(--t2);line-height:1.45;color:var(--ink);background:#fff;}
+body{font-family:var(--text);font-size:var(--t2);line-height:1.45;color:var(--ink);background:var(--paper);-webkit-print-color-adjust:exact;print-color-adjust:exact;}
 .sheet{max-width:7.27in;margin:0 auto;}
-@media screen{body{background:#e9eaee;}.sheet{background:#fff;padding:1in;margin:24px auto;box-shadow:0 1px 3px rgba(0,0,0,.15);}}
-header{display:flex;justify-content:space-between;align-items:flex-end;gap:var(--s4);padding-bottom:var(--s3);border-bottom:1.5pt solid var(--ink);}
-.prod{font-family:var(--disp);font-weight:700;font-size:var(--t4);line-height:1.15;overflow-wrap:anywhere;}
+@media screen{body{background:var(--sand);}.sheet{background:var(--paper);padding:1in;margin:24px auto;}}
+header{display:flex;justify-content:space-between;align-items:flex-end;gap:var(--s4);padding:var(--s4);background:var(--sand);color:var(--blue);}
+.prod{font-weight:700;font-size:var(--t4);line-height:1.2;overflow-wrap:anywhere;}
 .sub{color:var(--ink2);margin-top:var(--s1);}
-.big{font-family:var(--disp);font-weight:700;font-size:var(--t5);line-height:1;}
-.verdict{font-family:var(--disp);font-weight:700;font-size:var(--t3);text-align:right;}
+.big{font-family:var(--disp);font-size:var(--t5);line-height:1;margin-bottom:-4pt;text-align:right;white-space:nowrap;}
+.verdict{font-family:var(--disp);font-size:var(--t4);line-height:1;letter-spacing:.02em;text-align:center;margin-top:var(--s1);padding:5pt var(--s2) 3pt;color:var(--blue);border:1pt solid var(--blue);}
 .ok{color:var(--ok);}.bad{color:var(--bad);}.warn{color:var(--warn);}
-h2{font-family:var(--disp);font-weight:700;font-size:var(--t3);margin:var(--s5) 0 var(--s2);}
+td .ok,td .bad,td .warn,td.ok,td.bad,td.warn{font-weight:700;}
+.verdict.ok,.verdict.warn,.verdict.bad{border-color:transparent;}.verdict.ok{background:var(--ok-f);color:var(--night);}.verdict.bad{background:var(--bad-f);color:var(--night);}.verdict.warn{background:var(--warn-f);color:var(--night);}
+/* What is not a filled block keeps the left edge of the text in one. */
+.sheet>dl,.sheet>h2,.sheet>table,.sheet>p,.sheet>footer{margin-left:var(--s4);margin-right:var(--s4);}
+h2{font-family:var(--disp);font-weight:400;font-size:var(--t4);line-height:1.1;letter-spacing:.02em;color:var(--blue);margin-top:var(--s5);margin-bottom:var(--s2);break-after:avoid;}
 dl{display:grid;grid-template-columns:1.5in 1fr;gap:var(--s1) var(--s3);margin-top:var(--s4);}
-dt{color:var(--ink3);}
-dd{overflow-wrap:anywhere;}
-table{width:100%;border-collapse:collapse;font-size:var(--t1);}
-th{text-align:left;font-family:var(--disp);font-weight:700;color:var(--ink2);border-bottom:1pt solid var(--ink);padding:var(--s1) var(--s2) var(--s1) 0;}
-td{border-bottom:.5pt solid var(--rule);padding:var(--s1) var(--s2) var(--s1) 0;vertical-align:top;}
+dt{color:var(--ink2);}
+dd{overflow-wrap:anywhere;font-variant-numeric:tabular-nums;}
+table{width:calc(100% - 2 * var(--s4));border-collapse:collapse;font-size:var(--t1);}
+th{text-align:left;font-family:var(--disp);font-weight:400;font-size:var(--t3);line-height:1.1;letter-spacing:.04em;color:var(--blue);border-bottom:1.5pt solid var(--blue);padding:var(--s1) var(--s2) 2pt 0;}
+td{border-bottom:.75pt solid var(--sand);padding:var(--s1) var(--s2) var(--s1) 0;vertical-align:top;}
+th:last-child,td:last-child{padding-right:0;}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;}
 .mono{font-family:var(--mono);font-size:var(--t1);overflow-wrap:anywhere;}
-.note{margin-top:var(--s3);padding:var(--s2) var(--s3);background:var(--wash);border-left:2pt solid var(--ink3);}
-.note.bad{border-left-color:var(--bad);color:var(--ink);}
-.note.warn{border-left-color:var(--warn);color:var(--ink);}
-footer{margin-top:var(--s5);padding-top:var(--s2);border-top:.5pt solid var(--rule);color:var(--ink3);font-size:var(--t1);}
+.note{margin-top:var(--s3);padding:var(--s3) var(--s4);background:var(--tint);color:var(--ink);break-inside:avoid;}
+.note.bad{background:var(--bad-f);color:var(--night);}
+.note.warn{background:var(--warn-f);color:var(--night);}
+footer{margin-top:var(--s5);padding-top:var(--s2);border-top:.75pt solid var(--sand);color:var(--ink2);font-size:var(--t1);}
 tr{break-inside:avoid;}
 </style></head><body><div class="sheet">${body}</div></body></html>`;
 }
@@ -138,7 +147,7 @@ function destState(r, d, i) {
 function rollReportHtml(d) {
   const R = d.results || [];
   const r0 = R[0] || {};
-  const cls = { verified: 'ok', copied: 'warn', failed: 'bad', cancelled: 'bad', refused: 'warn' }[d.verdict && d.verdict.kind] || '';
+  const word = { verified: 'ok', copied: 'warn', failed: 'bad', cancelled: 'bad', refused: 'warn' }[d.verdict && d.verdict.kind] || '';
   const files = r0.totalFiles || 0, size = r0.totalBytes || 0;
   const secs = Math.max(0.001, ((d.endedAt || 0) - (d.startedAt || 0)) / 1000);
   const skippedN = Number.isFinite(d.skippedCount) ? d.skippedCount : (d.skipped || []).length;
@@ -155,6 +164,8 @@ function rollReportHtml(d) {
   const sp = d.split && Array.isArray(d.split.rolls) ? d.split : { rolls: [] };
   const others = sp.rolls.filter(x => x.roll !== d.roll);
   const left = Array.isArray(sp.leftOnCard) ? sp.leftOnCard : [];
+  // Media stayed on the card: the verdict does not get the look of a card that is safe to format.
+  const cls = word === 'ok' && (left.length || (!others.length && (d.partial || (d.partialDays || []).length))) ? 'warn' : word;
   if (others.length || left.length) {
     const mine = sp.rolls.find(x => x.roll === d.roll);
     let t = `<b>PARTIAL.</b> This roll holds the media recorded on ${h(displayDate(mine ? mine.day : d.shootDate))}.`;

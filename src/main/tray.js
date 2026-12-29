@@ -16,7 +16,7 @@
 'use strict';
 
 const path = require('path');
-const { app, Tray, Menu, BrowserWindow, nativeImage, screen } = require('electron');
+const { app, Tray, Menu, BrowserWindow, nativeImage, nativeTheme, screen } = require('electron');
 
 const WIDTH = 420;
 const GAP = 6;               // between the menu bar and the panel
@@ -68,7 +68,9 @@ function createPopover() {
   win = new BrowserWindow({
     width: WIDTH, height: contentHeight, show: false, frame: false,
     resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
-    skipTaskbar: true, alwaysOnTop: true, transparent: false, backgroundColor: '#0c0c0e',
+    skipTaskbar: true, alwaysOnTop: true, transparent: false,
+    // The panel's ground (--bg in popover.css), seen until the page is drawn.
+    backgroundColor: nativeTheme && nativeTheme.shouldUseDarkColors ? '#0E0F13' : '#FBFAF7',
     webPreferences: { preload: opts.preload || path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   // Over full-screen apps too. skipTransformProcessType: the Dock icon is
