@@ -431,7 +431,7 @@ bind('#su-roll-list', 'click', (e) => {
   edited();
 });
 bind('.seg-btn', 'click', function () {
-  const su = P.su; if (!su || su.media === this.dataset.media) return;
+  const su = P.su; if (!su || !this.dataset.media || su.media === this.dataset.media) return;
   setKind(su, this.dataset.media);
   edited();
 });
@@ -854,6 +854,30 @@ function bindTemplate(inputId, errId, key, resetId, def) {
 bindTemplate('#st-cam-tpl', 'st-cam-err', 'cameraTemplate', '#st-cam-reset', '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}');
 bindTemplate('#st-snd-tpl', 'st-snd-err', 'soundTemplate', '#st-snd-reset', '{shootdate}_Day{day}/Sound_Media/{roll}');
 bind('#st-full', 'click', () => API.openFullWindow());
+
+// ── Appearance: light, dark or as the Mac ───────────────────────────────────
+// Main keeps the value (appearance.js). The page sends a choice and draws what main
+// answers, and hears of a change made in the full window.
+function drawLook(v) {
+  for (const b of document.querySelectorAll('#st-look .seg-btn')) {
+    const on = b.dataset.look === v;
+    b.setAttribute('aria-checked', String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+}
+async function chooseLook(b) { const v = await API.setAppearance(b.dataset.look).catch(() => null); if (v) drawLook(v); }
+bind('#st-look .seg-btn', 'click', function () { chooseLook(this); });
+// The arrow keys move and choose, as in any group of radio buttons.
+bind('#st-look', 'keydown', (e) => {
+  const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+  const all = [...document.querySelectorAll('#st-look .seg-btn')], i = all.indexOf(e.target);
+  if (!d || i < 0) return;
+  e.preventDefault();
+  const b = all[(i + d + all.length) % all.length];
+  b.focus(); chooseLook(b);
+});
+// A stand-in for main (docs/qa) may not know these calls.
+if (API.onAppearance) { API.onAppearance(drawLook); API.appearance().then(v => { if (v) drawLook(v); }).catch(() => {}); }
 
 // ── Cards ───────────────────────────────────────────────────────────────────
 bind('#idle-cards', 'click', (e) => {

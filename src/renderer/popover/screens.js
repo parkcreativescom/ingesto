@@ -188,7 +188,7 @@ function renderSetup() {
   setText('su-roll-src', known ? rollSourceText(su) : '');
   setText('su-date-text', val(su.fileUnder && S.displayDay(su.fileUnder)));
   setText('su-day', val(dayLabel(su.dayNo)));
-  for (const b of document.querySelectorAll('.seg-btn')) b.setAttribute('aria-checked', String(b.dataset.media === su.media));
+  for (const b of document.querySelectorAll('.seg-btn')) if (b.dataset.media) b.setAttribute('aria-checked', String(b.dataset.media === su.media));
   show('su-letter-cell', su.media === 'camera');
   setText('su-letter', val(su.letter));
   setText('su-rollno', val(pad3(su.rollNo)));

@@ -171,6 +171,13 @@ Object.assign(ingestoAPI, {
   setLoginItem:         (on)            => ipcRenderer.invoke('offload-login-item', !!on),
 });
 
+// Offload: light or dark, for both windows (appearance.js).
+Object.assign(ingestoAPI, {
+  appearance:           ()              => ipcRenderer.invoke('appearance-get'),
+  setAppearance:        (v)             => ipcRenderer.invoke('appearance-set', v),
+  onAppearance:         (cb)            => subscribe('appearance-changed', (_, v) => cb(v)),
+});
+
 // main.js always creates the window with contextIsolation: true, so the API
 // goes through contextBridge. The other branch is a fallback for a window
 // created without isolation, where contextBridge is not available.

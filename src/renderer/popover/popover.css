@@ -1,11 +1,8 @@
 /* Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE. */
 /* The menu bar panel, in the colors and type of the Park Creatives design system
    (bp 2026-12-29): Bebas Neue for the app's own words, square corners, no
-   shadows, no gradients. Light and dark follow the Mac:
-     light   off-white ground, sand bands, park-blue type
-     dark    the app's near black, charcoal bands, white type
-     --act   what to press: park-blue, in the dark studio-sky
-     --pick  what is chosen: studio-sky, in the dark park-blue
+   shadows, no gradients. The colors, the spacing and the glyphs are
+   in ../theme.css, which is loaded first and serves the full window too.
      the band of a result   green: verified. yellow: not safe to format yet
                             (PARTIAL, not verified). signal: do not format.
                             Green is the one color the brand does not have.
@@ -14,43 +11,12 @@
    One bold element per screen: the roll name, and the band of the result. */
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
-color-scheme:light dark;
---bg:#FBFAF7;                        /* paper: the ground */
---band:#E4D9C6;                      /* sand: the slate and questions */
---field:#FFFFFF;                     /* what can be typed in or opened */
---hover:#F2ECE2;                     /* surface-alt: under the pointer */
---pick:#A9C4D6;                      /* studio-sky: chosen */
---line:#E4D9C6;                      /* decorative rules only */
---text:#1F3F66; --text2:#4E5F73;     /* park-blue, ink-muted */
---cap:#4E5F73;                       /* labels */
---act:#1F3F66; --on-act:#FFFFFF; --act-h:#4E5F73;
---night:#14181D;                     /* text on green, yellow and signal */
---ok:#8FD6A8; --ok-t:#1B6B45;        /* green as a fill; its dark form as text */
---warn:#E3B23C; --warn-t:#7A5C0E;    /* yellow as a fill; its dark form as text */
---bad:#E5533D;
---third:#14181D;                     /* the bar while the card is read again */
+/* the panel's own type, in place of theme.css's fonts and sizes */
 --font:'Helvetica Neue',Arial,system-ui,sans-serif;
 --mono:ui-monospace,'SF Mono',Menlo,monospace;
 --font-display:'Bebas Neue','Oswald',Impact,'Arial Narrow',sans-serif;
-/* one spacing scale and one type scale, used everywhere below */
---s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px;
---edge:24px;                         /* from the window's edge to anything in it, on every side and in every band */
 --t-xs:11px; --t-sm:12px; --t-md:13px; --t-cap:15px; --t-lg:20px; --t-xl:28px; --t-roll:56px;
---ctl:32px;
-/* state glyphs, square cornered, tinted by the text around them */
---g-check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 8.5l4 4 8-9' fill='none' stroke='%23000' stroke-width='3'/%3E%3C/svg%3E");
---g-cross:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 2.5l11 11M13.5 2.5l-11 11' fill='none' stroke='%23000' stroke-width='3'/%3E%3C/svg%3E");
---g-stop:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 2h12v12H2z'/%3E%3C/svg%3E");
---g-half:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 3h10v10H3z' fill='none' stroke='%23000' stroke-width='2'/%3E%3Cpath d='M3 3h5v10H3z'/%3E%3C/svg%3E");
---g-open:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 3h10v10H3z' fill='none' stroke='%23000' stroke-width='2'/%3E%3C/svg%3E");
---g-none:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 6.5h12v3H2z'/%3E%3C/svg%3E");
 }
-@media (prefers-color-scheme:dark){:root{
---bg:#0E0F13; --band:#1E2329; --field:#1E2329; --hover:#183252; --pick:#1F3F66; --line:#3C5A80;
---text:#FFFFFF; --text2:#B9C2CD; --cap:#E4D9C6;
---act:#A9C4D6; --on-act:#14181D; --act-h:#FFFFFF;
---ok-t:#8FD6A8; --warn-t:#E3B23C; --third:#E4D9C6;
-}}
 @font-face{font-family:'Bebas Neue';src:url('../fonts/BebasNeue-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap;}
 html,body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:var(--t-md);line-height:1.4;
   user-select:none;-webkit-user-select:none;overflow-x:hidden;height:100%;overflow-y:auto;}
@@ -237,10 +203,6 @@ input[type="checkbox"]:disabled{cursor:default;}
 .step:disabled{color:var(--text2);}
 .step:disabled,.dd-btn:disabled{cursor:default;}
 .step-val{min-width:44px;text-align:center;font-weight:700;font-variant-numeric:tabular-nums;}
-.seg{display:inline-flex;height:var(--ctl);border:1px solid var(--text);background:var(--field);}
-.seg-btn{border:none;background:transparent;padding:0 var(--s3);color:var(--text);cursor:pointer;}
-.seg-btn:hover{background:var(--hover);}
-.seg-btn[aria-checked="true"]{background:var(--pick);color:var(--text);font-weight:700;}
 
 /* a sound card with several dates ticked: one roll per date, in the order of
    the folders it makes (date, Shooting Day, roll). The roll names are the

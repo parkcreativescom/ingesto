@@ -32,6 +32,7 @@
                img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'none'; form-action 'none';
                base-uri 'none'; frame-src 'none'; object-src 'none'">
 <title>ingesto</title>
+<link rel="stylesheet" href="theme.css"><!-- Offload: the colors, fonts and sizes of both windows -->
 <link rel="stylesheet" href="styles.css">
 <!-- Interface languages. The interface stays in English; i18n.js
      replaces the visible texts. One file per language in lang/. -->
@@ -591,6 +592,19 @@ Save
 <div class="set-desc">Language of the interface and of the reports.</div>
 <div class="set-details" style="display:block;">
 <div class="set-field"><label for="set-language">Language</label><select id="set-language" class="set-select" data-i18n-skip></select></div>
+</div>
+</div>
+
+<!-- Offload: light or dark, one value for both windows (src/main/appearance.js) -->
+<div class="set-section" id="set-look-sec">
+<div class="set-sec-title" style="margin-bottom:4px;">Appearance</div>
+<div class="set-desc">Light or dark, for this window and the menu bar panel. System follows the computer.</div>
+<div class="set-details" style="display:block;">
+<div class="seg" id="set-look" role="radiogroup" aria-label="Appearance">
+<button class="seg-btn" data-look="system" type="button" role="radio" aria-checked="false">System</button>
+<button class="seg-btn" data-look="light" type="button" role="radio" aria-checked="false">Light</button>
+<button class="seg-btn" data-look="dark" type="button" role="radio" aria-checked="false">Dark</button>
+</div>
 </div>
 </div>
 

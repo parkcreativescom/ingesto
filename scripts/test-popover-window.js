@@ -49,11 +49,11 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
 
   console.log('\n7f, V5: the window\'s ground follows the Mac');
   {
-    const p = made.windows.find(isPanel), css = require('fs').readFileSync(path.join(H.ROOT, 'src', 'renderer', 'popover', 'popover.css'), 'utf8'), got = [p.opts.backgroundColor];
+    const p = made.windows.find(isPanel), css = require('fs').readFileSync(path.join(H.ROOT, 'src', 'renderer', 'theme.css'), 'utf8'), got = [p.opts.backgroundColor];
     p.setBackgroundColor = (c) => got.push(c);
     for (const dark of [true, false]) { theme.shouldUseDarkColors = dark; if (theme.change) theme.change(); }
     const bg = [...css.matchAll(/--bg:\s*(#[0-9A-Fa-f]{6})/g)].map(m => m[1].toUpperCase()), light = bg[0], dark = bg[1];
-    ok(light && dark && got.join() === [light, dark, light].join(), 'light at the start, then dark, then light: ' + got.join(', ') + ', as --bg in popover.css');
+    ok(light && dark && got.join() === [light, dark, light].join(), 'light at the start, then dark, then light: ' + got.join(', ') + ', as --bg in theme.css');
     p.destroyed = true; let threw = false; try { theme.change(); } catch (_) { threw = true; } p.destroyed = false;
     ok(!threw && got.length === 3, 'a window that is gone is left alone');
   }
