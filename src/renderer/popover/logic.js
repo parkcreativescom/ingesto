@@ -385,7 +385,7 @@ function startReasons(su, prefs, extra) {
   if (raw.reading && !x.quiet) why.push('Reading the project.');
   if (!prefs.projectsRoot) why.push('Choose a projects folder in Settings.');
   if (prefs.drive && prefs.drive.refused) why.push(prefs.drive.refused);
-  if (!su.projectName) why.push('Name the project.');
+  if (!su.projectName) why.push(su.projectMode === 'new' && String(su.newTitle || '').trim() ? 'Enter the client.' : 'Name the project.');
   // Not while the dates are still to come.
   if ((!su.ticked || !su.ticked.length) && !(raw.reading && raw.loaded === false)) why.push(nothing ? nothing + '. Untick Copy only what is new to copy ' + (nothingNewDays(raw).length > 1 ? 'them' : 'it') + ' again.' : 'Tick at least one recording date.');
   if (su.media === 'camera' && !/^[A-Z]$/.test(su.letter || '')) why.push('Pick a camera letter.');
@@ -781,7 +781,7 @@ function newProjectName(date, client, title) {
   const S = SH();
   // Client and project in capitals (bp 2026-12-07, Netflix's examples: CHEFS_TABLE).
   const c = S.cleanProjectName(client || '').toUpperCase(), t = S.cleanProjectName(title || '').toUpperCase();
-  if (!c && !t) return '';
+  if (!c) return '';   // the client is required (bp 2026-12-29), the project is not
   const d = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? date : '';
   return S.cleanProjectName([d, c, t].filter(Boolean).join('_'));
 }

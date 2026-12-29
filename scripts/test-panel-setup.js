@@ -173,9 +173,13 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
       const roots = [second ? 'Main, second choice/Users/x/FOOTAGE' : 'Main/Volumes/RAID/Projects', 'Backup/Volumes/BACKUP/Projects'], all = (name) => { const l = paths(page); return l.length === 2 && l.every((t, i) => t.startsWith(roots[i] + '/' + name + '/') && !t.includes('//')); };
       ok(isNew(page) && all('2026-12-22_CLIENT_PROJECT') && page.get('destPreview')(su(page), page.get('usedPrefs')()).every(d => d.project === ''), what + ': main and backup show the pattern of the field above, on screen only: "' + paths(page)[0] + '"');
       await type(page, 'su-new-title', 'Film');
-      ok(su(page).projectName === '2026-12-22_FILM' && all('2026-12-22_FILM'), 'Project typed, no Client: the folder it would be made as');
+      page.fire('#su-go', 'click'); await page.settle(100);
+      ok(su(page).projectName === '' && all('2026-12-22_CLIENT_FILM') && page.el('su-go').disabled && reason(page) === 'Enter the client.' && !page.calledWith('projectEnsure').length, 'Project typed, no Client: Offload is off, "' + reason(page) + '", and the pattern as above');
       await type(page, 'su-new-client', 'Acme');
-      ok(su(page).projectName === '2026-12-22_ACME_FILM' && all('2026-12-22_ACME_FILM'), 'both typed: the name');
+      ok(su(page).projectName === '2026-12-22_ACME_FILM' && all('2026-12-22_ACME_FILM') && !page.el('su-go').disabled && reason(page) === '', 'both typed: the name, and Offload is on');
+      await type(page, 'su-new-title', '');
+      ok(su(page).projectName === '2026-12-22_ACME' && all('2026-12-22_ACME') && !page.el('su-go').disabled, 'Client alone is enough');
+      await type(page, 'su-new-client', '  '); ok(su(page).projectName === '' && page.el('su-go').disabled, 'spaces are no Client');
       if (what !== 'one roll') continue;
       su(page).projectName = su(page).newDate = su(page).newClient = su(page).newTitle = ''; page.get('renderSetup')(); ok(all('YYYY-MM-DD_CLIENT_PROJECT'), 'no date either: YYYY-MM-DD');
     }

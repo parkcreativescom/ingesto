@@ -124,7 +124,7 @@ console.log('\na new project\'s folder name');
 {
   const N = (d, c, t) => L('newProjectName')(d, c, t);
   ok(N('2026-03-21', 'Nike', 'Spring Spot') === '2026-03-21_NIKE_SPRING_SPOT', 'Date_CLIENT_PROJECT in capitals, spaces as underscores');
-  ok(N('2026-03-21', '', 'Showreel') === '2026-03-21_SHOWREEL', 'no client: Date_PROJECT');
+  ok(N('2026-03-21', '', 'Showreel') === '' && N('2026-03-21', '&!', 'Showreel') === '', 'no client, or none that can be in a name: no name (the client is required, bp 2026-12-29)');
   ok(N('2026-03-21', 'Acme', '') === '2026-03-21_ACME', 'no project: Date_CLIENT');
   ok(N('2026-03-21', '', '') === '', 'the date alone names nothing (Offload stays disabled)');
   ok(N('2026-03-21', 'Café & Co', 'Été!') === '2026-03-21_CAFE_CO_ETE', 'accents folded, illegal characters dropped');
