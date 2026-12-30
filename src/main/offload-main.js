@@ -32,6 +32,7 @@ const appearance = require('./appearance');
 const mainDrive = require('./main-drive');
 const { getMountedVolumes } = require('./volumes');
 const { tryExecFile } = require('./util');
+const { settleWithin } = require('./io-deadline');
 const { detectCamera } = require('./camera-detect');
 const { MODE, modeVerifiesContents } = require('../shared/modes');
 const { overallProgress } = require('../shared/offload-run');
@@ -86,10 +87,17 @@ function init(c) {
   // Offload: the card's dates, and a print of the card that tells another card of the same names apart.
   ipcMain.handle('card-days', async (_, p, rollover) => {
     // One walk of the card, for the dates and for the print.
-    const hour = Number(rollover) || 0, list = cardFileList(String(p), hour);
-    const r = cardDays(String(p), hour, list); r.print = await cardPrint(String(p), hour, list);
-    r.damagedBefore = await damagedBefore(list, String(p)).catch(() => []);
-    return r;
+    const card = String(p), mine = ++asked, none = { lines: [], files: [], all: true };
+    try {
+      const hour = Number(rollover) || 0, list = cardFileList(card, hour);
+      const r = cardDays(card, hour, list); r.print = await cardPrint(card, hour, list);
+      // The page gets the lines; the files stay here, for the result (passedOver).
+      // It failed, but the card is known: what was found on it before stays.
+      const found = await damagedBefore(list, card).catch(() => Object.assign({}, none, { all: false }));
+      r.damagedBefore = found.lines;
+      keepOnCard(card, mine, r.print, found);
+      return r;
+    } catch (e) { keepOnCard(card, mine, '', none); throw e; }
   });
 
 
@@ -145,11 +153,29 @@ function init(c) {
     return listOf(p, await drive.decide(p));
   });
   // What earlier offloads found on this card, over the projects of that list and all their
-  // folders that are read: the backup drive alone knows it too.
+  // folders that are read: the backup drive alone knows it too. all: every folder of the
+  // settings was there and read, so that what is not named any more has ended.
   async function damagedBefore(list, cardPath) {
-    const p = prefs(), d = await drive.last(p);
+    const p = prefs(), d = await drive.last(p), before = await allThere(p, d);
     const roots = (d ? readable(d) : [p.projectsRoot]).concat(p.backupRoot).filter(Boolean);
-    return projects.damagedOnCard(listOf(p, d).map(x => ({ name: x.name, paths: roots.map(r => path.join(r, x.name)) })), list, cardPath);
+    const found = await projects.damagedOnCard(listOf(p, d).map(x => ({ name: x.name, paths: roots.map(r => path.join(r, x.name)) })), list, cardPath);
+    // Looked at once more after the reading: a drive that went meanwhile counts as away.
+    return Object.assign(found, { all: before && await allThere(p, await drive.last(p)) });
+  }
+  // The rule of the page (logic.js damageAllRead). d: main's answer about the two choices; one
+  // that is away or gave no answer settles it, and no drive is asked. No call here holds the
+  // app. A folder left behind where a drive was mounted is on the Mac's own disk.
+  async function allThere(p, d) {
+    if (!p.projectsRoot || (d && readable(d).length < 2)) return false;
+    const ask = async (how, f) => (await settleWithin('', () => mainDrive.disk[how](f), mainDrive.disk.ms)).v, volumes = mainDrive.disk.volumes + path.sep;
+    for (const f of [p.projectsRoot, p.projectsRoot2, p.backupRoot].filter(Boolean)) {
+      const st = await ask('stat', f);
+      if (!st || !st.isDirectory()) return false;
+      if (!path.resolve(f).startsWith(volumes)) continue;
+      const vol = await ask('lstat', volumes + path.resolve(f).slice(volumes.length).split(path.sep)[0]), mac = await ask('stat', '/');
+      if (!vol || !mac || (!vol.isSymbolicLink() && vol.dev === mac.dev)) return false;
+    }
+    return true;
   }
   ipcMain.handle('project-state', async (_, name) => {
     const s = prefs(), d = await drive.decide(s), p = decided(s, d);
@@ -172,14 +198,14 @@ function init(c) {
   // Against the folders of the run the panel would start: main and backup.
   // With a second choice: on the folder the project was just read for.
   ipcMain.handle('project-card-check', async (_, name, cardPath, rollover) => {
-    const s = prefs(), d = await drive.last(s), p = decided(s, d);
+    const mine = ++asked, s = prefs(), d = await drive.last(s), p = decided(s, d);
     const where = projectPaths(name, p, d);
     const h = Number(rollover);
     const hour = Number.isInteger(h) && h >= 0 && h <= 11 ? h : p.rolloverHour;
-    if (typeof cardPath !== 'string' || !cardPath) return { perDay: {}, totalMedia: 0, totalIngested: 0, totalOnSomeDrives: 0, skipKeysByDay: {}, knownDamaged: [] };
+    if (typeof cardPath !== 'string' || !cardPath) return { perDay: {}, totalMedia: 0, totalIngested: 0, totalOnSomeDrives: 0, skipKeysByDay: {}, knownDamaged: [], cleared: [] };
     // No answer: what an earlier card at this path had does not count for this one.
-    const r = await projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour).catch((e) => { keepKnown(cardPath, name, []); throw e; });
-    keepKnown(cardPath, name, r.knownDamaged);
+    const r = await projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour).catch((e) => { keepKnown(cardPath, name, mine, [], []); throw e; });
+    keepKnown(cardPath, name, mine, r.knownDamaged, r.cleared);
     return r;
   });
   // Not on a card, whatever the settings say (cardRefusal). Asked before anything is made.
@@ -199,8 +225,9 @@ function init(c) {
     const moved = other(await drive.decide(s));
     if (moved) return moved;
     try {
-      // A project without a folder holds nothing, whatever one of its name held before.
-      if (!rootsOf(p).some(r => isFolder(path.join(r, name)))) keepKnown(cardPath, name, []);
+      // A project without a folder holds nothing, whatever one of its name held before. What
+      // the setup said about the card stays: that is of every drive.
+      if (!rootsOf(p).some(r => isFolder(path.join(r, name)))) keepKnown(cardPath, name, ++asked, [], []);
       const paths = projects.ensureProject(rootsOf(p), name, readable(d), byHistory(name, d));
       pressed = { name, paths };
       return { ok: true, paths };
@@ -465,22 +492,40 @@ function runEnded() {
 // ── The damage check ────────────────────────────────────────────────────────
 // The damaged files of earlier rolls that a check of a card against its project named, as
 // main found them: a run that passes over them says so, and not on the panel's word.
-const knownOf = new Map();   // card and project -> knownDamaged of cardVsProject, the last few
+// The questions are counted when they are asked: an answer to an older one than the answer
+// kept, a refusal too, changes nothing.
+let asked = 0;
+const knownOf = new Map();   // card and project -> { n, known, cleared } of cardVsProject, the last few
+const filesOn = new Map();   // card -> { n, print, files } of damagedOnCard, over all projects and drives, the last few
 const knownKey = (card, project) => card + '\n' + project;
-function keepKnown(card, project, list) {
-  const k = knownKey(card, project);
-  knownOf.delete(k); knownOf.set(k, list);
-  while (knownOf.size > 20) knownOf.delete(knownOf.keys().next().value);
+const fileKey = (f) => f.rel + '|' + f.size + '|' + f.mtimeSec;   // the engine's skip key
+function keep(map, k, x) {
+  if (map.has(k) && x.n < map.get(k).n) return;
+  map.delete(k); map.set(k, x);
+  while (map.size > 20) map.delete(map.keys().next().value);
+}
+function keepKnown(card, project, n, known, cleared) { keep(knownOf, knownKey(card, project), { n, known, cleared }); }
+// The same card: what was found on it stays until an answer for which every folder was read
+// (found.all) does not name it, as the setup keeps its lines (bindings.js takeDamaged).
+function keepOnCard(card, n, print, found) {
+  const was = filesOn.get(card), id = (f) => f.project + '\n' + f.rel, now = new Set(found.files.map(id));
+  const stay = was && was.print === print && !found.all ? was.files.filter(f => !now.has(id(f))) : [];
+  keep(filesOn, card, { n, print, files: found.files.concat(stay) });
 }
 // Passed over by its skip key; and, said once, with the last roll of the offload, by its
 // date: a damaged file that stays on the card because this offload does not copy its date
 // is no less damaged. A date nobody ticked and one the panel dropped because it has nothing
-// new look the same from here.
+// new look the same from here. The files are those of the check of the card against the
+// project, and with them what the setup found on the card for this project on any drive,
+// under any name a roll had then, unless that check found the project to hold it otherwise.
 function passedOver(source, options) {
   const o = options || {}, skipped = new Set(Array.isArray(o.skipKeys) ? o.skipKeys : []);
   const rolls = splitRolls(o.offload), days = rolls.length ? rolls.map(r => r && r.day) : o.dayFilter && Array.isArray(o.dayFilter.days) ? o.dayFilter.days : null;
   const stays = (f) => !!days && isLastRoll(o.offload) && !days.includes(f.day);
-  return (knownOf.get(knownKey(source.path, o.offload && o.offload.project)) || []).filter(f => skipped.has(f.rel + '|' + f.size + '|' + f.mtimeSec) || stays(f))
+  const project = o.offload && o.offload.project, { known, cleared } = knownOf.get(knownKey(source.path, project)) || { known: [], cleared: [] };
+  const said = new Set(known.concat(cleared).map(fileKey));
+  const more = (filesOn.get(source.path) || { files: [] }).files.filter(f => mainDrive.sameName(f.project, project) && !said.has(fileKey(f)));
+  return known.concat(more).filter(f => skipped.has(fileKey(f)) || stays(f))
     .map(f => ({ path: f.rel, kind: f.kind, what: f.what, roll: f.roll, dayFolder: f.dayFolder }));
 }
 function splitRolls(offload) { return offload && offload.split && Array.isArray(offload.split.rolls) ? offload.split.rolls : []; }

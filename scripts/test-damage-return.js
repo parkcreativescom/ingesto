@@ -3,9 +3,10 @@
 //
 // A card with damaged files that comes back to its project: every offload of it ends
 // "1 file damaged", whether the date of that file is copied, dropped or not ticked, and
-// also when another roll holds the same bytes without an entry. And what the quit question
-// says in the last roll of an offload whose first one did not end well. The real page
-// (lib/panel-page.js) over the real main, engine and finish step, on real folders.
+// also when another roll holds the same bytes without an entry, or only the setup knows it:
+// on the other choice for the main drive, or under the name a roll had then. And what the
+// quit question says in the last roll of an offload whose first one did not end well. The
+// real page (lib/panel-page.js) over the real main, engine and finish step, on real folders.
 //
 //   node scripts/test-damage-return.js
 //
@@ -188,6 +189,160 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
       drives(T).forEach(d => fs.writeFileSync(path.join(d, '.offload.json'), '{}')); eq(await reads(T, three), [0, 0, 0], 'nobody has an entry: none');
       await call('offload-prefs-save', { damageCheck: true });
     } finally { fs.readFileSync = read; }
+  }
+
+  // ── W11, W9, W16, W17, W10 ────────────────────────────────────────────────
+  console.log('\nwhat the setup says about the card, the result says too');
+  {
+    const PR = require('../src/main/projects'), MD = require('../src/main/main-drive'), CD = require('../src/main/card-days');
+    const set = (o) => call('offload-prefs-save', o), D4 = '2026-12-23';
+    // The second day: a new file, and only its date is ticked.
+    const day2 = async (card, kind, api, before) => { put(card, kind === 'sound' ? TAKE(3) : IMG(3), kind === 'sound' ? wav(3) : jpg(3), D2); const page = await insert(card, kind, api); choose(page, [D2], false); if (before) await before(page); return copyIt(page); };
+    const named = (r, what, roll) => ok(r.results.every(x => x.success) && r.title === '1 file damaged' && r.known.at(-1) === 1 && r.known.reduce((a, b) => a + b, 0) === 1 && r.lines.filter(l => l.includes('(offloaded as ' + (roll || 'A001') + ')')).length === 1
+      && r.partial.every(Boolean) && r.lines.some(l => /PARTIAL/.test(l)) && r.eject === STAYS, what + ': ' + r.title + ', known ' + r.known + ', ' + r.eject);
+    const notNamed = (r, what) => ok(r.results.every(x => x.success) && r.title === 'Verified' && r.known.every(n => n === 0), 'not named, ' + what + ': ' + r.title + ', known ' + r.known);
+    const first = async (id, kind) => { const card = (kind === 'sound' ? sound : camera)('UN_' + id), name = await project('UNION_' + id), r = await again(card, kind || 'camera', [D1], false); if (r.own.join() !== '1') throw new Error('day 1 found nothing'); return { card, name }; };
+    // Of one project: the cards of this test hold the same pictures.
+    const says = async (card, name) => (await call('card-days', card, 4)).damagedBefore.filter(x => x.project === name).map(x => [x.project, x.roll, x.n].join());
+    const renameDay = (name, to) => drives(name).forEach(d => { const at = fs.readdirSync(d).find(x => /_Day/.test(x)); fs.renameSync(path.join(d, at), path.join(d, to)); });
+    const forget = (dir) => fs.writeFileSync(path.join(dir, '.offload.json'), '{}');
+    const swap = (o, k, f) => { const was = o[k]; o[k] = f(was); return () => { o[k] = was; }; };
+
+    // Two choices for the main drive: a volume, and a folder on this Mac. No backup.
+    const VOL = fs.realpathSync.native(H.fresh('UN_VOLUMES')), RAID = path.join(VOL, 'RAID'), off = path.join(VOL, 'off'), one = path.join(RAID, 'FOOTAGE'), two = H.fresh('UN_MAC');
+    const volumes = MD.disk.volumes; MD.disk.volumes = VOL;
+    const plain = swap(fs.promises, 'lstat', was => async (p, ...a) => { const st = await was(p, ...a); if (p === RAID) st.dev = -1; return st; });   // a mounted volume has a device of its own
+    fs.mkdirSync(one, { recursive: true }); const drive = { mainDrive: () => call('main-drive-now') };
+    for (const [id, folder] of [['CHOICE', false], ['CHOICE_FOLDER', true]]) {
+      const card = camera('UN_' + id), name = 'UNION_' + id; fs.mkdirSync(path.join(two, name));
+      await set({ projectsRoot: one, projectsRoot2: two, backupRoot: '', lastProject: name });
+      fs.renameSync(RAID, off);
+      const r1 = await again(card, 'camera', [D1], false, drive); fs.renameSync(off, RAID);
+      ok(r1.own.join() === '1' && entries(path.join(two, name)).length === 1 && !fs.existsSync(path.join(one, name)), 'day 1 went to the second choice, one file damaged');
+      if (folder) fs.mkdirSync(path.join(one, name));
+      const r = await day2(card, 'camera', drive);
+      const on = (d) => fs.existsSync(path.join(d, name)) && fs.readdirSync(path.join(d, name)).some(x => x.startsWith('20261221_'));
+      ok(on(one) && !on(two), 'day 2 went to the first');
+      named(r, 'two choices, ' + (folder ? 'the project has a folder on the first' : 'no folder on the first yet'));
+    }
+    {
+      // The second choice gives no answer: main reads nothing there, and what was found on it stays.
+      const card = path.join(H.TMP, 'UN_CHOICE'), page = await insert(card, 'camera', drive); choose(page, [D2], false);
+      const speaks = swap(fs.promises, 'stat', was => (p, ...a) => (p === two ? new Promise(() => {}) : was(p, ...a)));
+      await call('projects-list'); const touched = [], backs = ['statSync', 'readdirSync', 'readFileSync', 'openSync', 'lstatSync', 'existsSync'].map(k => swap(fs, k, was => function (p) { if (String(p).startsWith(two)) touched.push(k + ' ' + p); return was.apply(this, arguments); }));
+      const l = await says(card, 'UNION_CHOICE'); backs.forEach(f => f());
+      ok(!l.length && !touched.length, 'a second choice that does not answer: not read, and not touched in a way that holds the app ' + touched.slice(0, 2));
+      speaks();
+      const r = await copyIt(page); named(r, 'and its file is still said');
+    }
+    plain(); MD.disk.volumes = volumes; await set({ projectsRoot: rootM, projectsRoot2: '', backupRoot: rootB });
+
+    { const { card, name } = await first('DAY'); renameDay(name, '20261219_Day07'); named(await day2(card, 'camera'), 'the day folder renamed on both drives'); }
+    { const { card, name } = await first('ROLL'); drives(name).forEach(d => { const at = path.join(d, '20261219_Day01', 'Camera_Media', 'A_CAM'); fs.renameSync(path.join(at, 'A001'), path.join(at, 'A007')); }); named(await day2(card, 'camera'), 'the roll folder renamed on both drives'); }
+    { await set({ verifyLevel: 'size' }); const { card } = await first('SIZE'); await set({ verifyLevel: 'verify' }); named(await day2(card, 'camera'), 'day 1 at "Size check only"'); }
+    // The full window's copy of the card, in the same project.
+    const full = async (card, name, algo) => {
+      const r = await call('start-copy', { sources: [{ name: 'CARD', path: card, shootDate: '20261219', dayNo: 1, camLetter: 'F', rollNo: 1 }], destinations: drives(name).map((d, i) => ({ path: d, name: name + i })),
+        options: { mode: 'pro', proAlgo: algo, ascMhl: true, writeChecksum: true, writeSentinel: false, cksumList: false, copyEmpty: true, folderTemplate: '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}' } });
+      const got = require('../src/main/offload-report').manifestHashes(path.join(drives(name)[0], '20261219_Day01/Camera_Media/F_CAM/F001'));
+      return r.every(x => x.success && !x.errors) && got.size > 0 && [...got.values()].every(x => x.algo === algo && !x.md5);
+    };
+    for (const algo of ['md5', 'xxh128']) {
+      const { card, name } = await first(algo.toUpperCase()); ok(await full(card, name, algo), 'a second roll from the full window with ' + algo + ' only');
+      const k = await call('project-card-check', name, card, 4); eq([k.totalIngested, k.knownDamaged.length, (k.cleared || []).length], [2, 0, 0], 'the check of the project neither names nor clears the file');
+      named(await day2(card, 'camera'), 'as ' + algo);
+    }
+    {
+      const { card, name } = await first('ONCE'); await set({ damageCheck: true }); await again(card, 'camera', [D1], false);
+      const list = CD.cardFileList(card, 4), found = await PR.damagedOnCard([{ name, paths: drives(name) }], list, card), f = list.find(x => x.rel === IMG(2));
+      eq(drives(name).map(d => entries(d).map(x => x.roll).join()), ['A001,B001', 'A001,B001'], 'two rolls and both drives have an entry');
+      eq(found.lines, [{ project: name, roll: 'A001', n: 1 }, { project: name, roll: 'B001', n: 1 }], 'a line for each roll');
+      eq(found.files, [{ project: name, rel: f.rel, size: f.size, mtimeSec: f.mtimeSec, day: D1, kind: 'JPG', what: 'end', roll: 'A001', dayFolder: '20261219_Day01' }], 'and the file once, as the card\'s list has it');
+      const r = await call('card-days', card, 4); eq([r.damagedBefore.filter(x => x.project === name), Object.keys(r).filter(k => /files/i.test(k))], [found.lines, []], 'the page gets the lines and not the files');
+      const k = await call('project-card-check', name, card, 4); ok(k.knownDamaged.length === 1, 'the project names the same file');
+      named(await day2(card, 'camera'), 'in both lists, said once');
+    }
+    {
+      const { card, name } = await first('THREE', 'sound'); renameDay(name, '20261219_Day07');
+      put(card, TAKE(3), wav(3), D2); put(card, TAKE(4), wav(4), D3); put(card, TAKE(5), wav(5), D4);
+      const r = await again(card, 'sound', [D2, D3, D4], false);
+      eq(r.known, [0, 0, 1], 'a sound card with three rolls: the last one says it'); named(r, 'three rolls', 'S001');
+    }
+
+    // Nothing the setup did not say of this card and this project.
+    const away = (dir, f) => async (...a) => { fs.renameSync(dir, dir + '-away'); try { return await f(...a); } finally { fs.renameSync(dir + '-away', dir); } };
+    const ask = (...a) => call('card-days', ...a);
+    {
+      const { card, name } = await first('OTHER_CARD'); renameDay(name, '20261219_Day07'); ok((await says(card, name)).join() === name + ',A001,1', 'the card is known');
+      fs.rmSync(path.join(card, 'DCIM'), { recursive: true }); put(card, IMG(1), jpg(31), D1); put(card, IMG(2), jpg(32), D1);
+      notNamed(await day2(card, 'camera', { cardDays: away(rootB, ask) }), 'a formatted card with the same names at the same place, with the backup away while it is asked');
+    }
+    {
+      const { card, name } = await first('TX', 'sound'), tx = H.fresh('UN_TX2'); put(tx, TAKE(1), wav(1), D1); put(tx, TAKE(2), cut(wav(2)), D1);
+      const a = fs.readFileSync(path.join(card, TAKE(2))), b = fs.readFileSync(path.join(tx, TAKE(2)));
+      ok(a.length === b.length && !a.equals(b) && (await says(card, name)).join() === name + ',S001,1', 'a second transmitter: name, size and date of the damaged file, other bytes');
+      notNamed(await day2(tx, 'sound'), 'the second transmitter');
+    }
+    {
+      const { card, name } = await first('HERE'); await project('UNION_ELSEWHERE'); ok((await says(card, name)).join() === name + ',A001,1', 'the setup says it of the project it is in');
+      notNamed(await day2(card, 'camera'), 'the same card into another project');
+    }
+    {
+      const { card, name } = await first('THROWN'); ok((await says(card, name)).length === 1, 'the card is known');
+      drives(name).forEach(d => fs.rmSync(d, { recursive: true })); await project(name);
+      notNamed(await day2(card, 'camera'), 'the project thrown away and made new');
+    }
+    // Another reader gives the file whole, and a roll without a check has it: other bytes of the same kind.
+    const reader = async (id, how) => {
+      const card = H.fresh('UN_' + id), name = await project('UNION_' + id), whole = wav(9), bad = M.withBeginningOf(whole, 0, 4096);
+      put(card, TAKE(1), wav(8), D1); put(card, TAKE(2), bad, D1); await again(card, 'sound', [D1], false); put(card, TAKE(2), whole, D1);
+      if (whole.equals(bad)) throw new Error('the damage changed nothing');
+      await how(card, name);
+      const k = await call('project-card-check', name, card, 4);
+      ok((await says(card, name)).join() === name + ',S001,1' && k.knownDamaged.length === 0 && (k.cleared || []).map(x => x.rel).join() === TAKE(2), id + ': the setup names it, the check clears it');
+      return { card, name };
+    };
+    const unchecked = async (card) => { await set({ damageCheck: false }); await again(card, 'sound', [D1], false); await set({ damageCheck: true }); };
+    { const { card } = await reader('WHOLE', unchecked); notNamed(await day2(card, 'sound'), 'a later roll holds the file whole'); }
+    { const { card } = await reader('WHOLE_MD5', (c, n) => full(c, n, 'md5')); notNamed(await day2(card, 'sound'), 'the same from the full window, told by the MD5 both have'); }
+
+    console.log('\nwhat is kept of the card: replaced, added to, and by which answer');
+    const known = async (id) => { const x = await first(id); renameDay(x.name, '20261219_Day07'); ok((await says(x.card, x.name)).length === 1, id + ': known, and only to the setup'); return x; };
+    // The new file is on the card before the first question: the print stays the same.
+    const keptBy = async (id, change, api) => { const x = await first(id); renameDay(x.name, '20261219_Day07'); put(x.card, IMG(3), jpg(3), D2); if ((await says(x.card, x.name)).length !== 1) throw new Error('not known'); change(x.name); return day2(x.card, 'camera', api); };
+    notNamed(await keptBy('ENDED', (n) => drives(n).forEach(forget)), 'the entry has ended and every folder was read');
+    named(await keptBy('BACKUP_AWAY', (n) => forget(drives(n)[0]), { cardDays: away(rootB, ask) }), 'the backup that knows it is away while the setup asks');
+    named(await keptBy('LEFT_BEHIND', (n) => forget(drives(n)[0]), { cardDays: away(rootB, async (...a) => {
+      const at = MD.disk.volumes, mac = fs.statSync('/').dev, was = swap(fs.promises, 'lstat', f => async (p, ...b) => { const st = await f(p, ...b); if (p === rootB) st.dev = mac; return st; });
+      fs.mkdirSync(rootB); MD.disk.volumes = H.TMP;
+      try { return await ask(...a); } finally { MD.disk.volumes = at; was(); fs.rmdirSync(rootB); }
+    }) }), 'only an empty folder is left where the backup was mounted');
+    {
+      // The drive is there before the reading and goes during it.
+      const r = await keptBy('LEAVES', () => {}, { cardDays: async (...a) => {
+        const back = swap(PR, 'damagedOnCard', was => async (...b) => { fs.renameSync(rootB, rootB + '-away'); fs.renameSync(rootM, rootM + '-away'); try { return await was(...b); } finally { fs.renameSync(rootM + '-away', rootM); } });
+        try { return await ask(...a); } finally { back(); fs.renameSync(rootB + '-away', rootB); }
+      } });
+      named(r, 'the drives go while main reads');
+    }
+    named(await keptBy('NO_ANSWER', () => {}, { cardDays: async (...a) => { const back = swap(PR, 'damagedOnCard', () => async () => { throw new Error('EIO'); }); try { return await ask(...a); } finally { back(); } } }), 'the reading fails, on the same card');
+    {
+      const { card } = await known('LATE'); let release, held = new Promise(r => { release = r; });
+      put(card, IMG(3), jpg(3), D2);
+      for (const [what, end] of [['with nothing', () => ({ lines: [], files: [] })], ['with an error', () => { throw new Error('EIO'); }]]) {
+        const back = swap(PR, 'damagedOnCard', () => async () => { await held; return end(); });
+        const old = call('card-days', card, 4); await later(60); back();   // it waits in there
+        const page = await insert(card, 'camera'); choose(page, [D2], false);
+        release(); const l = await old; held = new Promise(r => { release = r; });
+        ok(!l.damagedBefore.length, 'an older question ends late, ' + what); named(await copyIt(page), 'the newer answer counts');
+      }
+    }
+    {
+      const { card, name } = await reader('LATE_CHECK', unchecked); let release; const held = new Promise(r => { release = r; });
+      const back = swap(PR, 'cardVsProject', () => async () => { await held; throw new Error('EIO'); });
+      const old = call('project-card-check', name, card, 4).catch(e => e.message); await later(20); back();
+      notNamed(await day2(card, 'sound', null, async () => { release(); ok(await old === 'EIO', 'an older check of the project ends late with an error'); }), 'what the newer check cleared');
+    }
   }
 
   // ── Y6 ────────────────────────────────────────────────────────────────────
