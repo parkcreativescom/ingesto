@@ -371,7 +371,7 @@ function renderCheck(run, d) {
   }
   const g = checkGauge(d, run.state.again = run.state.again || {}, Date.now());
   const ph = $('rn-phase'); ph.textContent = g.word; ph.className = 'phase';
-  const bar = $('rn-bar'); bar.style.width = (g.fraction * 100).toFixed(1) + '%'; bar.className = 'bar-fill';
+  const bar = $('rn-bar'); bar.style.width = (g.fraction * 100).toFixed(1) + '%'; bar.className = 'bar-fill' + (d.phase === 'check-card' ? ' reread' : '');
   $('rn-bar-wrap').setAttribute('aria-valuenow', String(Math.floor(g.fraction * 100)));
   for (const id of ['rn-bytes', 'rn-speed']) setText(id, '-');
   setText('rn-files', g.files);

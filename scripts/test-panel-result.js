@@ -242,11 +242,14 @@ const FAILED = (list) => OK_RESULT({ success: false, errors: list.length, errorL
       tell({ phase: 'check', copiedFiles: 120, totalFiles: 512 });
       ok(asked && page.el('rn-stop').hidden === true, what + 'an open stop question closes when the check appears');
       ok(said(page) === 'Checking for damage|120 of 512|-|-|Skip damage check' && page.el('rn-eta').textContent === '-', what + said(page));
+      const plain = page.el('rn-bar').className;
       ok(!page.el('rn-errors').hidden && page.el('rn-errors').textContent === '2 errors so far. Do not format this card.', what + 'the red line with the errors stays');
       tell({ phase: 'check-card', copiedFiles: 1, totalFiles: 1, bytes: 10, totalBytes: 100 });
       ok(said(page) === 'Reading the card again|1 of 1|-|-|Skip damage check', what + said(page));
+      const again = page.el('rn-bar').className;
       await page.settle(700); page.fire('#rn-cancel', 'click'); page.fire('#rn-cancel', 'click'); await page.settle(5);
       tell({ phase: 'check', copiedFiles: 121, totalFiles: 512 });
+      ok(plain === 'bar-fill' && again === 'bar-fill reread' && page.el('rn-bar').className === 'bar-fill', what + 'the bar has the color of a card read again only while the card is read again: ' + [plain, again, page.el('rn-bar').className].join(', '));
       ok(skips === 1 && page.el('rn-stop').hidden === true && !page.calledWith('cancelCopy').length && page.el('rn-cancel').disabled, what + 'Skip asks nothing, stops no copy, and is sent once');
       gates[0].release(); await page.settle(200);
       if (multi) {
