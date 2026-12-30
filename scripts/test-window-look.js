@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
+//
 // Offload: the look of the full window (docs/plans/design-sync.md).
 //   the colors   every literal of the window went through scripts/retint.js
 //   data-kind    how an ingest ended, on the summary, a line of the history and

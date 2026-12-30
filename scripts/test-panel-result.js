@@ -254,7 +254,8 @@ const FAILED = (list) => OK_RESULT({ success: false, errors: list.length, errorL
       gates[0].release(); await page.settle(200);
       if (multi) {
         ok(page.get('P').run.i === 1 && page.el('rn-cancel').textContent === 'Cancel' && !page.el('rn-cancel').disabled && page.el('rn-errors').hidden, what + 'the next roll: Cancel again, nothing left of the check');
-        tell({ phase: 'check', copiedFiles: 1, totalFiles: 2 }); page.fire('#rn-cancel', 'click'); const early = skips; await page.settle(700); page.fire('#rn-cancel', 'click'); ok(early === 1 && skips === 2, what + 'its check can be skipped on its own');
+        // A press 300 ms after the change is still one meant for Cancel (screens.js, SKIP_QUIET).
+        tell({ phase: 'check', copiedFiles: 1, totalFiles: 2 }); await page.settle(300); page.fire('#rn-cancel', 'click'); await page.settle(5); const early = skips; await page.settle(700); page.fire('#rn-cancel', 'click'); ok(early === 1 && skips === 2, what + 'its check can be skipped on its own');
         gates[1].release(); gates[2].release(); await page.settle(300);
       }
       ok(page.get('P').screen === 'done' && page.el('dn-verdict').textContent === 'Verified' && list(page, 'dn-lines').includes((multi ? 'S003: ' : '') + 'The damage check was skipped.'), what + 'the result is verified and says that the check was skipped');

@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
+//
 // Offload: the MD5 written beside xxHash64 (side-hash.js), from the outside:
 // the REAL start-copy on real folders, with the real worker threads, and with
 // threads that break, are slow, or never answer.
