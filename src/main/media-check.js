@@ -42,9 +42,9 @@ const nocache = require('./nocache');
 
 const CHILD = path.join(__dirname, 'media-check-child.js');
 // stall: no answer for so long, and a drive or the card is given up. show: the check has a
-// phase of its own on the screen when it still runs so long after the copy. The tests
-// shorten them.
-const limits = { stall: SOURCE_STALL_MS, show: 1000, every: 100 };
+// phase of its own on the screen when it still runs so long after the copy. skipped: how
+// long a drive is still waited for once Skip was pressed. The tests shorten them.
+const limits = { stall: SOURCE_STALL_MS, show: 1000, every: 100, skipped: 5000 };
 const DUDS = 3;            // so many processes in a row that ended before a first answer
 
 let job = null;            // the check of the roll that is copied now
@@ -290,11 +290,14 @@ function takeOut(j, results) {
 async function remember(j, a, unstable, destinations, results) {
   const { rememberDamage, rollOf } = require('./projects');
   const byRel = new Map(j.files.map(f => [f.rel, f]));
+  // A drive that hangs here is waited for once, and only a moment longer after Skip.
   const sample = async (f) => {
     const { fileSample } = require('./card-days');
-    for (const c of [f.copy].concat(f.copies)) {
+    for (const c of [f.copy].concat(f.copies.filter(x => x !== f.copy))) {
       if (j.silent.has(c.di)) continue;
-      const s = await settleWithin(null, () => fileSample(c.file), limits.stall);
+      const read = settleWithin(null, () => fileSample(c.file), limits.stall);
+      const s = await Promise.race([read, j.ended.then(() => settleWithin(null, () => read, Math.min(limits.skipped, limits.stall))).then(x => x.v || x)]);
+      if (s.timeout) j.silent.add(c.di);
       if (s.v && !s.v.startsWith('err:')) return s.v;
     }
     return '';
@@ -307,12 +310,18 @@ async function remember(j, a, unstable, destinations, results) {
   let failed = false;
   for (let i = 0; i < results.length; i++) {
     const r = results[i], root = destinations[i] && destinations[i].path;
-    if (!root || r.refused || j.silent.has(i)) continue;
+    if (!root || r.refused) continue;
+    // Nothing is written to a silent drive: that would hold the whole app.
+    if (j.silent.has(i)) { if (entries.length) failed = true; continue; }
     const good = new Set((r._copiedForSentinel || []).map(x => x.p));
     try {
       await rememberDamage(root, Object.assign(rollOf(r.relFolder), { entries, answered,
-        whole: whole.filter(f => good.has(f.rel)).map(f => ({ path: f.rel, size: f.size, mtime: seconds(f), sample: () => sample(f) })) }));
-    } catch (_) { failed = true; }            // the other drive is still told
+        whole: whole.filter(f => good.has(f.rel)).map(f => ({ path: f.rel, size: f.size, mtime: seconds(f), sample: async () => {
+          const s = await sample(f);
+          if (j.silent.has(i)) throw new Error('the drive stopped answering');   // before it is written to
+          return s;
+        } })) }));
+    } catch (_) { if (entries.length || !j.silent.has(i)) failed = true; }   // the other drive is still told
   }
   if (failed) a.failed = true;
 }
@@ -324,25 +333,28 @@ async function answer(o) {
   const j = job = job || Object.assign(newJob(), { failed: true });
   // It could not even begin. Without a file to look at (nothing copied) that is no fault.
   if (j.failed && !j.files.length) { j.files = filesOfResults(results); j.failed = j.files.length > 0; end(j); }
-  let last = 0;
+  let last = 0, card = false;                 // card: the last message was about the card
   const say = (now) => {
-    last = now;
+    last = now; card = !!j.again;
     tell(Object.assign({ sourceName: source.name, sourcePath: source.path, currentFile: j.now, errors: results.reduce((n, r) => n + (r.errors || 0), 0) },
       j.again ? { phase: 'check-card', copiedFiles: j.again.n, totalFiles: j.again.of, remainingFiles: j.again.of - j.again.n, bytes: Math.min(j.again.bytes, j.again.total), totalBytes: j.again.total }
         : { phase: 'check', copiedFiles: j.done, totalFiles: j.files.length, remainingFiles: j.files.length - j.done }));
   };
-  j.step = () => { const now = Date.now(); if (j.shown && !j.skipped && now - last >= limits.every) say(now); };
+  j.step = () => { const now = Date.now(); if (j.shown && !j.skipped && (now - last >= limits.every || card !== !!j.again)) say(now); };
   const timer = setTimeout(() => { if (j.skipped) return; j.shown = true; say(Date.now()); }, limits.show);
   const unstable = new Set(results.flatMap(r => (r.errorList || []).filter(e => e && e.reread === 'other').map(e => e.file)));
+  // The job stays until .offload.json is written: a drive can hang there too, and Skip has to work.
   try {
-    await j.finished;
-    await askAboutDamaged(j, j.files.filter(f => f.answer && f.answer.state === 'damaged' && !unstable.has(f.rel)), results, options);
-  } catch (_) { j.failed = true; }
-  finally { clearTimeout(timer); if (job === j) job = null; end(j); }
-  const a = tally(j, unstable, known);
-  takeOut(j, results);
-  try { await remember(j, a, unstable, destinations, results); } catch (_) { a.failed = true; }
-  return a;
+    try {
+      await j.finished;
+      await askAboutDamaged(j, j.files.filter(f => f.answer && f.answer.state === 'damaged' && !unstable.has(f.rel)), results, options);
+    } catch (_) { j.failed = true; }
+    end(j);
+    const a = tally(j, unstable, known);
+    takeOut(j, results);
+    try { await remember(j, a, unstable, destinations, results); } catch (_) { a.failed = true; }
+    return a;
+  } finally { clearTimeout(timer); if (job === j) job = null; end(j); }
 }
 
 module.exports = { begin, answer, broken, skip, stop, endAll, drop, limits, running: () => children.size };

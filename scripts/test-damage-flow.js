@@ -258,6 +258,8 @@ const reset = () => { onFork = null; Object.assign(MC.limits, LIMITS); };
     onFork = { then: (k) => { if (kids.length === n + 1) k.kill('SIGSTOP'); } };
     r = await roll(c, 'KILLED', 'A006'); same(r, 'a drive that does not answer');
     ok(names(r.d.damaged).join() === 'P3.JPG' && r.d.damaged[0].copy === 'Backup' && r.d.left === 0 && kids.at(-1).asked.every(f => f.startsWith(rootB) || f.startsWith(c)), 'every file comes from the Backup');
+    const [m6, b6] = drives('KILLED').map(d => damagedIn(d).filter(x => x.roll === 'A006').length);
+    ok(r.d.failed && m6 === 0 && b6 === 1, 'nothing is written to the silent drive, so the check counts as not finished; the entry is on the Backup');
     onFork = { then: (k) => k.kill('SIGSTOP') }; MC.limits.stall = 300;
     r = await roll(c, 'KILLED', 'A007'); reset(); ok(r.every(x => x.success) && r.d.left === 4 && !r.d.damaged.length, 'neither drive answers: no file is called damaged');
     // The Mac sleeps for longer than the limit while the process has a question: nothing
@@ -271,6 +273,47 @@ const reset = () => { onFork = null; Object.assign(MC.limits, LIMITS); };
     r = await roll(c, 'KILLED', 'A008'); reset(); same(r, 'the Mac sleeps during the check');
     ok(kids.length === n + 1 && r.d.left === 0 && r.d.damaged.length === 1 && r.d.damaged[0].copy === 'Main', 'the drive is not given up: every file is checked, by the one process');
     ok(await until(() => alive() === 0), 'no process is left');
+  }
+
+  console.log('\na drive that hangs after the check');
+  {
+    // The sample of a file on that drive never opens. onOpen: at each such call.
+    const hang = (dir, onOpen) => { const h = { n: 0 }, open = fs.promises.open;
+      h.off = patch(fs.promises, 'open', function (f) { if (!String(f).startsWith(dir) || !new Error().stack.includes('fileSample')) return open.apply(this, arguments); h.n++; if (onOpen) onOpen(); return new Promise(() => {}); }); return h; };
+    const c = cardOf([1, 2, 3].map(n => ['P' + n + '.JPG', cutJpg(n)])), [main, backup] = drives(project('HANG'));
+    MC.limits.stall = 600; let h = hang(main), r = await roll(c, 'HANG', 'A001', { level: 'fast' }); h.off(); reset();
+    same(r, 'Main hangs'); ok(h.n === 1 && r.d.damaged.length === 3 && r.d.left === 0, 'with three damaged files it is waited for once (' + h.n + ')');
+    ok(damagedIn(backup).length === 3 && damagedIn(backup).every(x => /^[0-9a-f]{40}$/.test(x.sample)), 'every entry on the Backup has its sample');
+    ok(damagedIn(main).length === 0 && r.d.failed, 'nothing is written to Main, and the check counts as not finished');
+
+    // Skip while it is waited for, with one drive.
+    Object.assign(MC.limits, { stall: 2000, skipped: 100, show: 0 }); let at = 0, pressed = null;
+    h = hang(main, () => { if (!at) setTimeout(() => { at = Date.now(); pressed = call('skip-damage-check'); }, 50); });
+    r = await roll(c, 'HANG', 'A002', { level: 'fast', dests: [main] }); const took = Date.now() - at; h.off(); reset();
+    ok(await pressed === true && took < 1000 && h.n === 1, 'Skip ends the wait (' + took + ' ms, ' + h.n + ' wait)');
+    ok(r[0].success && r.d.damaged.length === 3 && r.d.failed && !r.d.skipped, 'what was found is said, and that the check did not finish');
+
+    // Skip on healthy drives, while the process has a question open: no drive is called silent.
+    Object.assign(MC.limits, { show: 0, every: 0 }); onFork = { then: (k) => { const send = k.send; k.send = function () { if (k.asked.length === 1) k.kill('SIGSTOP'); return send.apply(k, arguments); }; } };
+    r = await roll(c, 'HANG', 'A003', { on: (d) => { if (d.phase === 'check' && d.copiedFiles === 1) call('skip-damage-check'); }, level: 'fast' }); reset();
+    ok(r.d.skipped && r.d.damaged.length === 1 && [main, backup].every(d => damagedIn(d).filter(x => x.roll === 'A003').length === 1), 'Skip on healthy drives: what was found is on both');
+
+    // An entry that would end: Main hangs when the whole file is compared with it.
+    const w = M.makeRw2({ seed: 6, width: 400, height: 300 }), rel = 'DCIM/P6.RW2', c2 = cardOf([['P6.RW2', hurt(w, M.withBeginningOf(w, 0, 4096), 'an RW2')]]), T = new Date('2026-12-19T10:00:00Z');
+    const [main2, backup2] = drives(project('HANG2')); await roll(c2, 'HANG2', 'A001', { level: 'fast' });
+    fs.writeFileSync(path.join(c2, rel), w); fs.utimesSync(path.join(c2, rel), T, T);
+    MC.limits.stall = 300; h = hang(main2); r = await roll(c2, 'HANG2', 'A002', { level: 'fast' }); h.off(); reset();
+    ok(r.d.whole.RW2 === 1 && h.n === 1 && damagedIn(main2).length === 1 && damagedIn(backup2).length === 0, 'an entry ends on the Backup; Main is not written to, and keeps it');
+  }
+
+  console.log('\nthe change to "Reading the card again"');
+  {
+    // The card answers late, and no other message passes the limit.
+    const c = three(), stat = fs.promises.stat; let phase = '', seen = '';
+    Object.assign(MC.limits, { show: 0, every: 1e6 });
+    const off = patch(fs.promises, 'stat', function (f) { if (f !== path.join(c, P2)) return stat.apply(this, arguments); return later(150).then(() => { seen = phase; return stat(f); }); });
+    const r = await roll(c, project('PHASE'), 'A001', { level: 'fast', on: (d) => { phase = d.phase + ' ' + d.copiedFiles; } }); off(); reset();
+    ok(seen === 'check-card 1' && r.d.damaged[0].card === 'same', 'is on the screen before the card has answered (' + seen + ')');
   }
 
   console.log('\nthe project drive is pulled');
