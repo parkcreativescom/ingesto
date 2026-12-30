@@ -144,7 +144,11 @@ function renderSetup() {
   const hurt = $('su-damaged'); hurt.textContent = '';
   for (const parts of damagedBeforeLines(su.damagedBefore)) {
     const li = el('li', null);
-    parts.forEach((t, i) => li.appendChild(el('span', i === 1 ? 'whole' : null, t)));
+    // A long project name goes on to the next line behind a "_", not inside a word.
+    parts.forEach((t, i) => String(t).split(/(?<=_)/).forEach((x, k) => {
+      if (k) li.appendChild(el('wbr'));
+      li.appendChild(el('span', i === 1 ? 'whole' : null, x));
+    }));
     hurt.appendChild(li);
   }
   show('su-damaged', (su.damagedBefore || []).length > 0);
