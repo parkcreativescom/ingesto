@@ -370,6 +370,14 @@ const reset = () => { onFork = null; Object.assign(MC.limits, LIMITS); };
     await run('A003', { level: 'fast' }); ok(q[1] === 'The copies are finished.' + rest, 'without verification');
     const open = fs.createReadStream, off = patch(fs, 'createReadStream', function (f) { if (f === path.join(c, 'DCIM/P3.JPG')) throw new Error('EIO'); return open.apply(this, arguments); });
     await run('A004'); off(); ok(q[1] === 'The offload has errors. Do not format this card.' + rest, 'after errors');
+    {
+      // The check itself finds a bad copy; asked while .offload.json is still to be written.
+      const c2 = cardOf([['P1.JPG', jpg(1)], ['P2.JPG', jpg(2)]]), [main] = drives(project('STOP_COPY')), real = P.rememberDamage; let words = '';
+      onFork = { then: () => { const f = path.join(rollDir(main, 'A001'), P2), b = fs.readFileSync(f); fs.writeFileSync(f, hurt(b, M.cut(b, 0.6), 'the copy')); } };
+      const wait = patch(P, 'rememberDamage', async (...a) => { words = words || offload.quitText('detail'); return real(...a); });
+      const w = await roll(c2, 'STOP_COPY', 'A001', { level: 'size' }); wait(); onFork = null;
+      ok(w[0].errors === 1 && w.d.damaged[0].card === 'whole' && words === 'The offload has errors. Do not format this card.' + rest, 'after the check found a bad copy: ' + words);
+    }
     const split = { rolls: [{ day: '2026-12-18', roll: 'A005' }, { day: DAY, roll: 'A006' }] };
     await run('A005', { offload: { split } }); eq(q, ['', ''], 'the first of two rolls: the words of a running copy');
     await run('A006', { offload: { split } }); ok(/damage check of the last/.test(q[0]), 'the last of two'); reset();

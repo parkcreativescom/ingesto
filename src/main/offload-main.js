@@ -559,7 +559,7 @@ async function checkDamage(event, source, destinations, results, options) {
     if (!options || !options.offload) { mediaCheck.drop(); return; }
     old = passedOver(source, options);
     const others = [...endedOf(source, options.offload)].some(r => r !== options.offload.roll);
-    if (run) run.checking = others || hasErrors(results) ? 'errors' : 'good';
+    if (run) Object.assign(run, { checking: others ? 'errors' : 'good', results });   // the check can still add errors to them
     damage = await mediaCheck.answer({ source, destinations, results, options, known: old.known, again: old.again, tell: (d) => relay(event, 'copy-progress', d) });
   } catch (_) { try { mediaCheck.drop(); damage = mediaCheck.broken(results, old.known, old.again); } catch (e) { damage = { files: 0, left: 0, damaged: [], known: old.known.concat(old.broken), failed: true }; } }
   if (run) run.checking = '';
@@ -575,7 +575,7 @@ function copyStopped() { mediaCheck.stop(); }
 // comes before that step: the copies are made, but not between two rolls of one offload.
 function quitText(what) {
   if (run && run.checking && lastRun && lastRun.lastRoll) return what === 'message' ? 'The damage check of the last offload is still running.'
-    : (run.checking === 'errors' ? 'The offload has errors. Do not format this card.' : modeVerifiesContents(lastRun.mode) ? 'The copies are verified.' : 'The copies are finished.')
+    : (run.checking === 'errors' || hasErrors(run.results) ? 'The offload has errors. Do not format this card.' : modeVerifiesContents(lastRun.mode) ? 'The copies are verified.' : 'The copies are finished.')
       + ' Quitting now ends the check, and the reports are not written.';
   if (run || !open.length || finish.writingLast() < open.length) return '';
   return what === 'message' ? 'The reports of the last offload are still being written.'
