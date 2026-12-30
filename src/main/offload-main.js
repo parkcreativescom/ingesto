@@ -97,7 +97,7 @@ function init(c) {
       r.damagedBefore = found.lines;
       keepOnCard(card, mine, r.print, found);
       return r;
-    } catch (e) { keepOnCard(card, mine, '', none); throw e; }
+    } catch (e) { keepOnCard(card, mine, '', none); throw e; }   // no print: what was found before stays
   });
 
 
@@ -493,7 +493,7 @@ function runEnded() {
 // The damaged files of earlier rolls that a check of a card against its project named, as
 // main found them: a run that passes over them says so, and not on the panel's word.
 // The questions are counted when they are asked: an answer to an older one than the answer
-// kept, a refusal too, changes nothing.
+// kept changes nothing, and neither does an error of an older one.
 let asked = 0;
 const knownOf = new Map();   // card and project -> { n, known, cleared } of cardVsProject, the last few
 const filesOn = new Map();   // card -> { n, print, files } of damagedOnCard, over all projects and drives, the last few
@@ -506,9 +506,13 @@ function keep(map, k, x) {
 }
 function keepKnown(card, project, n, known, cleared) { keep(knownOf, knownKey(card, project), { n, known, cleared }); }
 // The same card: what was found on it stays until an answer for which every folder was read
-// (found.all) does not name it, as the setup keeps its lines (bindings.js takeDamaged).
+// (found.all) does not name it, as the setup keeps its lines (bindings.js takeDamaged). An
+// answer without a print says nothing about the card: it could not be read, or the question
+// failed. Another card at that path has a print of its own.
 function keepOnCard(card, n, print, found) {
-  const was = filesOn.get(card), id = (f) => f.project + '\n' + f.rel, now = new Set(found.files.map(id));
+  const was = filesOn.get(card);
+  if (!print && was && was.print) return;
+  const id = (f) => f.project + '\n' + f.rel, now = new Set(found.files.map(id));
   const stay = was && was.print === print && !found.all ? was.files.filter(f => !now.has(id(f))) : [];
   keep(filesOn, card, { n, print, files: found.files.concat(stay) });
 }

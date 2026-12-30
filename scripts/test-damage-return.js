@@ -76,7 +76,7 @@ async function copyIt(page) {
   page.fire('#su-go', 'click'); await over(page);
   const dn = P(page).done, end = dn.multi ? dn.runFinish : dn.finish, note = made.notifications.slice(n);
   const results = Object.values(dn.run.outcome).flat();
-  return { title: page.el('dn-verdict').textContent, lead: page.el('dn-lead').textContent, lines: page.el('dn-lines').children.map(c => c.textContent), eject: end.ejectError, note: note.length === 1 ? note[0].title + ' / ' + note[0].body : 'notifications: ' + note.length,
+  return { title: page.el('dn-verdict').textContent, lead: page.el('dn-lead').textContent, lines: page.el('dn-lines').children.map(c => c.textContent), after: page.el('dn-after').children.map(c => c.textContent), eject: end.ejectError, note: note.length === 1 ? note[0].title + ' / ' + note[0].body : 'notifications: ' + note.length,
     results, kind: dn.summary.kind, partial: results.map(r => !!r.partial), known: Object.values(dn.run.outcome).map(R => R[0].damage.known.length), own: Object.values(dn.run.outcome).map(R => (R[0].damage.damaged || []).length),
     reports: Object.values(dn.run.finishes).map(f => f.reports || {}), rolls: dn.run.rolls.map(r => r.roll) };
 }
@@ -327,6 +327,23 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     }
     named(await keptBy('NO_ANSWER', () => {}, { cardDays: async (...a) => { const back = swap(PR, 'damagedOnCard', () => async () => { throw new Error('EIO'); }); try { return await ask(...a); } finally { back(); } } }), 'the reading fails, on the same card');
     {
+      // The card cannot be listed for a moment, or the question itself fails.
+      const listed = async (card) => { const back = swap(fs, 'readdirSync', was => function (p) { if (p === card) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return was.apply(this, arguments); }); try { return await call('card-days', card, 4); } finally { back(); } };
+      const a = await known('NOT_LISTED'); named(await day2(a.card, 'camera', null, async () => { ok((await listed(a.card)).print === '', 'the card cannot be listed: no print'); }), 'what was found before stays');
+      const b = await known('THROWS'); named(await day2(b.card, 'camera', null, async () => { ok(await call('card-days', b.card, { valueOf() { throw new Error('EIO'); } }).catch(e => e.message) === 'EIO', 'the question itself fails'); }), 'it stays then too');
+      const c = await known('FORMATTED'); await listed(c.card);
+      fs.rmSync(path.join(c.card, 'DCIM'), { recursive: true }); put(c.card, IMG(1), jpg(33), D1); put(c.card, IMG(2), jpg(34), D1);
+      notNamed(await day2(c.card, 'camera', { cardDays: away(rootB, ask) }), 'a card formatted after it could not be listed');
+    }
+    {
+      // The damaged file got worse: the card gives an error for it.
+      const { card, name } = await first('WORSE'), bad = path.join(card, IMG(2));
+      const gives = (code) => swap(fs.promises, 'open', was => function (p) { return p === bad ? Promise.reject(Object.assign(new Error(code), { code })) : was.apply(this, arguments); });
+      for (const code of ['ENOENT', 'ENXIO', 'ENODEV']) { const back = gives(code), l = await says(card, name); back(); ok(!l.length, code + ': the card is gone, nothing is said'); }
+      const back = gives('EIO'); eq(await says(card, name), [name + ',A001,1'], 'EIO: the setup still names the file');
+      renameDay(name, '20261219_Day07'); const r = await day2(card, 'camera'); back(); named(r, 'and the result, with the day folder renamed');
+    }
+    {
       const { card } = await known('LATE'); let release, held = new Promise(r => { release = r; });
       put(card, IMG(3), jpg(3), D2);
       for (const [what, end] of [['with nothing', () => ({ lines: [], files: [] })], ['with an error', () => { throw new Error('EIO'); }]]) {
@@ -361,7 +378,7 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     const down = () => { throw new Error('the check broke'); };
     const HOW = {
       SKIPPED: ['skipped', () => { MC.limits.show = 5; onFork = skip; return () => { MC.limits.show = 1000; onFork = null; }; }, (d) => d.skipped && d.left > 0],
-      DIED: ['its process died on that file', () => { onFork = dies(IMG(2)); return () => { onFork = null; }; }, (d) => d.noend.JPG === 1 && d.whole.JPG === 1 && !d.left && !d.failed],
+      DIED: ['its process died on that file', () => { onFork = dies(IMG(2)); return () => { onFork = null; }; }, (d) => !Object.keys(d.noend).length && d.whole.JPG === 1 && d.left === 1 && !d.failed],
       BROKE: ['the check itself broke', () => swap(MC, 'answer', async () => down()), (d) => d.failed && d.left === 2],
       BROKE_TWICE: ['and its answer for that too', () => { const a = swap(MC, 'answer', async () => down()), b = swap(MC, 'broken', down); return () => { a(); b(); }; }, (d) => d.failed && d.files === 0],
     };
@@ -369,6 +386,15 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
       const x = await first(id), end = start(); let r;
       try { r = await again(x.card, 'camera', [D1], false); } finally { end(); }
       ok(really(r.results[0].damage), what); named(r, x, what);
+      if (id !== 'DIED') continue;
+      const T = 'The damage check did not finish: 1 of 2 files was not checked.', html = fs.readFileSync(r.reports[0].rollHtml, 'utf8');
+      ok(r.lines.concat(r.after).includes(T) && html.includes(T) && !/where it ends/.test(r.lines.concat(r.after, html).join()), 'panel and report: ' + T);
+    }
+    {
+      // The roll is thrown away and its name used again: nothing found the file whole.
+      const x = await first('SAME_NAME'); drives(x.name).forEach(d => fs.rmSync(path.join(d, '20261219_Day01'), { recursive: true }));
+      onFork = dies(IMG(2)); const r = await again(x.card, 'camera', [D1], false); onFork = null;
+      eq(r.rolls, ['A001'], 'A001 once more, its folders were removed'); named(r, x, 'and the process dies on that file');
     }
     {
       const x = await first('OFF'); await call('offload-prefs-save', { damageCheck: false });

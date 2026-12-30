@@ -213,9 +213,10 @@ function readWithDrives(su, back) {
   rereadList(su);
 }
 // Main's answer now, where no project is read with it (the start, a folder changed in
-// Settings). Not asked without a second choice.
+// Settings). Not asked without a second choice: then the last answer no longer counts.
 async function askDrive() {
-  if (!P.prefs || !P.prefs.projectsRoot2) return;
+  if (!P.prefs) return;
+  if (!P.prefs.projectsRoot2) { P.drive = null; return; }
   try { P.drive = await API.mainDrive(); } catch (_) {}
   if (P.screen === 'settings') renderSettings();
 }

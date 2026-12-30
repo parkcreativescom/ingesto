@@ -26,7 +26,8 @@
 //
 // The answer: { files, checked, whole, start, noend, unknown (counts per kind),
 //   unknownFiles, notChecked, damaged: [{ path, size, mtime, kind, what, card, copy }],
-//   known, sameContent, readAgain, models, left, skipped, failed }. Every field is
+//   known, sameContent, readAgain, models, left, skipped, failed }. left: files without an
+//   answer, one its process died on among them. Every field is
 //   explained in docs/plans/damage-step1-build.md, "Contract between the packages".
 //
 // Nothing in here may harm a finished copy: whatever goes wrong ends in
@@ -36,7 +37,7 @@
 const cp = require('child_process');
 const path = require('path');
 const { ctl } = require('./run-control');
-const { isMediaFile, extOf } = require('../shared/days');
+const { isMediaFile } = require('../shared/days');
 const { MODE } = require('../shared/modes');
 const { hashPro, newProHasher } = require('./hashing');
 const { probeCacheEviction } = require('./copy-io');
@@ -152,9 +153,9 @@ async function look(j) {
       if (j.over) return;
       if (kid.worked) { worked = true; duds = []; }
       if (r.died) {
-        // The next file gets a new process; this one is not checked.
-        f.answer = { state: 'noend', what: '', kind: extOf(f.rel).toUpperCase(), model: '' }; f.copy = copy;
+        // The next file gets a new process; this one has no answer, it is not checked.
         if (!kid.worked) duds.push(f);
+        break;
       } else if (r.silent || r.state === 'failed') {
         // Pulled, broken or silent. Never a file that is empty or cut: the other copy is asked.
         j.away.add(copy.di);
@@ -164,8 +165,8 @@ async function look(j) {
     if (duds.length >= DUDS) break;
     j.done++; j.step();
   }
-  // No process works here: the check broke off, and nothing is said about those files.
-  if (duds.length >= DUDS || (duds.length && !worked)) { for (const f of duds) f.answer = null; j.failed = true; }
+  // No process works here: the check broke off.
+  if (duds.length >= DUDS || (duds.length && !worked)) j.failed = true;
 }
 
 function stop() { if (!job) return; job.skipped = true; job.abort.abort(); end(job); }

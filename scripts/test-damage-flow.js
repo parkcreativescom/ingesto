@@ -242,7 +242,7 @@ const reset = () => { onFork = null; Object.assign(MC.limits, LIMITS); };
     onFork = { then: (k) => { if (kids.length === n + 1) { const send = k.send; k.send = function () { if (k.asked.length === 1) k.kill('SIGSTOP'); const s = send.apply(k, arguments); if (k.asked.length === 2) k.kill('SIGKILL'); return s; }; } } };
     let r = await roll(c, project('KILLED'), 'A001'); reset();
     same(r, 'killed at the second file');
-    ok(kids.length === n + 2 && r.d.left === 0 && !r.d.failed && r.d.noend.JPG === 1 && r.d.notChecked.join() === P2 && names(r.d.damaged).join() === 'P3.JPG', 'a new one goes on with the next file; only this one is not checked');
+    ok(kids.length === n + 2 && r.d.left === 1 && r.d.checked === 3 && !r.d.failed && !Object.keys(r.d.noend).length && r.d.notChecked.join() === P2 && names(r.d.damaged).join() === 'P3.JPG', 'a new one goes on with the next file; only this one is not checked');
 
     const dead = path.join(H.TMP, 'dead.js'); fs.writeFileSync(dead, 'process.exit(1)'); n = kids.length;
     onFork = { start: () => realFork(dead, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }) };

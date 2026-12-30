@@ -519,6 +519,15 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
       const tell = async (answered) => { asked.length = 0; drive = decided(answered); p.events.onMainDrive(drive); await p.settle(100); now = withHurt([]); p.events.onVolumesChanged(); await p.settle(100); return asked.filter(f => f.startsWith('/Volumes/SLOW')); };
       const silent = await tell(false); ok(!silent.length && said(p) === L1 + '|' + L2, 'the second choice gives no answer: it is not asked about (' + silent.join(', ') + '), the lines stay');
       const back = await tell(true); ok(back.includes(slow) && back.includes('/Volumes/SLOW') && said(p) === '', 'it answers again and names no entry: the lines go'); }
+    // The second choice, away or silent, is removed in Settings: its last answer no longer counts.
+    for (const [what, last] of [['away', { state: 'away', answered: true }], ['silent', { state: 'here', answered: false }]]) {
+      const two = '/Volumes/SLOW/P', at = (folder, o) => Object.assign({ folder, name: folder, mac: false }, o); let now = withHurt(HURT), set = two;
+      const drive = { folder: RAID, choice: 1, refused: '', key: what, first: at(RAID, { state: 'here', answered: true }), second: at(two, last) };
+      const p = await withSetup({ pick: false, api: { offloadPrefsLoad: prefsAnswer({ projectsRoot2: two }), cardDays: async () => now, mainDrive: async () => (set ? drive : null), checkPaths: async (l) => l.map(() => ({ ok: true })) } });
+      now = withHurt([]); p.events.onVolumesChanged(); await p.settle(100); const before = said(p);
+      p.fire('#btn-settings', 'click'); set = ''; p.fire('#st-root2-rm', 'click'); await p.settle(50); p.fire('#btn-back', 'click'); p.events.onVolumesChanged(); await p.settle(200);
+      ok(before === L1 + '|' + L2 && !p.get('P').prefs.projectsRoot2 && said(p) === '', 'the second choice is ' + what + ' and the lines stay; removed in Settings, they go');
+    }
     // Another card under the same name, read again with another rollover hour while the drive is away.
     { let now = withHurt(HURT); gone(RAID); const p = await withSetup({ pick: false, api: { cardDays: async () => now, checkPaths: async (l) => l.map(x => ({ ok: !away.has(x.path) })) } }), hour = async () => { p.fire('#btn-settings', 'click'); step(p, 'rollover', 1); await p.settle(20); p.fire('#btn-back', 'click'); await p.settle(100); };
       now = withHurt([]); await hour(); ok(said(p) === L1 + '|' + L2, 'the same card read again while the drive is away: the warning stays');

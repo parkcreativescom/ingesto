@@ -278,12 +278,16 @@ async function rememberDamage(projectPath, o) {
   writeMemory(projectPath, Object.assign({}, mem, { v: 1, damaged }));
 }
 
+// The sample of a file that is there and cannot be read.
+const UNREAD = /^err:(?!(ENOENT|ENXIO|ENODEV)$)/;
 // Every card starts with a new project, so this is asked over all of them, by path, size,
 // date and sample, whatever is on the screen. A project's drives are read together: an
 // entry can have ended on one of them only. The files are for the result, which says what
 // the setup says: rel, size, date and day as the card's list has them, so that a skip key
 // fits. A file that several rolls or both drives have an entry for is named by the first. One
-// without a date is copied with every offload: it does not stay on the card.
+// without a date is copied with every offload: it does not stay on the card. A file that fits
+// by path, size and date and cannot be read now is named too; one that is gone, because the
+// card was pulled meanwhile, is not.
 async function damagedOnCard(list, fileList, cardPath) {
   const card = new Map(fileList.map(f => [nfc(f.rel) + '|' + f.size, f])), samples = new Map(), out = [], files = [];
   for (const p of list) {
@@ -292,7 +296,7 @@ async function damagedOnCard(list, fileList, cardPath) {
       const f = x.readAgain ? null : card.get(nfc(x.path) + '|' + x.size);
       if (!f || !x.sample || Math.abs(f.mtimeSec - x.mtime) > MTIME_SLACK_SEC) continue;
       if (!samples.has(f.rel)) samples.set(f.rel, await fileSample(path.join(cardPath, f.rel)));
-      if (samples.get(f.rel) !== x.sample) continue;
+      if (samples.get(f.rel) !== x.sample && !UNREAD.test(samples.get(f.rel))) continue;
       const k = x.dayFolder + '|' + x.roll;
       if (!rolls.has(k)) { rolls.set(k, new Set()); out.push({ project: p.name, roll: String(x.roll), files: rolls.get(k) }); }
       rolls.get(k).add(f.rel);
