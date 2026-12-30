@@ -436,7 +436,7 @@ async function real() {
   page.fire('#su-go', 'click'); await until(page, () => /not connected any more/.test(reason(page)), 'the reason'); await ready(page);
   ok(tree(VOL) === before && P(page).screen === 'setup' && dest(page, 0)[1].startsWith(two), 'RAID unplugged before the press: nothing is made anywhere, SHUTTLE is on screen');
   // The card watch scans, and main tells the panel by itself.
-  mounted.add('RAID'); await call('cards-refresh'); await until(page, () => dest(page, 0)[1].startsWith(one), 'RAID on screen');
+  mounted.add('RAID'); await call('cards-refresh'); await until(page, () => dest(page, 0)[1].startsWith(one), 'RAID on screen'); await ready(page);
   ok(reason(page) === '' && !page.el('su-go').disabled, 'RAID plugged in: after the scan main tells the panel, RAID is on screen');
   // The page learns from a project it reads, before any scan, that RAID went.
   mounted.delete('RAID'); page.fire('#btn-settings', 'click'); page.fire('#btn-back', 'click'); await until(page, () => dest(page, 0)[1].startsWith(two), 'SHUTTLE on screen');
