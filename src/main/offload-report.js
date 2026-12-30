@@ -158,7 +158,7 @@ function damageLines(dmg, skippedN) {
   if (dmg.off) return ['off in Settings'];
   const out = [], one = (n, a, b) => (n === 1 ? a : b);
   const name = shortNames(dmg.own.concat(dmg.known, dmg.copies).map(f => f.path).concat([...dmg.other], dmg.unknownFiles, ...dmg.sameContent));
-  if (dmg.skipped) out.push('The damage check was skipped.');
+  if (dmg.skipped && !dmg.failed) out.push('The damage check was skipped.');
   else if (dmg.failed || dmg.left) {
     const total = Math.max(dmg.files, dmg.left);
     out.push('The damage check did not finish' + (dmg.left ? ': ' + dmg.left + ' of ' + filesN(total) + one(dmg.left, ' was', ' were') + ' not checked.' : '.'));

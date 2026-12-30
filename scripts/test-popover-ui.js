@@ -1012,6 +1012,7 @@ console.log('\nthe damage check: the words of a result');
   ok(s.lines.length === 3 && /^a\.MTS/.test(s.lines[0]) && /^x\.JPG/.test(s.lines[1]) && s.kind === 'verified', 'three at most, those that name a file first');
   ok(G({ files: 512, left: 112, failed: true }) === 'The damage check did not finish: 112 of 512 files were not checked.' && G({ files: 512, left: 1, failed: true }) === 'The damage check did not finish: 1 of 512 files was not checked.' && grey({ files: 9, left: 9, failed: true }).kind === 'verified', 'broken off: said, green when nothing was found');
   ok(G({ files: 9, left: 5, skipped: true }) === 'The damage check was skipped.' && G({ files: 9, left: 0, skipped: true }) === '', 'skipped; not said when every file had its answer (only the card was not read again)');
+  ok(G({ files: 4, left: 2, skipped: true, failed: true }) === 'The damage check did not finish: 2 of 4 files were not checked.', 'skipped after something went wrong: that it did not finish is said, not the skip');
   ok(G({ off: true }) === '', 'switched off: no line');
 
   // A field missing or of another kind never takes the result down.

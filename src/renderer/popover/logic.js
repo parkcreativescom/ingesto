@@ -812,7 +812,8 @@ function damageLines(parts, name) {
   }
   files.push(...told());
   for (const { roll, d } of parts) {
-    if (d.skipped) note(roll, 'The damage check was skipped.');
+    // Skip pressed because something hung: that it did not finish says more.
+    if (d.skipped && !d.failed) note(roll, 'The damage check was skipped.');
     else if (d.failed || d.left) note(roll, 'The damage check did not finish' + (d.left && d.files ? ': ' + d.left + ' of ' + filesWord(d.files) + (d.left === 1 ? ' was' : ' were') + ' not checked.' : '.'));
   }
   const notes = told();

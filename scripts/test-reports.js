@@ -489,6 +489,8 @@ console.log('\ndamaged files on the card');
   ok(lines(x.html)[0] === 'The damage check was skipped.' && text(x.html).includes('The card was not read again.') && verdict(x.html) === 'warn 1 file damaged', 'skipped: what was found stays');
   x = await go(R, 'A014', check({ skipped: true, left: 0, damaged: [bad(C1, 'end', { card: 'skipped' })] }));
   ok(!lines(x.html).some(t => /was skipped/.test(t)) && text(x.html).includes('The card was not read again.'), 'skipped when every file had its answer: only the card was not read again');
+  x = await go(R, 'A014', check({ files: 4, checked: 2, skipped: true, failed: true, left: 2, damaged: [bad(C1, 'end', { card: 'skipped' })] }));
+  ok(lines(x.html)[0] === 'The damage check did not finish: 2 of 4 files were not checked.' && !lines(x.html).some(t => /was skipped/.test(t)), 'skipped after something went wrong: that it did not finish is said, not the skip');
   x = await go(R, 'A014', check({ damaged: [bad(C1, 'end', { card: 'gone' })] }));
   ok(text(x.html).includes('The card is not in, so it was not read again.'), 'the card was gone');
 
