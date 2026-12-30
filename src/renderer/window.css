@@ -60,6 +60,7 @@ html,body{font-size:var(--t-md);line-height:1.4;background:var(--bg);}
 .sr-opt{display:block;font-weight:400;line-height:16px;}
 .sr-mode{white-space:normal;overflow:visible;}
 .sum-grid .sr-lbl{white-space:normal;}
+#vf-r-grid .sr-val{white-space:normal;}   /* "1202 of 1860" beside four other columns */
 .sum-grid .srow{display:flex;flex-direction:column;justify-content:space-between;}
 .sc-caret{width:16px;font-size:var(--t-cap);line-height:20px;text-align:center;}
 .sc{overflow:visible;}
@@ -455,7 +456,7 @@ input[type="checkbox"]#pro-warn-chk{appearance:none;-webkit-appearance:none;flex
 .tf-chip[data-kind="none"]{background:transparent;color:var(--text);padding:0;}
 .sr-val.bad,.fg-n,.vf-fitem.bad,.vf-flist-h.bad{color:var(--bad-t);}
 .vf-flist-h.warn{color:var(--warn-t);}
-.mini-btn.done,.mini-btn.done:hover{border-color:var(--text);color:var(--text);}
+.mini-btn.done,.mini-btn.ej:disabled:hover{border-color:var(--text);color:var(--text);}
 
 /* ---- kiosk: read from two metres, pressed with a thumb ---- */
 #kiosk-ov{padding:var(--s5);}

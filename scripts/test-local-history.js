@@ -203,7 +203,7 @@ const file = path.join(userData, LH.FILE_NAME);
 
   console.log('\nthe window: one roll name offloaded twice, the view "Drives"');
   {
-    const at = (min, o) => rec('A001', Object.assign({ card: 'LUMIX', date: '05.12 10:' + min }, o));
+    const at = (min, o) => rec('A001', Object.assign({ card: 'LUMIX', date: '05.12.2026 10:' + min }, o));
     const BAD = { rclass: 'r-suspect', result: '1 file damaged' };
     const read = async (reports) => {
       const els = {}, S = { dests: Object.keys(reports).map(name => ({ name, path: '/' + name })), historyHidden: [], historyLocal: true, historyView: 'drives' };
@@ -215,7 +215,11 @@ const file = path.join(userData, LH.FILE_NAME);
       return els['sess-list'].innerHTML.split('<div class="sess-item').slice(1).map(h => [/sess-n">([^<]*)/.exec(h)[1], /sess-state">([^<]*)/.exec(h)[1], /sess-drives[^>]*>(?:<span[^>]*>)?([^<]*)/.exec(h)[1]].join(' | '));
     };
     const twice = await read({ MAIN: [at('00'), at('07', BAD)] });
-    ok(twice.slice().sort().join() === 'A001 | SUSPECT | MAIN,A001 | VERIFIED | MAIN', 'offloaded again, now with a damaged file: two lines, each with its one drive: ' + twice.join(' / '));
+    ok(twice.join() === 'A001 | SUSPECT | MAIN,A001 | VERIFIED | MAIN', 'offloaded again, now with a damaged file: two lines, each with its one drive, the newer first: ' + twice.join(' / '));
+    const split = await read({ MAIN: [at('07', BAD)], BACKUP: [at('00')] });
+    ok(split.join() === 'A001 | SUSPECT | MAIN,A001 | VERIFIED | BACKUP', 'the newer one on the first drive only, the older one on the second only: the newer first: ' + split.join(' / '));
+    const year = await read({ MAIN: [at('00', { date: '31.12.2026 23:50' }), at('00', Object.assign({ date: '01.01.2027 00:10' }, BAD))] });
+    ok(year.join() === 'A001 | SUSPECT | MAIN,A001 | VERIFIED | MAIN', 'over New Year too: ' + year.join(' / '));
     const two = await read({ MAIN: [at('00')], BACKUP: [at('00')] });
     ok(two.join() === 'A001 | VERIFIED | 2 drives', 'the same record on two drives stays one line: ' + two.join(' / '));
   }

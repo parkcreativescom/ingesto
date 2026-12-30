@@ -145,9 +145,11 @@ async function refreshSessionLog(){
     // Lines cleared by the operator are hidden here, and only here: the reports
     // on the drives are the archival record and are never touched.
     const hidden = new Set(Array.isArray(S.historyHidden) ? S.historyHidden : []);
+    // Of one name the newest comes first, by the date the report writes (dd.mm.yyyy hh:mm).
+    const when = row => String(row.rec.date||'').replace(/^(\d\d)\.(\d\d)\.(\d{4})/, '$3$2$1');
     const rows=[...byKey.values()]
       .filter(row => !hidden.has(historyKey(row.rec)))
-      .sort((a,b)=>String(b.rec.n||'').localeCompare(String(a.rec.n||'')));
+      .sort((a,b)=>String(b.rec.n||'').localeCompare(String(a.rec.n||'')) || when(b).localeCompare(when(a)));
     _sessRows = rows;
     renderSessionLog(rows);
     card.style.display='flex';

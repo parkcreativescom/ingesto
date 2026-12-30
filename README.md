@@ -27,8 +27,8 @@ macOS · Windows · Linux.
 - **A damage check** on offloads from the panel: it looks in the copies for
   photos, clips and sound files that are empty, cut short or never finished, and
   the result says so. Missing pieces inside a file are not found.
-- **MD5 beside xxHash64**, in the ASC MHL and the CSV report, at the two levels
-  that read the copies back.
+- **MD5 beside xxHash64** on offloads from the panel, in the ASC MHL and the CSV
+  report, at the two levels that read the copies back.
 - **Appearance**: light, dark or as the system, for both windows.
 
 ---
@@ -181,7 +181,7 @@ Three columns: what you copy, what is happening, where it goes.
   a new card starts from the last values entered, until you change them. Notes
   describe one card and are cleared after each ingest. The **broom** beside the
   title clears all four fields in one click.
-- A small green **(A)** beside a label means ingesto read the value off the
+- A small **(A)** beside a label means ingesto read the value off the
   card; a grey **(M)** means it was typed, on this card or carried over from
   the previous one.
 - Under the name of a loaded card: its **total size**, its **clips** and its
@@ -360,7 +360,7 @@ A locked, full-screen view for a shared ingest station: one card, big type, a
 ring that follows the whole queue, and an automatic eject when the ingest is
 complete — the screen says *Verified* only after a SECURE or PRO run, and *do
 not erase it yet* after a FAST or SIZE CHECK one. The camera model detected on
-the card carries the same green **(A)** as in the standard window. Leaving
+the card carries the same **(A)** as in the standard window. Leaving
 kiosk mode requires a PIN, which is never written to disk.
 
 ### Verifying a folder later

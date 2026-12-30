@@ -52,7 +52,8 @@ console.log('\nevery kind has its band');
     .flatMap(m => m[1].split(',')).map(s => s.trim()).filter(s => s.includes(':hover'));
   const lit = hovers.filter(s => !s.includes(':not(:disabled):hover'));
   ok(hovers.length > 30 && !lit.length, 'a button that is off does not light up under the pointer (' + hovers.length + ' selectors)' + (lit.length ? ': ' + lit.join(' ') : ''));
-  ok(/\.mini-btn\.done,\.mini-btn\.done:hover\{border-color:var\(--text\);color:var\(--text\);\}/.test(css), 'and EJECTED does not take the red of .mini-btn.ej:hover (styles.css)');
+  ok(/\.mini-btn\.done,\.mini-btn\.ej:disabled:hover\{border-color:var\(--text\);color:var\(--text\);\}/.test(css), 'and neither EJECTED nor EJECT, off while the card is being ejected, takes the red of .mini-btn.ej:hover (styles.css)');
+  ok(/#vf-r-grid \.sr-val\{white-space:normal;\}/.test(css), 'a folder checked: "1202 of 1860" goes on a second line and is not cut');
 }
 
 console.log('\nthe summary');
