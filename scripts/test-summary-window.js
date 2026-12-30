@@ -649,5 +649,14 @@ console.log('\na folder of the card that could not be listed is shown as a folde
      'a file that could not be measured stays among the files');
 }
 
+console.log('\na file the card did not give a second time');
+for (const [reread, error] of [['other', 'source read unstable'], ['failed', 'could not be read a second time: EIO: i/o error, read'],
+  ['failed', 'could not be read a second time: ENXIO: no such device'], ['failed', "could not be read a second time: ENOENT: no such file or directory, open '/Volumes/A001/A.MOV'"]]) {
+  const bad = () => card({ success:false, errors:1, unstableFiles:['A.MOV'], errorList:[{ file:'A.MOV', error, phase:'source', reread }] });
+  const groups = ctx.buildFailureGroups([bad(), bad()]);
+  ok(groups.length === 1 && groups[0].files.join() === 'A.MOV' && /from the card/.test(groups[0].what) && !/destination|not copied/.test(groups[0].what + groups[0].why),
+     'named once, under the card and not under the destination (' + error.slice(0, 48) + '): ' + groups.map(x => x.what).join(' | '));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

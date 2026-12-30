@@ -719,6 +719,9 @@ function buildFailureGroups(R){
     }
     if(e.file && String(e.file).startsWith('(')) continue;   // sidecars have their own remark
     if(isUnlistedFolder(e)) continue;                          // named under "could not be read at all"
+    // The second read of the card: the copy is there, and the file is named in
+    // the group "unstable" above. The destination has nothing to do with it.
+    if(e.reread) continue;
     // Order matters. A read-back that fails with EIO is a verify failure, not a
     // file that was never copied: the copy IS on the drive, quarantined. Saying
     // "not copied" would send the operator looking for a file that is there.
