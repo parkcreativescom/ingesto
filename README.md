@@ -19,6 +19,20 @@ macOS · Windows · Linux.
 
 ---
 
+## What this fork adds
+
+- **A menu bar panel** (macOS): insert a card, pick the project, and the card is
+  copied to the project folder on the main drive and, when one is set, on the
+  backup. The full window described below is still there.
+- **A damage check** on offloads from the panel: it looks in the copies for
+  photos, clips and sound files that are empty, cut short or never finished, and
+  the result says so. Missing pieces inside a file are not found.
+- **MD5 beside xxHash64**, in the ASC MHL and the CSV report, at the two levels
+  that read the copies back.
+- **Appearance**: light, dark or as the system, for both windows.
+
+---
+
 ## See it work — 60 seconds
 
 [![ingesto — 60-second overview](https://img.youtube.com/vi/_rSURz65jlo/maxresdefault.jpg)](https://youtu.be/_rSURz65jlo)
@@ -272,8 +286,9 @@ While a copy runs, the centre column shows the queue:
   nested line per destination carrying its own percentage and its own
   throughput. A drive falling behind the others is visible instead of being
   averaged away.
-- a **bar that says which phase** by its colour — green copying, blue verifying,
-  violet during the card re-read, red on error.
+- a **bar that says which phase** by its colour: blue copying, grey verifying,
+  black during the card re-read (sand in the dark look). Green, yellow and red
+  are kept for how it ended: verified, copied but not verified, error.
 - live figures under the header: current file, files and data remaining, speed
   with its throughput graph, time remaining (estimated per phase), errors.
 
