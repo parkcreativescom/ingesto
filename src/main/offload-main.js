@@ -177,7 +177,8 @@ function init(c) {
     const h = Number(rollover);
     const hour = Number.isInteger(h) && h >= 0 && h <= 11 ? h : p.rolloverHour;
     if (typeof cardPath !== 'string' || !cardPath) return { perDay: {}, totalMedia: 0, totalIngested: 0, totalOnSomeDrives: 0, skipKeysByDay: {}, knownDamaged: [] };
-    const r = await projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour);
+    // No answer: what an earlier card at this path had does not count for this one.
+    const r = await projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour).catch((e) => { keepKnown(cardPath, name, []); throw e; });
     keepKnown(cardPath, name, r.knownDamaged);
     return r;
   });
@@ -198,6 +199,8 @@ function init(c) {
     const moved = other(await drive.decide(s));
     if (moved) return moved;
     try {
+      // A project without a folder holds nothing, whatever one of its name held before.
+      if (!rootsOf(p).some(r => isFolder(path.join(r, name)))) keepKnown(cardPath, name, []);
       const paths = projects.ensureProject(rootsOf(p), name, readable(d), byHistory(name, d));
       pressed = { name, paths };
       return { ok: true, paths };
@@ -437,6 +440,7 @@ function runStarted(event, options, destinations, sources) {
     writes = writes.filter(w => w.card !== card || w.project !== o.offload.project)
       .concat({ card, project: o.offload.project, roots: lastRun.dests.map(d => path.dirname(path.resolve(d.path))) });
   }
+  if (o.offload && card) endedOf({ path: card }, o.offload).add(o.offload.roll);
   tray.setBusy(true);
   sendPopover('ingest-busy', true);
 }
@@ -468,26 +472,46 @@ function keepKnown(card, project, list) {
   knownOf.delete(k); knownOf.set(k, list);
   while (knownOf.size > 20) knownOf.delete(knownOf.keys().next().value);
 }
+// Passed over by its skip key; and, said once, with the last roll of the offload, by its
+// date: a damaged file that stays on the card because this offload does not copy its date
+// is no less damaged. A date nobody ticked and one the panel dropped because it has nothing
+// new look the same from here.
 function passedOver(source, options) {
   const o = options || {}, skipped = new Set(Array.isArray(o.skipKeys) ? o.skipKeys : []);
-  return (knownOf.get(knownKey(source.path, o.offload && o.offload.project)) || []).filter(f => skipped.has(f.rel + '|' + f.size + '|' + f.mtimeSec))
+  const rolls = splitRolls(o.offload), days = rolls.length ? rolls.map(r => r && r.day) : o.dayFilter && Array.isArray(o.dayFilter.days) ? o.dayFilter.days : null;
+  const stays = (f) => !!days && isLastRoll(o.offload) && !days.includes(f.day);
+  return (knownOf.get(knownKey(source.path, o.offload && o.offload.project)) || []).filter(f => skipped.has(f.rel + '|' + f.size + '|' + f.mtimeSec) || stays(f))
     .map(f => ({ path: f.rel, kind: f.kind, what: f.what, roll: f.roll, dayFolder: f.dayFolder }));
 }
+function splitRolls(offload) { return offload && offload.split && Array.isArray(offload.split.rolls) ? offload.split.rolls : []; }
 function isLastRoll(offload) {
-  const rolls = offload && offload.split && Array.isArray(offload.split.rolls) ? offload.split.rolls : [];
+  const rolls = splitRolls(offload);
   return !rolls.length || (rolls[rolls.length - 1] || {}).roll === offload.roll;
+}
+// The rolls of the offload that began and did not end well (errors, stopped, the engine
+// threw), for the quit question. Per roll: one that a Resume ends well is taken out again.
+let ended = { key: '', bad: new Set() };
+const hasErrors = (results) => results.some(r => r && (r.errors || !r.success));
+function endedOf(source, offload) {
+  const rolls = splitRolls(offload).map(r => r && r.roll);
+  const key = JSON.stringify([source.path, offload.project, rolls.length ? rolls : [offload.roll]]);
+  if (ended.key !== key) ended = { key, bad: new Set() };
+  return ended.bad;
 }
 async function checkDamage(event, source, destinations, results, options) {
   let known = [], damage = null;
   try {
     if (!options || !options.offload) { mediaCheck.drop(); return; }
     known = passedOver(source, options);
-    if (run) run.checking = results.some(r => r && (r.errors || !r.success)) ? 'errors' : 'good';
+    const others = [...endedOf(source, options.offload)].some(r => r !== options.offload.roll);
+    if (run) run.checking = others || hasErrors(results) ? 'errors' : 'good';
     damage = await mediaCheck.answer({ source, destinations, results, options, known, tell: (d) => relay(event, 'copy-progress', d) });
   } catch (_) { try { mediaCheck.drop(); damage = mediaCheck.broken(results, known); } catch (e) { damage = { files: 0, left: 0, damaged: [], known, failed: true }; } }
   if (run) run.checking = '';
   if (lastRun) lastRun.damage = damage;
   for (const r of results) if (r) r.damage = damage;
+  // After the check: it can have found that a copy is no good one.
+  if (!hasErrors(results)) endedOf(source, options.offload).delete(options.offload.roll);
 }
 function copyStopped() { mediaCheck.stop(); }
 
