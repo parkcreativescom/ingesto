@@ -273,13 +273,13 @@ html,body{font-size:var(--t-md);line-height:1.4;background:var(--bg);}
 .mi-close,.sum-close,#sum-close,.sum-resume,.vf-cancel,.kr-btn,.k-start{width:100%;margin-top:0;}
 .sum-actions #sum-close,.sum-actions .sum-resume{flex:1 1 0;width:auto;}
 .mini-btn,.view-report-btn,#vols-hd .pillbtn{height:24px;padding:0 var(--s2);font-size:var(--t-xs);}
-.pillbtn:hover,.dz-browse:hover,.counter-pm:hover,.counter-reset:hover,.cpad:hover,.tpl-ins:hover,.fs-title .tpl-ins:hover,.view-report-btn:hover,.mini:hover,.mini-btn:hover,.mini-btn.ej:hover,
-.mi-close:hover,#settings-ov .mi-close:hover,.pw-back:hover,.vp-ign:hover,.pf-btn:hover,.pf-btn.ghost:hover,.sum-close:hover,.sum-resume:hover,.vf-cancel:hover,.ufc-abtn-secondary:hover,.ufc-abtn-cancel:hover,.set-test:hover,
-#sess-open:hover,#sess-export:hover,#hist-delete:hover,.kr-btn:hover,.kp-pad button:hover,#pause-btn:hover,.pp-foot .none:hover{background:var(--pick) !important;border-color:var(--text);color:var(--text);filter:none;}
+.pillbtn:not(:disabled):hover,.dz-browse:not(:disabled):hover,.counter-pm:not(:disabled):hover,.counter-reset:not(:disabled):hover,.cpad:not(:disabled):hover,.tpl-ins:not(:disabled):hover,.fs-title .tpl-ins:not(:disabled):hover,.view-report-btn:not(:disabled):hover,.mini:not(:disabled):hover,.mini-btn:not(:disabled):hover,.mini-btn.ej:not(:disabled):hover,
+.mi-close:not(:disabled):hover,#settings-ov .mi-close:not(:disabled):hover,.pw-back:not(:disabled):hover,.vp-ign:not(:disabled):hover,.pf-btn:not(:disabled):hover,.pf-btn.ghost:not(:disabled):hover,.sum-close:not(:disabled):hover,.sum-resume:not(:disabled):hover,.vf-cancel:not(:disabled):hover,.ufc-abtn-secondary:not(:disabled):hover,.ufc-abtn-cancel:not(:disabled):hover,.set-test:not(:disabled):hover,
+#sess-open:not(:disabled):hover,#sess-export:not(:disabled):hover,#hist-delete:not(:disabled):hover,.kr-btn:not(:disabled):hover,.kp-pad button:not(:disabled):hover,#pause-btn:not(:disabled):hover,.pp-foot .none:not(:disabled):hover{background:var(--pick) !important;border-color:var(--text);color:var(--text);filter:none;}
 .counter-pm:active,#start-btn:not(:disabled):active,#pause-btn:active{transform:none;}
 /* the one to press */
 #start-btn:not(:disabled),.k-start:not(:disabled),.vp-use,.pw-use,.pf-btn.fix,.pf-btn.go,.ufc-abtn-primary,#sum-close,#pause-btn.resume{background:var(--act);border-color:var(--act);color:var(--on-act);}
-#start-btn:not(:disabled):hover,.k-start:not(:disabled):hover,.vp-use:hover,.pw-use:hover,.pf-btn.fix:hover,.pf-btn.go:hover,.ufc-abtn-primary:hover,#sum-close:hover,#pause-btn.resume:hover{background:var(--act-h) !important;border-color:var(--act-h);color:var(--on-act);filter:none;}
+#start-btn:not(:disabled):hover,.k-start:not(:disabled):hover,.vp-use:not(:disabled):hover,.pw-use:not(:disabled):hover,.pf-btn.fix:not(:disabled):hover,.pf-btn.go:not(:disabled):hover,.ufc-abtn-primary:not(:disabled):hover,#sum-close:not(:disabled):hover,#pause-btn.resume:not(:disabled):hover{background:var(--act-h) !important;border-color:var(--act-h);color:var(--on-act);filter:none;}
 /* Cancel shows what it does only under the pointer. */
 #start-btn.danger:not(:disabled){background:transparent;border-color:var(--text);color:var(--text);}
 #start-btn.danger:not(:disabled):hover{background:var(--bad) !important;border-color:var(--bad);color:var(--night);}
@@ -300,7 +300,7 @@ body.ingesting .lockable :disabled{opacity:1;}
 .sic-rm,.zi-rm,.tok-rm,.k-loaded .kl-x{font-family:var(--font);}
 .pa-item .info-btn{width:24px;height:24px;margin:0;}
 .gear-btn:hover,#refresh-btn:hover,.tpl-io-btn:hover,.ci-clear:hover,.sess-clear:hover,#fb-showhidden:hover,.tpl-slash:hover,.info-btn:hover,.sess-rev:hover{background:var(--hover) !important;color:var(--text);}
-.sic-rm:hover,.zi-rm:hover,.k-loaded .kl-x:hover{background:var(--pick) !important;color:var(--text);}
+.sic-rm:not(:disabled):hover,.zi-rm:not(:disabled):hover,.k-loaded .kl-x:not(:disabled):hover{background:var(--pick) !important;color:var(--text);}
 .tpl-io-sep{display:none;}
 #dst-setup > .sec-title .tpl-io-btn:last-child{margin-right:calc(-1 * var(--s2));}
 #dst-setup > .sec-title.sec-green{gap:0 !important;}
@@ -455,7 +455,7 @@ input[type="checkbox"]#pro-warn-chk{appearance:none;-webkit-appearance:none;flex
 .tf-chip[data-kind="none"]{background:transparent;color:var(--text);padding:0;}
 .sr-val.bad,.fg-n,.vf-fitem.bad,.vf-flist-h.bad{color:var(--bad-t);}
 .vf-flist-h.warn{color:var(--warn-t);}
-.mini-btn.done{border-color:var(--text);color:var(--text);}
+.mini-btn.done,.mini-btn.done:hover{border-color:var(--text);color:var(--text);}
 
 /* ---- kiosk: read from two metres, pressed with a thumb ---- */
 #kiosk-ov{padding:var(--s5);}

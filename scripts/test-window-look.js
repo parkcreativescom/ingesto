@@ -45,6 +45,12 @@ console.log('\nevery kind has its band');
   const sizes = new Set([...css.matchAll(/font-size:([^;}]+)/g)].map(m => m[1]));
   ok([...sizes].every(s => /^var\(--t-(xs|sm|md|cap|lg|xl|roll)\)$|^inherit$/.test(s)), 'type sizes come from the scale only: ' + [...sizes].join(' '));
   ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(css), 'and no color is written in window.css');
+  // The ground of the two hover looks wins with !important, so a rule for a button that is off cannot take it back.
+  const hovers = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => /background:var\(--(act-h|pick)\) !important/.test(m[2]))
+    .flatMap(m => m[1].split(',')).map(s => s.trim()).filter(s => s.includes(':hover'));
+  const lit = hovers.filter(s => !s.includes(':not(:disabled):hover'));
+  ok(hovers.length > 30 && !lit.length, 'a button that is off does not light up under the pointer (' + hovers.length + ' selectors)' + (lit.length ? ': ' + lit.join(' ') : ''));
+  ok(/\.mini-btn\.done,\.mini-btn\.done:hover\{border-color:var\(--text\);color:var\(--text\);\}/.test(css), 'and EJECTED does not take the red of .mini-btn.ej:hover (styles.css)');
 }
 
 console.log('\nthe summary');
