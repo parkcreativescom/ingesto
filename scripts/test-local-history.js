@@ -201,6 +201,25 @@ const file = path.join(userData, LH.FILE_NAME);
     ok(odd.every(r => c.historyShownRec(r) === r), 'an old record, one of the full window, one without a number: untouched');
   }
 
+  console.log('\nthe window: one roll name offloaded twice, the view "Drives"');
+  {
+    const at = (min, o) => rec('A001', Object.assign({ card: 'LUMIX', date: '05.12 10:' + min }, o));
+    const BAD = { rclass: 'r-suspect', result: '1 file damaged' };
+    const read = async (reports) => {
+      const els = {}, S = { dests: Object.keys(reports).map(name => ({ name, path: '/' + name })), historyHidden: [], historyLocal: true, historyView: 'drives' };
+      const c = vm.createContext({ S, _sessOpen: new Set(), Date, Number, esc: x => String(x == null ? '' : x), fmtSize: () => '1 GB', sessDetails: () => '', renderHistoryChoice: () => {},
+        window: { ingesto: { reportRead: async (p) => ({ records: reports[p.slice(1)] }) } },
+        document: { getElementById: (id) => (els[id] = els[id] || { innerHTML: '', textContent: '', style: {}, querySelector: () => null, querySelectorAll: () => [] }) } });
+      vm.runInContext('let _sessBusy=false,_sessAgain=false,_sessRows=[];\n' + ['historyKey', 'historyViewNow', 'fmtDay', 'sessKind', 'renderSessionLog', 'refreshSessionLog'].map(n => extractFn(REND, n)).join('\n'), c);
+      await c.refreshSessionLog();
+      return els['sess-list'].innerHTML.split('<div class="sess-item').slice(1).map(h => [/sess-n">([^<]*)/.exec(h)[1], /sess-state">([^<]*)/.exec(h)[1], /sess-drives[^>]*>(?:<span[^>]*>)?([^<]*)/.exec(h)[1]].join(' | '));
+    };
+    const twice = await read({ MAIN: [at('00'), at('07', BAD)] });
+    ok(twice.slice().sort().join() === 'A001 | SUSPECT | MAIN,A001 | VERIFIED | MAIN', 'offloaded again, now with a damaged file: two lines, each with its one drive: ' + twice.join(' / '));
+    const two = await read({ MAIN: [at('00')], BACKUP: [at('00')] });
+    ok(two.join() === 'A001 | VERIFIED | 2 drives', 'the same record on two drives stays one line: ' + two.join(' / '));
+  }
+
   console.log('\nthe window: the settings');
   {
     const src = fs.readFileSync(path.join(H.ROOT, 'src', 'renderer', 'scripts', 'state.js'), 'utf8');

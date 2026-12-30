@@ -120,15 +120,16 @@ async function refreshSessionLog(){
       return;
     }
     renderHistoryChoice(view);
-    // Each destination answers with the records of ITS report. The same card
-    // written to two drives appears once, with both drive names beside it.
+    // Each destination answers with the records of ITS report. The same ingest
+    // written to two drives appears once, with both drive names beside it. The
+    // date is part of the key: a roll offloaded again is a line of its own.
     const byKey = new Map();
     for(const d of dests){
       let res=null;
       try{ res = await window.ingesto.reportRead(d.path); }catch(_){ res=null; }
       if(!res || res.unreadable || !Array.isArray(res.records)) continue;
       for(const r of res.records){
-        const key = String(r.n||'') + '\u0000' + String(r.card||'');
+        const key = historyKey(r);
         const prev = byKey.get(key);
         if(prev){
           prev.drives.push(d.name||d.path);
