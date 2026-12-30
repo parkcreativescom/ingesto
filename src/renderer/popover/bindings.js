@@ -160,9 +160,10 @@ function takeDamaged(su, days, asked) {
   return true;
 }
 // The drives are looked at after the answer: one that went while main read is away then too.
-// A question asked meanwhile decides for itself.
+// A question asked meanwhile decides for itself. With one of two choices away or silent the
+// line stays in any case: then no drive is asked, or a silent one would hold the whole app.
 async function dropEnded(su, missing, asked) {
-  if (su.damageAsked !== asked) return;
+  if (su.damageAsked !== asked || !damageAllRead([], [], P.drive)) return;
   const folders = damageFolders(P.prefs), there = await API.checkPaths(folders.map(p => ({ path: p }))).catch(() => null);
   if (su.damageAsked !== asked || !damageAllRead(folders, there, P.drive)) return;
   su.damagedBefore = damagedMissing(su.damagedBefore, missing);

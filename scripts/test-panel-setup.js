@@ -512,6 +512,13 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
       await again([HURT[1]]); ok(said(p) === L2, what + 'every drive is there and one entry has ended: its line goes, the other stays');
       await again([]); ok(said(p) === '' && p.el('su-damaged').hidden, what + 'the last one has ended: no line');
     }
+    // The second choice is not in use and gives no answer: asking about its folder would hold the whole app.
+    { const slow = '/Volumes/SLOW/P', at = (folder, answered) => ({ folder, state: 'here', answered, name: folder, mac: false }), asked = [];
+      const decided = (answered) => ({ folder: RAID, choice: 1, refused: '', key: String(answered), first: at(RAID, true), second: at(slow, answered) }); let now = withHurt(HURT), drive = decided(true);
+      const p = await withSetup({ pick: false, api: { offloadPrefsLoad: prefsAnswer({ projectsRoot2: slow }), cardDays: async () => now, mainDrive: async () => drive, checkPaths: async (l) => { asked.push(...l.map(x => x.path)); return l.map(() => ({ ok: true })); } } });
+      const tell = async (answered) => { asked.length = 0; drive = decided(answered); p.events.onMainDrive(drive); await p.settle(100); now = withHurt([]); p.events.onVolumesChanged(); await p.settle(100); return asked.filter(f => f.startsWith('/Volumes/SLOW')); };
+      const silent = await tell(false); ok(!silent.length && said(p) === L1 + '|' + L2, 'the second choice gives no answer: it is not asked about (' + silent.join(', ') + '), the lines stay');
+      const back = await tell(true); ok(back.includes(slow) && back.includes('/Volumes/SLOW') && said(p) === '', 'it answers again and names no entry: the lines go'); }
     // Another card under the same name, read again with another rollover hour while the drive is away.
     { let now = withHurt(HURT); gone(RAID); const p = await withSetup({ pick: false, api: { cardDays: async () => now, checkPaths: async (l) => l.map(x => ({ ok: !away.has(x.path) })) } }), hour = async () => { p.fire('#btn-settings', 'click'); step(p, 'rollover', 1); await p.settle(20); p.fire('#btn-back', 'click'); await p.settle(100); };
       now = withHurt([]); await hour(); ok(said(p) === L1 + '|' + L2, 'the same card read again while the drive is away: the warning stays');
