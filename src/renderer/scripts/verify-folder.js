@@ -107,8 +107,10 @@ function showVerifyResult(res, folder){
          amber:'ALL LISTED FILES VERIFIED', red:'VERIFICATION FAILED' })[state];
   sub.textContent = folderName;
   let listsHtmlPre='';
+  // After a cancel the count is what was read, not the length of the list.
+  const read = res.matched + res.corrupted.length + res.missing.length;
   grid.innerHTML =
-    '<div class="srow"><div class="sr-lbl">Checked</div><div class="sr-val">'+res.total+'</div></div>'+
+    '<div class="srow"><div class="sr-lbl">Checked</div><div class="sr-val">'+(res.canceled ? trf('{n} of {total}', { n:read, total:res.total }) : res.total)+'</div></div>'+
     '<div class="srow"><div class="sr-lbl">Matched</div><div class="sr-val">'+res.matched+'</div></div>'+
     '<div class="srow"><div class="sr-lbl">Corrupted</div><div class="sr-val'+(res.corrupted.length?' bad':'')+'">'+res.corrupted.length+'</div></div>'+
     '<div class="srow"><div class="sr-lbl">Missing</div><div class="sr-val'+(res.missing.length?' bad':'')+'">'+res.missing.length+'</div></div>'+
@@ -134,7 +136,8 @@ function showVerifyResult(res, folder){
       ' file'+(res.extra.length>1?'s':'')+' in this folder '+(res.extra.length>1?'are':'is')+
       ' not in the manifest</div>'+
       res.extra.map(f=>'<div class="vf-fitem">'+esc(f)+'</div>').join('')+
-      '<div class="vf-note"><b>Every file the manifest lists was checked and matches.</b> '+
+      // True only when nothing failed, nothing was stopped and the list held files.
+      '<div class="vf-note">'+(state==='amber'?'<b>Every file the manifest lists was checked and matches.</b> ':'')+
       (res.extra.length>1?'These were':'This one was')+' added after the ingest, or the ingest '+
       'could not vouch for '+(res.extra.length>1?'them':'it')+'. If '+
       (res.extra.length>1?'one of them is':'it is')+' footage, copy it from the card again.</div>'+

@@ -427,6 +427,7 @@ window.INGESTO_LANG_FR = {
     "VERIFICATION FAILED": "ÉCHEC DE LA VÉRIFICATION",
     "Checked": "Contrôlés",
     "Matched": "Identiques",
+    "{n} of {total}": "{n} sur {total}",
     "Corrupted": "Corrompus",
     "Missing": "Manquants",
     "No good copy": "Aucune bonne copie",

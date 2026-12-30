@@ -50,6 +50,8 @@ for (const id of ['vf-r-ico','vf-r-grid','vf-r-lists','vf-r-title','vf-r-sub','v
 const ctx = vm.createContext({
   document: { getElementById: id => els[id] || makeEl() },
   console,
+  // English: the text itself, with its {values}.
+  trf: (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => String(v[k])),
   esc: s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'),
 });
 vm.runInContext(extractFn(REND, 'showVerifyResult'), ctx);
@@ -66,6 +68,7 @@ const show = (res) => { for (const id in els) { els[id].className=''; els[id].in
                                  icls: els['vf-r-ico'].className,
                                  ico: els['vf-r-ico'].innerHTML,
                                  lists: els['vf-r-lists'].innerHTML,
+                                 checked: (/>Checked<\/div><div class="sr-val">([^<]*)</.exec(els['vf-r-grid'].innerHTML) || [])[1],
                                  kind: els['verify-result-ov'].dataset.kind,
                                  sub: els['vf-r-sub'].textContent,
                                  open: els['verify-result-ov'].classList.contains('open') }; };
@@ -132,6 +135,22 @@ console.log('\na cancelled verification claims nothing');
   const v = show(R({ canceled: true, matched: 1 }));
   ok(v.title === 'VERIFICATION STOPPED', 'it is its own state, not a failure ("' + v.title + '")');
   ok(!/sum-ico err/.test(v.icls), 'and it does not wear the failure icon');
+  const part = show(R({ canceled: true, total: 186, matched: 3 })).checked;
+  ok(part === '3 of 186', 'Checked says what was read, not the length of the list ("' + part + '")');
+  const bad = show(R({ canceled: true, total: 186, matched: 3, corrupted: ['A.MOV'], missing: ['B.MOV'] })).checked;
+  ok(bad === '5 of 186', 'a corrupted and a missing file were looked at too ("' + bad + '")');
+  const all = show(R({ total: 186, matched: 186 })).checked;
+  ok(all === '186', 'a check that went to its end shows the one number ("' + all + '")');
+}
+
+console.log('\n"was checked and matches" stands only where it is true');
+{
+  const said = (o) => /was checked and matches/.test(show(R(o)).lists);
+  ok(!said({ canceled: true, matched: 1, extra: ['A.MOV'] }), 'not after a cancel');
+  ok(!said({ missing: ['B.MOV'], extra: ['A.MOV'] }), 'not beside a missing file');
+  ok(!said({ total: 0, matched: 0, extra: ['A.MOV'] }), 'not for a manifest that lists nothing');
+  ok(said({ extra: ['A.MOV'] }), 'extra files alone: it does');
+  ok(/This one was added after the ingest/.test(show(R({ canceled: true, matched: 1, extra: ['A.MOV'] })).lists), 'the rest of the note stays');
 }
 
 console.log('\na manifest that lists nothing verified nothing');

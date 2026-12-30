@@ -403,6 +403,7 @@ window.INGESTO_LANG_ZH_CN = {
     "VERIFICATION FAILED": "校验失败",
     "Checked": "已检查",
     "Matched": "匹配",
+    "{n} of {total}": "{n} / {total}",
     "Corrupted": "已损坏",
     "Missing": "缺失",
     "No good copy": "无完好拷贝",
