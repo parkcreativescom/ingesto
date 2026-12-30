@@ -27,7 +27,7 @@
 //       -> { perDay: { day: { media, ingested, onSomeDrives, damaged, rolls: [{ roll, dayFolder }] } },
 //            totalMedia, totalIngested, totalOnSomeDrives,
 //            skipKeysByDay: { day: ['rel|size|mtimeSec'] },
-//            knownDamaged: [{ rel, size, mtimeSec, kind, what, roll, dayFolder }] }
+//            knownDamaged: [{ rel, size, mtimeSec, day, kind, what, roll, dayFolder }] }
 //
 // Name rules, the roll from a volume name, the next Shooting Day and the free
 // camera letter live in src/shared/offload-projects.js, shared with the panel.
@@ -39,6 +39,7 @@ const { writeFileAtomic, MANIFEST_MAX_BYTES } = require('./manifests');
 const { safeWriteTarget } = require('./source-lock');
 const { scanRollsInDests } = require('./counter-scan');
 const { cardFileList, fileSample } = require('./card-days');
+const { manifestHashes } = require('./offload-report');
 const { cleanProjectName } = require('../shared/offload-projects');
 const { isSafeFolderName } = require('../shared/folder-names');
 const { samePath, sameName } = require('./main-drive');
@@ -423,7 +424,11 @@ async function rollFolders(root) {
 // not count for that file. A damaged file is no proof that a roll is of another card, since
 // a reader can give it whole: it is left out of the samples while the roll has others. A
 // file counts as known to be damaged when on one of the drives every roll that holds it
-// has an entry for it; by the sample such a copy would be passed over in silence.
+// has an entry for it, or holds the same bytes as one that has: a roll made before there
+// was a check, with the switch off or with Skip has none. That goes by the hashes in the
+// manifests, never by the sample, which passes over the beginning of a file. knownDamaged
+// names a file that is on some of the drives only as well: with its date not ticked it
+// stays on the card like the others.
 //
 // skipKeys are the engine's own keys (engine.js scanCard), for "Copy only
 // what is new". Media files only: sidecars are small and copied again with
@@ -501,6 +506,27 @@ async function cardVsProject(projectPaths, cardPath, rolloverHour) {
       if (a !== b || a.startsWith('err:') || b.startsWith('err:')) { bad.add(k); break; }
     }
   }
+  // Read for the few files that need it only, and once per roll. manifestHashes blocks:
+  // the drive is asked first in the way that does not, so one that hangs holds this check
+  // as it does everywhere above, and not the app.
+  const hashes = new Map();   // roll folder -> manifestHashes
+  const hashOf = async (r, f) => {
+    if (!hashes.has(r.path)) {
+      await fs.promises.readdir(path.join(r.path, 'ascmhl')).catch(() => {});
+      hashes.set(r.path, manifestHashes(r.path));
+    }
+    const x = hashes.get(r.path).get(nfc(f.rel));
+    return x && x.hash ? x.algo + ':' + x.hash.toLowerCase() : '';
+  };
+  // The entry that makes the file a damaged one on this drive, or undefined.
+  const damagedOn = async (i, h, f) => {
+    const l = h.map(r => entryOf(i, r, f)), x = l.find(Boolean);
+    if (!x || l.every(Boolean)) return x;
+    const all = [];
+    for (const r of h) all.push(await hashOf(r, f));
+    const damaged = new Set(all.filter((v, n) => v && l[n]));
+    return all.every((v, n) => l[n] || damaged.has(v)) ? x : undefined;
+  };
   const perDay = {}, skipKeysByDay = {}, rollsSeen = {}, knownDamaged = [];
   let totalMedia = 0, totalIngested = 0, totalOnSomeDrives = 0;
   for (const { f, found: all } of matched) {
@@ -511,11 +537,13 @@ async function cardVsProject(projectPaths, cardPath, rolloverHour) {
     const found = all.map((h, i) => h.filter(r => !bad.has(i + '|' + r.path)));
     const onDrives = found.filter(h => h.length).length;
     if (onDrives === 0) continue;
+    let x;
+    for (let i = 0; i < found.length && !x; i++) x = await damagedOn(i, found[i], f);
+    if (x) knownDamaged.push({ rel: f.rel, size: f.size, mtimeSec: f.mtimeSec, day: f.day, kind: x.kind, what: x.what, roll: x.roll, dayFolder: x.dayFolder });
     if (onDrives < roots.length) { d.onSomeDrives++; totalOnSomeDrives++; continue; }
     d.ingested++; totalIngested++;
     skipKeysByDay[f.day].push(`${f.rel}|${f.size}|${f.mtimeSec}`);
-    const x = found.map((h, i) => h.map(r => entryOf(i, r, f))).filter(l => l.every(Boolean)).map(l => l[0])[0];
-    if (x) { d.damaged++; knownDamaged.push({ rel: f.rel, size: f.size, mtimeSec: f.mtimeSec, kind: x.kind, what: x.what, roll: x.roll, dayFolder: x.dayFolder }); }
+    if (x) d.damaged++;
     for (const h of found) for (const r of h) {
       const k = r.roll + '|' + r.dayFolder;
       if (!rollsSeen[f.day].has(k)) { rollsSeen[f.day].add(k); d.rolls.push({ roll: r.roll, dayFolder: r.dayFolder }); }

@@ -414,10 +414,10 @@ console.log('\na roll with damaged files, and whether it is a copy of this card'
   mark({});
   let r = await P.cardVsProject([day], c, 4);
   ok(r.totalIngested === 4 && r.knownDamaged.length === 1 && r.knownDamaged[0].rel === clip && r.perDay[DAY1].damaged === 1 && r.perDay[DAY2].damaged === 0, 'with one, the other files decide: all four are offloaded, and one of them is damaged');
-  ok(JSON.stringify(r.knownDamaged[0]) === JSON.stringify({ rel: clip, size: st.size, mtimeSec: Math.floor(st.mtimeMs / 1000), kind: 'MOV', what: 'end', roll: 'A001', dayFolder: '20261206_Day03' }), 'named with its roll');
+  ok(JSON.stringify(r.knownDamaged[0]) === JSON.stringify({ rel: clip, size: st.size, mtimeSec: Math.floor(st.mtimeMs / 1000), day: DAY1, kind: 'MOV', what: 'end', roll: 'A001', dayFolder: '20261206_Day03' }), 'named with its roll');
   await call('start-copy', { sources: [{ name: 'A002', path: c, shootDate: '20261206', dayNo: 3, camLetter: 'A', rollNo: 2 }], destinations: [{ name: 'Main', path: day }], options: PRO });
   r = await P.cardVsProject([day], c, 4);
-  ok(r.totalIngested === 4 && r.knownDamaged.length === 0 && r.perDay[DAY1].damaged === 0, 'a second roll holds it without an entry: no damaged file any more, though the first still has one');
+  ok(r.totalIngested === 4 && r.knownDamaged.length === 0 && r.perDay[DAY1].damaged === 0, 'a second roll holds it without an entry and with other bytes: no damaged file any more, though the first still has one');
   fs.rmSync(path.join(day, '20261206_Day03', 'Camera_Media', 'A_CAM', 'A002'), { recursive: true });
   mark({ roll: 'A009' }); ok((await P.cardVsProject([day], c, 4)).totalIngested === 0, 'an entry of another roll does not count for this one');
   mark(['CLIPS/A001C001.MOV', 'CLIPS/A001C002.MOV', 'CLIPS/A001C003.MOV', 'AUDIO/T001.WAV'].map(p => { const s = fs.statSync(path.join(c, p)); return { path: p, size: s.size, mtime: Math.floor(s.mtimeMs / 1000) }; }));
