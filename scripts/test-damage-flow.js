@@ -298,6 +298,18 @@ const reset = () => { onFork = null; Object.assign(MC.limits, LIMITS); };
     r = await roll(c, 'HANG', 'A003', { on: (d) => { if (d.phase === 'check' && d.copiedFiles === 1) call('skip-damage-check'); }, level: 'fast' }); reset();
     ok(r.d.skipped && r.d.damaged.length === 1 && [main, backup].every(d => damagedIn(d).filter(x => x.roll === 'A003').length === 1), 'Skip on healthy drives: what was found is on both');
 
+    // Skip in the second reading, and hard disks that wake up: the first sample on each comes
+    // after 12 s. All of it 50 times as fast, with the limit the app has.
+    {
+      const F = 50, cs = cardOf([['P2.JPG', cutJpg(2)], ['P4.JPG', cutJpg(4)]]), dirs = drives(project('ASLEEP')), awake = new Set(), sampled = fs.promises.open; let slept = 0, skippedIt = null;
+      const slow = patch(fs.promises, 'open', function (f) { const d = dirs.find(x => String(f).startsWith(x)); if (!d || awake.has(d) || !new Error().stack.includes('fileSample')) return sampled.apply(this, arguments); awake.add(d); slept++; return later(12000 / F).then(() => sampled.apply(this, arguments)); });
+      const mute = patch(nocache, 'createReadStream', (f, o) => (f === path.join(cs, 'DCIM/P4.JPG') ? silentStream() : realRead(f, o)));
+      Object.assign(MC.limits, { show: 0, every: 0, skipped: LIMITS.skipped / F });
+      r = await roll(cs, 'ASLEEP', 'A001', { on: (d) => { if (d.phase === 'check-card' && d.copiedFiles === 2 && !skippedIt) skippedIt = later(20).then(() => call('skip-damage-check')); } }); slow(); mute(); reset();
+      ok(await skippedIt === true && slept > 0 && r.d.damaged.map(d => d.card).join() === 'same,skipped', 'Skip in the second reading, and the drive is asleep');
+      ok(!r.d.failed && dirs.every(d => damagedIn(d).length === 2), 'it is waited for: the entries are on both drives, and nothing failed (' + dirs.map(d => damagedIn(d).length) + ')');
+    }
+
     // An entry that would end: Main hangs when the whole file is compared with it.
     const w = M.makeRw2({ seed: 6, width: 400, height: 300 }), rel = 'DCIM/P6.RW2', c2 = cardOf([['P6.RW2', hurt(w, M.withBeginningOf(w, 0, 4096), 'an RW2')]]), T = new Date('2026-12-19T10:00:00Z');
     const [main2, backup2] = drives(project('HANG2')); await roll(c2, 'HANG2', 'A001', { level: 'fast' });

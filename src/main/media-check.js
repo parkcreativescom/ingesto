@@ -46,8 +46,9 @@ const nocache = require('./nocache');
 const CHILD = path.join(__dirname, 'media-check-child.js');
 // stall: no answer for so long, and a drive or the card is given up. show: the check has a
 // phase of its own on the screen when it still runs so long after the copy. skipped: how
-// long a drive is still waited for once Skip was pressed. The tests shorten them.
-const limits = { stall: SOURCE_STALL_MS, show: 1000, every: 100, skipped: 5000 };
+// long a drive is still waited for once Skip was pressed: a hard disk that has gone to sleep
+// takes up to 20 s to answer. The tests shorten them.
+const limits = { stall: SOURCE_STALL_MS, show: 1000, every: 100, skipped: 25000 };
 const DUDS = 3;            // so many processes in a row that ended before a first answer
 
 let job = null;            // the check of the roll that is copied now
@@ -301,7 +302,7 @@ function takeOut(j, results) {
 async function remember(j, a, unstable, destinations, results) {
   const { rememberDamage, rollOf } = require('./projects');
   const byRel = new Map(j.files.map(f => [f.rel, f]));
-  // A drive that hangs here is waited for once, and only a moment longer after Skip.
+  // A drive that hangs here is waited for once, and not as long after Skip.
   const sample = async (f) => {
     const { fileSample } = require('./card-days');
     for (const c of [f.copy].concat(f.copies.filter(x => x !== f.copy))) {
