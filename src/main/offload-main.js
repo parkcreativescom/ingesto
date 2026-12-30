@@ -512,21 +512,31 @@ function keepOnCard(card, n, print, found) {
   const stay = was && was.print === print && !found.all ? was.files.filter(f => !now.has(id(f))) : [];
   keep(filesOn, card, { n, print, files: found.files.concat(stay) });
 }
+// The damaged files of this card that its project has or had: those of the check of the card
+// against the project, and with them what the setup found on the card for this project on
+// any drive, under any name a roll had then, unless that check found the project to hold it
+// otherwise. Each once.
+function knownFiles(source, options) {
+  const project = options.offload.project, { known, cleared } = knownOf.get(knownKey(source.path, project)) || { known: [], cleared: [] };
+  const said = new Set(known.concat(cleared).map(fileKey));
+  return known.concat((filesOn.get(source.path) || { files: [] }).files.filter(f => mainDrive.sameName(f.project, project) && !said.has(fileKey(f))));
+}
+// { known, again, broken }. known: those this roll passed over. again: the others, which it
+// copies again if they are among its files; media-check.js names the ones its check has no
+// answer for. broken: those of again by the dates of this roll alone, for when nothing else
+// can be asked.
 // Passed over by its skip key; and, said once, with the last roll of the offload, by its
 // date: a damaged file that stays on the card because this offload does not copy its date
 // is no less damaged. A date nobody ticked and one the panel dropped because it has nothing
-// new look the same from here. The files are those of the check of the card against the
-// project, and with them what the setup found on the card for this project on any drive,
-// under any name a roll had then, unless that check found the project to hold it otherwise.
-function passedOver(source, options) {
-  const o = options || {}, skipped = new Set(Array.isArray(o.skipKeys) ? o.skipKeys : []);
-  const rolls = splitRolls(o.offload), days = rolls.length ? rolls.map(r => r && r.day) : o.dayFilter && Array.isArray(o.dayFilter.days) ? o.dayFilter.days : null;
+// new look the same from here.
+function passedOver(source, o) {
+  const skipped = new Set(Array.isArray(o.skipKeys) ? o.skipKeys : []), own = o.dayFilter && Array.isArray(o.dayFilter.days) ? o.dayFilter.days : null;
+  const rolls = splitRolls(o.offload), days = rolls.length ? rolls.map(r => r && r.day) : own;
   const stays = (f) => !!days && isLastRoll(o.offload) && !days.includes(f.day);
-  const project = o.offload && o.offload.project, { known, cleared } = knownOf.get(knownKey(source.path, project)) || { known: [], cleared: [] };
-  const said = new Set(known.concat(cleared).map(fileKey));
-  const more = (filesOn.get(source.path) || { files: [] }).files.filter(f => mainDrive.sameName(f.project, project) && !said.has(fileKey(f)));
-  return known.concat(more).filter(f => skipped.has(fileKey(f)) || stays(f))
-    .map(f => ({ path: f.rel, kind: f.kind, what: f.what, roll: f.roll, dayFolder: f.dayFolder }));
+  const all = knownFiles(source, o), over = (f) => skipped.has(fileKey(f)) || stays(f), rest = all.filter(f => !over(f));
+  const named = (f) => ({ path: f.rel, kind: f.kind, what: f.what, roll: f.roll, dayFolder: f.dayFolder });
+  return { known: all.filter(over).map(named), again: rest.map(f => Object.assign(named(f), { size: f.size, mtimeSec: f.mtimeSec })),
+    broken: rest.filter(f => !own || own.includes(f.day)).map(named) };
 }
 function splitRolls(offload) { return offload && offload.split && Array.isArray(offload.split.rolls) ? offload.split.rolls : []; }
 function isLastRoll(offload) {
@@ -544,14 +554,14 @@ function endedOf(source, offload) {
   return ended.bad;
 }
 async function checkDamage(event, source, destinations, results, options) {
-  let known = [], damage = null;
+  let old = { known: [], again: [], broken: [] }, damage = null;
   try {
     if (!options || !options.offload) { mediaCheck.drop(); return; }
-    known = passedOver(source, options);
+    old = passedOver(source, options);
     const others = [...endedOf(source, options.offload)].some(r => r !== options.offload.roll);
     if (run) run.checking = others || hasErrors(results) ? 'errors' : 'good';
-    damage = await mediaCheck.answer({ source, destinations, results, options, known, tell: (d) => relay(event, 'copy-progress', d) });
-  } catch (_) { try { mediaCheck.drop(); damage = mediaCheck.broken(results, known); } catch (e) { damage = { files: 0, left: 0, damaged: [], known, failed: true }; } }
+    damage = await mediaCheck.answer({ source, destinations, results, options, known: old.known, again: old.again, tell: (d) => relay(event, 'copy-progress', d) });
+  } catch (_) { try { mediaCheck.drop(); damage = mediaCheck.broken(results, old.known, old.again); } catch (e) { damage = { files: 0, left: 0, damaged: [], known: old.known.concat(old.broken), failed: true }; } }
   if (run) run.checking = '';
   if (lastRun) lastRun.damage = damage;
   for (const r of results) if (r) r.damage = damage;

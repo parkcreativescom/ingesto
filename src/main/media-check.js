@@ -8,15 +8,18 @@
 //
 //   begin(run)     from engine.js, once the copies are read back; the second read
 //                  of the card runs beside it. Only for an offload of the panel
-//   answer({ source, destinations, results, options, known, tell }) -> Promise
+//   answer({ source, destinations, results, options, known, again, tell }) -> Promise
 //                  from start-copy, which waits for it: null (not an offload of the
 //                  panel, or stopped), { off: true, known } (switched off in Settings),
 //                  or the object below. A file the card gave other data for, or whose
 //                  copy alone is damaged, is taken out of `results` as an error, and the
 //                  damaged files go into .offload.json on every drive (projects.js).
 //                  known: damaged files an earlier roll holds and this one passed over.
+//                  again: the others earlier rolls have found, with size and mtimeSec: one
+//                  that this roll copied again goes into `known` of the answer, unless the
+//                  check found it whole or damaged, or the card gave other data for it
 //                  tell(event): the copy-progress messages, from one second on
-//   broken(results, known)   the answer when the check itself failed
+//   broken(results, known, again)   the answer when the check itself failed
 //   skip()         "Skip damage check": the check of the roll on the screen ends
 //   stop()         the offload was stopped
 //   endAll()       the app quits
@@ -234,10 +237,18 @@ const blank = (known) => ({ files: 0, checked: 0, whole: {}, start: {}, noend: {
   known, sameContent: [], readAgain: [], models: [], left: 0, skipped: false, failed: false });
 const seconds = (f) => Math.floor(f.mtimeMs / 1000);
 
+// A file earlier rolls found to be damaged and this one copied again: without an answer about
+// it here it still is. files: those of this roll nothing better is known about. Found by path,
+// size and date.
+function copiedAgain(files, again) {
+  const key = (rel, size, sec) => rel + '|' + size + '|' + sec, mine = new Set(files.map(f => key(f.rel, f.size, seconds(f))));
+  return (again || []).filter(k => mine.has(key(k.path, k.size, k.mtimeSec))).map(({ path: p, kind, what, roll, dayFolder }) => ({ path: p, kind, what, roll, dayFolder }));
+}
 // unstable: files the card gave other data for in its second read. They are errors of the
 // copy already, and nothing is said about them here.
-function tally(j, unstable, known) {
-  const a = Object.assign(blank(known), { files: j.files.length, skipped: j.skipped, failed: j.failed });
+function tally(j, unstable, known, again) {
+  const open = j.files.filter(f => !unstable.has(f.rel) && f.card !== 'other' && !(f.answer && /^(whole|start|damaged)$/.test(f.answer.state)));
+  const a = Object.assign(blank(known.concat(copiedAgain(open, again))), { files: j.files.length, skipped: j.skipped, failed: j.failed });
   const models = new Set(), byContent = new Map();
   for (const f of j.files) {
     const r = f.answer, odd = unstable.has(f.rel) || f.card === 'other';
@@ -258,9 +269,9 @@ function tally(j, unstable, known) {
   a.models = [...models];
   return a;
 }
-function broken(results, known) {
-  const files = filesOfResults(Array.isArray(results) ? results : []).map(f => f.rel);
-  return Object.assign(blank(known || []), { files: files.length, left: files.length, notChecked: files, failed: true });
+function broken(results, known, again) {
+  const list = filesOfResults(Array.isArray(results) ? results : []), files = list.map(f => f.rel);
+  return Object.assign(blank((known || []).concat(copiedAgain(list, again))), { files: files.length, left: files.length, notChecked: files, failed: true });
 }
 
 // What the card said the second time counts for the copy too: the file is no good copy on
@@ -327,9 +338,9 @@ async function remember(j, a, unstable, destinations, results) {
 }
 
 async function answer(o) {
-  const { source, destinations, results, options, tell } = o, known = o.known || [];
+  const { source, destinations, results, options, tell, again } = o, known = o.known || [];
   if (!ofPanel(options) || results.some(r => r && r.canceled)) { drop(); return null; }
-  if (switchedOff(options)) { drop(); return { off: true, known }; }
+  if (switchedOff(options)) { drop(); return { off: true, known: known.concat(copiedAgain(filesOfResults(results), again)) }; }
   const j = job = job || Object.assign(newJob(), { failed: true });
   // It could not even begin. Without a file to look at (nothing copied) that is no fault.
   if (j.failed && !j.files.length) { j.files = filesOfResults(results); j.failed = j.files.length > 0; end(j); }
@@ -350,7 +361,7 @@ async function answer(o) {
       await askAboutDamaged(j, j.files.filter(f => f.answer && f.answer.state === 'damaged' && !unstable.has(f.rel)), results, options);
     } catch (_) { j.failed = true; }
     end(j);
-    const a = tally(j, unstable, known);
+    const a = tally(j, unstable, known, again);
     takeOut(j, results);
     try { await remember(j, a, unstable, destinations, results); } catch (_) { a.failed = true; }
     return a;

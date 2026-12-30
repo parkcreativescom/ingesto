@@ -345,6 +345,65 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     }
   }
 
+  // ── W12 ───────────────────────────────────────────────────────────────────
+  console.log('\na known damaged file is copied again, and the check has no answer for it');
+  {
+    const swap = (o, k, f) => { const was = o[k]; o[k] = f; return () => { o[k] = was; }; };
+    const first = async (id, kind) => { const card = (kind === 'sound' ? sound : camera)('AG_' + id), name = await project('AGAIN_' + id), r = await again(card, kind || 'camera', [D1], false); if (r.own.join() !== '1') throw new Error('day 1 found nothing'); return { card, name, was: drives(name).map(entries) }; };
+    const named = (r, x, what, known) => {
+      ok(r.results.every(y => y.success) && r.title === '1 file damaged' && r.lead === LEAD && r.known.join() === (known || '1') && r.own.every(n => n === 0) && r.eject === STAYS
+        && r.lines.filter(l => /\(offloaded as [AS]001\)/.test(l)).length === 1, what + ': ' + r.title + ', known ' + r.known + ', ' + r.eject);
+      eq(drives(x.name).map(entries), x.was, 'and the entries on both drives are as before');
+    };
+    // The check stands still until Skip is taken, or its process dies on the damaged file.
+    const skip = (k) => { k.kill('SIGSTOP'); const t = setInterval(async () => { if (await call('skip-damage-check')) clearInterval(t); }, 5); };
+    const dies = (rel) => (k) => { const send = k.send; k.send = function (m) { if (!m.file.endsWith(rel)) return send.apply(k, arguments); k.kill('SIGKILL'); return true; }; };
+    const down = () => { throw new Error('the check broke'); };
+    const HOW = {
+      SKIPPED: ['skipped', () => { MC.limits.show = 5; onFork = skip; return () => { MC.limits.show = 1000; onFork = null; }; }, (d) => d.skipped && d.left > 0],
+      DIED: ['its process died on that file', () => { onFork = dies(IMG(2)); return () => { onFork = null; }; }, (d) => d.noend.JPG === 1 && d.whole.JPG === 1 && !d.left && !d.failed],
+      BROKE: ['the check itself broke', () => swap(MC, 'answer', async () => down()), (d) => d.failed && d.left === 2],
+      BROKE_TWICE: ['and its answer for that too', () => { const a = swap(MC, 'answer', async () => down()), b = swap(MC, 'broken', down); return () => { a(); b(); }; }, (d) => d.failed && d.files === 0],
+    };
+    for (const [id, [what, start, really]] of Object.entries(HOW)) {
+      const x = await first(id), end = start(); let r;
+      try { r = await again(x.card, 'camera', [D1], false); } finally { end(); }
+      ok(really(r.results[0].damage), what); named(r, x, what);
+    }
+    {
+      const x = await first('OFF'); await call('offload-prefs-save', { damageCheck: false });
+      const r = await again(x.card, 'camera', [D1], false); await call('offload-prefs-save', { damageCheck: true });
+      ok(r.results[0].damage.off === true, 'switched off in Settings'); named(r, x, 'switched off');
+    }
+    {
+      // The roll that copies it says it, and the last one not again; the other way round too.
+      const x = await first('ROLLS', 'sound'); put(x.card, TAKE(3), wav(3), D2);
+      onFork = dies(TAKE(2)); const r = await again(x.card, 'sound', [D1, D2], false); onFork = null;
+      eq(r.rolls, ['S002', 'S003'], 'two rolls'); named(r, x, 'the first of two copies it, and its process dies', '1,0');
+      const y = await first('ROLLS_LAST', 'sound'); put(y.card, TAKE(3), wav(3), '2026-12-18');
+      const down = swap(MC, 'answer', async () => { throw new Error('x'); }), b = swap(MC, 'broken', () => { throw new Error('x'); });
+      const s = await again(y.card, 'sound', ['2026-12-18', D1], false); down(); b(); named(s, y, 'the last of two copies it, and the check breaks', '0,1');
+    }
+    {
+      // Whole by another reader: the beginning is there again, and the sample is the same.
+      const card = H.fresh('AG_WHOLE'), name = await project('AGAIN_WHOLE'), whole = wav(9), bad = M.withBeginningOf(whole, 0, 4096); if (whole.equals(bad)) throw new Error('the damage changed nothing');
+      put(card, TAKE(1), wav(8), D1); put(card, TAKE(2), bad, D1); const one = await again(card, 'sound', [D1], false); put(card, TAKE(2), whole, D1);
+      ok(one.own.join() === '1' && (await call('card-days', card, 4)).damagedBefore.some(l => l.project === name), 'a take without its beginning, now whole; the setup still names it');
+      const r = await again(card, 'sound', [D1], false);
+      ok(r.title === 'Verified' && r.known.join() === '0' && r.own.join() === '0' && drives(name).every(d => entries(d).length === 0), 'the check finds it whole: not named, and the entry has ended on both drives');
+    }
+    {
+      const x = await first('FOUND'), r = await again(x.card, 'camera', [D1], false);
+      ok(r.title === '1 file damaged' && r.own.join() === '1' && r.known.join() === '0' && r.eject === STAYS && drives(x.name).every(d => entries(d).length === 2), 'found damaged again: a file of that roll, and no known one');
+    }
+    {
+      // By path, size and date: another file under the name of a known one is another file.
+      const card = camera('AG_OTHER'), rel = IMG(2), st = fs.statSync(path.join(card, rel)), sec = Math.floor(st.mtimeMs / 1000), k = { path: rel, size: st.size, mtimeSec: sec, kind: 'JPG', what: 'end', roll: 'A001', dayFolder: '20261219_Day01' };
+      const res = [{ destPath: card, _copiedForSentinel: [{ p: rel, s: st.size, m: sec }] }], n = (o) => MC.broken(res, [], [Object.assign({}, k, o)]).known.length;
+      eq([n({}), n({ size: st.size + 1 }), n({ mtimeSec: sec + 60 }), n({ path: IMG(3) })], [1, 0, 0, 0], 'matched by path, size and date');
+    }
+  }
+
   // ── Y6 ────────────────────────────────────────────────────────────────────
   console.log('\nthe quit question in the last roll, after a first one that did not end well');
   {

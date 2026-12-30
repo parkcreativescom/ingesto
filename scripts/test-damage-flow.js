@@ -132,7 +132,7 @@ const reset = () => { onFork = null; Object.assign(MC.limits, LIMITS); };
     const r3 = await roll(card, 'KINDS', 'A003', { skipKeys, offload: { damageCheck: false } });
     ok(r3.d.off === true && r3.d.known.length === 11 && Object.keys(r3.d).length === 2 && kids.length === before + 1, 'switched off: no process, but the known ones are still said');
     const r4 = await roll(card, 'KINDS', 'A004', { offload: { damageCheck: false } });
-    ok(r4.d.off === true && r4.d.known.length === 0, 'and copied again without the switch: nothing was passed over');
+    ok(r4.d.off === true && r4.d.known.length === 11 && r4.d.known.every(k => k.roll === 'A001' && Object.keys(k).length === 5), 'and copied again with the switch off: they are said as well');
   }
 
   console.log('\nthe four levels: how often the card is read');

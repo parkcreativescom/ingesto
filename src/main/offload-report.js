@@ -102,7 +102,8 @@ function checksumText(d) {
 // What main holds of a roll's check, with every field in its place whatever came in: a
 // check that broke off may have left half an answer, and it never stops a report.
 //   own    damaged on the card and copied by this roll
-//   known  damaged ones an earlier roll copied, passed over by "Copy only what is new"
+//   known  damaged ones an earlier roll copied: passed over by this one ("Copy only what is
+//          new", or their date), or copied again without an answer of the check
 //   copies only the copy is damaged, the card has the file whole
 //   other  the card gave other data when it was read again: no damaged file, a failed one
 //   n      own and known: what the title, the history and the eject count
@@ -125,7 +126,8 @@ function damageOf(x) {
 const NO_FORMAT = 'Do not format this card.';
 const filesN = (n) => n + (n === 1 ? ' file' : ' files');
 function filesDamaged(n) { return filesN(n) + ' damaged'; }
-// The lead of a roll with damaged files. Files of an earlier roll are in none of these copies.
+// The lead of a roll with damaged files. For those known from an
+// earlier roll nothing is said about these copies: mostly they do not hold them.
 function damagedLead(dmg, copies, verified) {
   const c = copies === 1 ? '1 copy' : copies + ' copies';
   if (dmg.own.length) return NO_FORMAT + ' ' + c + (verified ? ' verified, with the same damage.' : ' made, not verified.');
