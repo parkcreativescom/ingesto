@@ -518,7 +518,7 @@ async function finishRun(payload, deps) {
     const hurt = copied && damaged > 0;
     if (hurt) {
       title = span(rows[0].roll, rows[n - 1].roll) + ': ' + report.filesDamaged(damaged);
-      tail = own.size ? 'Do not format this card. Damaged files in ' + rows.filter(r => r.rec.own.length).map(r => r.roll).join(', ') + '.' : 'Do not format this card. ' + report.knownLine(damaged);
+      tail = own.size ? 'Do not format this card. Damaged files in ' + rows.filter(r => r.rec.own.length + r.rec.known.length).map(r => r.roll).join(', ') + '.' : 'Do not format this card. ' + report.knownLine(damaged);
     } else if (verified || copied) {
       title = rolls + ' on ' + days + (verified ? ', verified' : ', copied, not verified');
       const dw = rows.map(r => dayWord(r.dayNo)).filter(Boolean);

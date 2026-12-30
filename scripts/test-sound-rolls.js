@@ -609,7 +609,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     r = await whole([null, old(A), old(B)]);
     is(r, 'S001 to S003: 2 files damaged', 'Do not format this card. 2 files offloaded earlier are damaged and may still be recovered from it. SOUND_DAMAGE.', '2 files are damaged; the card stays in.', 'only files of an earlier offload');
     r = await whole([bad(A), old(B), null]);
-    is(r, 'S001 to S003: 2 files damaged', 'Do not format this card. Damaged files in S001. SOUND_DAMAGE.', '2 files are damaged; the card stays in.', 'both kinds: all are counted, the roll with its own is named');
+    is(r, 'S001 to S003: 2 files damaged', 'Do not format this card. Damaged files in S001, S002. SOUND_DAMAGE.', '2 files are damaged; the card stays in.', 'both kinds: all are counted, and every roll that has some is named');
     const FAILED = { summary: { kind: 'failed', title: 'Failed', lead: '' }, results: run.outcome[1].map(x => Object.assign({}, x, { success: false, errors: 1 })) };
     r = await whole([bad(A), null, null], [{}, FAILED, null]);
     is(r, '1 of 3 rolls verified', 'SOUND_DAMAGE. S001 1 file damaged, S002 failed, S003 not started. Do not format this card.', 'Not every roll was verified; the card stays in.', 'one failed and one not started: the words of today');
