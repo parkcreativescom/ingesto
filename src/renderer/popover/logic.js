@@ -852,6 +852,22 @@ function holdsDamage(dn) { return !!(dn && dn.summary && dn.summary.namesDamage)
 // The card on the setup: what earlier offloads found on it, one line per roll with damaged
 // files, whatever project is on the screen. before: `damagedBefore` of the card's dates.
 function damagedBeforeOf(days) { return (days && Array.isArray(days.damagedBefore) ? days.damagedBefore : []).filter(x => x && x.n > 0); }
+// Those of before whose project and roll are not in now.
+function damagedMissing(before, now) { return before.filter(x => !now.some(y => y.project === x.project && y.roll === x.roll)); }
+// An entry main does not name any more has ended, or the drive it is on is away: main's
+// answer is the same for both. It has ended only when every folder an entry can be on is
+// there. The folders to ask about, each with its volume: a folder left behind where a drive
+// was mounted is not the drive.
+function damageFolders(prefs) {
+  const roots = [prefs.projectsRoot, prefs.projectsRoot2, prefs.backupRoot].filter(Boolean);
+  return roots.concat(roots.map(r => (/^\/Volumes\/[^/]+/.exec(r) || [''])[0]).filter(Boolean));
+}
+// there: the answers of checkPaths for them. drive: main's last answer about two choices for
+// the main drive; it reads only the one in use and the other one when that answered.
+function damageAllRead(folders, there, drive) {
+  const here = folders.every((f, i) => { const t = (there || [])[i]; return !!t && t.ok && !(t.isMount === false && /^\/Volumes\/[^/]+$/.test(f)); });
+  return here && (!drive || [drive.first, drive.second].every(x => !!x && x.state === 'here' && (x.folder === drive.folder || x.answered)));
+}
 // Each line in three parts, the date a project's name begins with in the middle ('' without
 // one): the page does not cut it at its hyphens.
 function damagedBeforeLines(before) {

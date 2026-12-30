@@ -151,9 +151,22 @@ async function askDamaged(su) {
 function takeDamaged(su, days, asked) {
   // Another card under the same name has an announcement of its own.
   if (asked < su.damageTaken || (su.days && su.days.print !== days.print)) return false;
-  su.damageTaken = asked; su.damagedBefore = damagedBeforeOf(days);
+  // The card is still the same: what was said about it stays, also when the drive that knows
+  // it has gone, until it is sure that the entry has ended.
+  const now = damagedBeforeOf(days), missing = su.damagePrint === days.print ? damagedMissing(su.damagedBefore, now) : [];
+  su.damageTaken = asked; su.damagePrint = days.print; su.damagedBefore = now.concat(missing);
   if (su.damagedBefore.length && P.su === su) stopCountdown();
+  if (missing.length) dropEnded(su, missing, asked);
   return true;
+}
+// The drives are looked at after the answer: one that went while main read is away then too.
+// A question asked meanwhile decides for itself.
+async function dropEnded(su, missing, asked) {
+  if (su.damageAsked !== asked) return;
+  const folders = damageFolders(P.prefs), there = await API.checkPaths(folders.map(p => ({ path: p }))).catch(() => null);
+  if (su.damageAsked !== asked || !damageAllRead(folders, there, P.drive)) return;
+  su.damagedBefore = damagedMissing(su.damagedBefore, missing);
+  if (P.su === su && P.screen === 'setup' && !P.run) renderSetup();
 }
 // An answer that came with a project just read: its numbers are for that folder. The list
 // is read again when it is not the folder the page knew.
@@ -668,12 +681,25 @@ async function runRollsFrom(run, from, firstPayload, resume, prior) {
 
 // ── Running ─────────────────────────────────────────────────────────────────
 API.onCopyProgress((d) => { if (P.run && P.screen === 'running') renderRunning(d); });
+// Skip counts only for a press that began when the button took one (screens.js, SKIP_QUIET):
+// a mouse button, Return or Space can be held down while Cancel becomes Skip, and a held
+// Return clicks again and again. A press is over a moment after its release, since the click
+// comes with the release.
+let pressTooSoon = false;
+const skipOpen = () => !!P.run && !!P.run.checksDamage && !!P.run.skipOpen;
+const isPressKey = (e) => e.key === 'Enter' || e.key === ' ';
+bind('#rn-cancel', 'pointerdown', () => { pressTooSoon = !skipOpen(); });
+bind('#rn-cancel', 'keydown', (e) => { if (isPressKey(e) && !e.repeat) pressTooSoon = !skipOpen(); });
+const pressOver = () => setTimeout(() => { pressTooSoon = false; }, 0);
+document.addEventListener('pointerup', pressOver);
+document.addEventListener('pointercancel', pressOver);
+document.addEventListener('keyup', (e) => { if (isPressKey(e)) pressOver(); });
 bind('#rn-cancel', 'click', () => {
   // Only the damage check is left: it ends for this roll, and nothing is asked, because the
   // copy is complete. The next roll is checked again.
   if (P.run && P.run.checksDamage) {
     const run = P.run, i = run.i;
-    if (run.skipped === i) return;
+    if (run.skipped === i || pressTooSoon || !run.skipOpen) return;
     run.skipped = i; drawCancel(run);
     API.skipDamageCheck().catch(() => { if (run.skipped === i) run.skipped = -1; if (P.run === run) drawCancel(run); });
     return;

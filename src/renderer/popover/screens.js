@@ -357,11 +357,18 @@ function renderRunning(d) {
   show('rn-errors', errs > 0);
 }
 
+// How long "Skip damage check" takes no press after it came in the place of Cancel.
+const SKIP_QUIET = 600;
 // The damage check goes on after the copy: its own word, the files, and a button that ends
 // it. The other values read "-"; the errors so far stay as the copy left them.
 function renderCheck(run, d) {
   // A stop question asked before is over: there is no copy left to stop.
-  if (!run.checksDamage) { run.checksDamage = true; show('rn-stop', false); }
+  if (!run.checksDamage) {
+    run.checksDamage = true; show('rn-stop', false);
+    // The button said Cancel until now: a press meant for that must not skip the check.
+    clearTimeout(run.skipTimer); run.skipOpen = false;
+    run.skipTimer = setTimeout(() => { run.skipOpen = true; }, SKIP_QUIET);
+  }
   const g = checkGauge(d, run.state.again = run.state.again || {}, Date.now());
   const ph = $('rn-phase'); ph.textContent = g.word; ph.className = 'phase';
   const bar = $('rn-bar'); bar.style.width = (g.fraction * 100).toFixed(1) + '%'; bar.className = 'bar-fill';

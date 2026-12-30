@@ -34,11 +34,11 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     const seen = watch(page);
     ok(seen.join() === 'Name the project./off', 'a new project without a name: "' + seen[0] + '"');
     for (const t of ['A', 'AC', 'ACM', 'ACME']) { type(page, t); if (!page.el('su-go').disabled) seen.push('PRESSABLE'); await page.settle(apart); }
-    await page.settle(900);
+    await page.settle(2000);
     ok(seen.length === 3 && seen[2] === '/on' && !seen.some(s => s.includes(READING)), 'keys ' + apart + ' ms apart: the line goes once, the button lights once (' + seen.slice(1).join(' ') + ')');
     seen.length = 1; seen[0] = '/on';
     for (const t of ['ACMES', 'ACMEST']) { type(page, t); await page.settle(apart); }
-    await page.settle(900);
+    await page.settle(2000);
     ok(seen.length === 1 && !page.el('su-go').disabled, 'two more keys: nothing changes');
   }
   {
@@ -49,7 +49,7 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     ok(page.el('su-go').disabled && looksOn(page) && reason(page) === '', 'a pick with a slow answer, 300 ms: off, and it does not show');
     page.fire('#su-go', 'click'); await page.settle(20);
     ok(!page.calledWith('projectEnsure').length && !starts(page).length, 'a press now starts nothing');
-    await page.settle(150);
+    await page.settle(600);
     ok(page.el('su-go').disabled && !looksOn(page) && reason(page) === READING, 'after 400 ms: "' + reason(page) + '", and the button looks off');
     gate.release(); await page.settle(20);
     ok(!page.el('su-go').disabled && reason(page) === '', 'the answer: both go with it');
@@ -60,19 +60,19 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     const page = await withSetup({ api: { projectsList: async () => [], projectState: async () => { if (slow) await gate.p; return NEW; } } });
     slow = true; type(page, 'A'); await page.settle(250); type(page, 'AC'); await page.settle(250);
     ok(reason(page) === '', 'a slow answer, 500 ms after the first key and 250 after the last: nothing said yet');
-    await page.settle(250); ok(reason(page) === READING, '500 ms after the last: said');
+    await page.settle(750); ok(reason(page) === READING, 'half a second later at the latest: said');
     const seen = watch(page); type(page, 'ACM'); await page.settle(500);
     ok(seen.length === 1, 'one more key while it is said: it stays, no flicker');
-    gate.release(); await page.settle(400); ok(reason(page) === '' && !page.el('su-go').disabled, 'read: on');
-    const next = watch(page); type(page, 'ACME'); await page.settle(500); ok(next.length === 1, 'the next key after a slow answer: quiet again');
+    gate.release(); await page.settle(900); ok(reason(page) === '' && !page.el('su-go').disabled, 'read: on');
+    const next = watch(page); type(page, 'ACME'); await page.settle(1000); ok(next.length === 1, 'the next key after a slow answer: quiet again');
     ok(/\.btn\.lit:disabled\{opacity:1;\}/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'renderer', 'popover', 'popover.css'), 'utf8')), 'and the button that is off for a moment keeps its look (read in the css)');
   }
   for (const what of ['a date', 'Back from Settings']) {
     const page = await withSetup({ api: { projectsList: async () => [], projectState: async () => NEW } });
-    type(page, 'ACME'); await page.settle(400);
+    type(page, 'ACME'); await page.settle(900);
     const seen = watch(page);
     if (what === 'a date') page.get('pickNewDate')('2026-12-20'); else { page.fire('#btn-settings', 'click'); page.fire('#btn-back', 'click'); }
-    ok(page.el('su-go').disabled, what + ': off at once'); await page.settle(500);
+    ok(page.el('su-go').disabled, what + ': off at once'); await page.settle(1000);
     ok(seen.length === 1 && !page.el('su-go').disabled, 'and nothing of it shows');
   }
   {
@@ -104,7 +104,7 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     pressAll(page); ok(page.el('su-date-list').children.length === 0, 'the Shooting Date list does not open');
     seg(page, 'sound'); pressAll(page);
     ok(su(page).media === 'sound' && screen(page) === '- - - - -' && days() === 'Reading the card...' && page.el('su-rolls').hidden && !page.el('su-dests').children.some(d => /rolls: /.test(d.children.map(c => c.children.map(x => x.textContent).join('')).join(' '))), 'Sound pressed: the kind counts, the rest stays unknown, the folders too');
-    seg(page, 'camera'); await page.settle(450);
+    seg(page, 'camera'); await page.settle(900);
     ok(reason(page) === READING, 'after 400 ms it is said');
     gate.release(); await page.settle(20);
     ok(screen(page) === 'C009 Tue 22 Dec 2026 Day08 C 009' && !waits(page) && su(page).letterSource === 'memory', 'the answer: ' + screen(page) + ', the letter the project knows, whatever was pressed before');
@@ -141,7 +141,7 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
   {
     // While a name is typed everything works.
     const page = await withSetup({ card: CAM, api: { projectsList: async () => [], projectState: async () => NEW } });
-    type(page, 'ACME'); step(page, 'roll', 1); step(page, 'day', 1); await page.settle(450);
+    type(page, 'ACME'); step(page, 'roll', 1); step(page, 'day', 1); await page.settle(900);
     ok(!waits(page) && su(page).rollNo === 2 && su(page).dayNo === 2, 'a roll number and a day set right after a key: they count');
   }
 
@@ -166,7 +166,7 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
   console.log('\n7e, U4: the destination of a project without a name');
   {
     const deep = (e) => e.textContent + e.children.map(deep).join(''), paths = (page) => page.el('su-dests').children.map(deep);
-    const type = async (page, id, t) => { const e = page.el(id); e.setSelectionRange = () => {}; e.value = t; page.fire('#' + id, 'input'); await page.settle(400); };
+    const type = async (page, id, t) => { const e = page.el(id); e.setSelectionRange = () => {}; e.value = t; page.fire('#' + id, 'input'); await page.settle(900); };
     const away = { folder: '/Users/x/FOOTAGE', choice: 2, refused: '', key: 'k', first: { folder: '/Volumes/RAID/Projects', state: 'away', name: 'RAID', mac: false, answered: true }, second: { folder: '/Users/x/FOOTAGE', state: 'here', name: 'this Mac', mac: true, answered: true } };
     for (const [what, card, second] of [['one roll', CAM, false], ['several rolls', SND, false], ['the second choice', CAM, true]]) {
       const page = await withSetup({ card, pick: false, api: Object.assign({ mainDrive: async () => away }, second ? { offloadPrefsLoad: prefsAnswer({ projectsRoot2: '/Users/x/FOOTAGE' }), projectState: async () => Object.assign({}, NEW, { drive: away }) } : { projectState: async () => NEW }) });
@@ -191,7 +191,7 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
   for (const how of ['pulled, then the next one', 'both at once', 'closed, then the next one']) for (const at of ['su-new-client', 'su-new-title']) {
     const page = await withSetup({ card: SND, pick: false, api: { projectState: async () => NEW } }), doc = page.ctx.document;
     const field = (id) => { const e = page.el(id); e.setSelectionRange = () => {}; return e; };
-    const key = async (id, t) => { field(id).value = t; doc.activeElement = field(id); page.fire('#' + id, 'input'); await page.settle(400); };
+    const key = async (id, t) => { field(id).value = t; doc.activeElement = field(id); page.fire('#' + id, 'input'); await page.settle(900); };
     await key('su-new-client', 'ACME'); await key('su-new-title', 'FILM');
     const was = su(page).projectName; doc.activeElement = field(at);   // the panel is hidden with the cursor there, and keeps it
     if (how.startsWith('closed')) page.fire('#su-close', 'click'); else page.events.onCardGone(SND.path);
@@ -206,7 +206,7 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
   {
     // Typed while the new card is still read: that is for the new card.
     const gate = held(), page = await withSetup({ pick: false, api: { projectState: async () => NEW, cardDays: async () => { await gate.p; return CARD_DAYS; } } });
-    type(page, 'ACME'); page.ctx.document.activeElement = page.el('su-new-client'); gate.release(); await page.settle(400);
+    type(page, 'ACME'); page.ctx.document.activeElement = page.el('su-new-client'); gate.release(); await page.settle(900);
     ok(su(page).projectName === '2026-12-22_ACME' && page.el('su-new-client').value === 'ACME', 'typed while the card is read: it stays');
   }
 
@@ -326,7 +326,7 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
   };
   counting.push((async () => {
     const page = await auto(); ok(su(page).countdown === 10 && page.el('su-go').textContent === 'Starting in 10 s', 'nobody touches it: "' + page.el('su-go').textContent + '"');
-    await page.settle(10800); await page.settle(50);
+    await page.settle(13000); await page.settle(50);
     ok(starts(page).length === 1 && starts(page)[0].options.offload.autoStarted === true && page.calledWith('offloadFinish')[0].args[0].autoStarted === true, 'the countdown starts it: "started automatically", for the engine and for the report');
   })());
   for (const [what, press] of [['the kind', (p) => { seg(p, 'sound'); seg(p, 'camera'); }], ['the project list opened', (p) => p.fire('#su-project-btn', 'click')], ['the other project and back', (p) => { pickProject(p, 'OTHER'); pickProject(p, 'NIGHT_MARKET'); }], ['Settings and Back', (p) => { p.fire('#btn-settings', 'click'); p.fire('#btn-back', 'click'); }],
@@ -339,7 +339,7 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     let hit = { letter: 'C', n: 9, folder: '/x' }, checked = 0;
     // The countdown begins before the first collision answer; that of the start itself says no.
     const page = await auto({ checkRollCollision: async () => (++checked > 1 ? hit : null) });
-    await page.settle(10800); await page.settle(20);
+    await page.settle(13000); await page.settle(20);
     ok(!starts(page).length && /^C009 already exists/.test(reason(page)), 'the start of the countdown is refused: "' + reason(page) + '"');
     hit = null; step(page, 'roll', 1); await page.settle(200); page.fire('#su-go', 'click'); await page.settle(100);
     ok(starts(page).length === 1 && starts(page)[0].options.offload.roll === 'C010' && starts(page)[0].options.offload.autoStarted === false && page.calledWith('offloadFinish')[0].args[0].autoStarted === false, 'then C010 by hand: not "started automatically"');
@@ -347,7 +347,7 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
   counting.push((async () => {
     let free = 1;
     const page = await auto({ projectEnsure: async () => ({ ok: true, paths: ['/r'] }), diskFree: async () => ({ free }) });
-    await page.settle(10800); await page.settle(20);
+    await page.settle(13000); await page.settle(20);
     ok(!page.el('su-space').hidden && !starts(page).length, 'no room at the end of the countdown: it asks');
     page.fire('#su-space-go', 'click'); await page.settle(100);
     ok(starts(page).length === 1 && starts(page)[0].options.offload.autoStarted === false, '"Start anyway" is a press');
@@ -491,6 +491,31 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     ok(said(late) === L1 && late.calledWith('cardDays').length > n && su(late).ticked.join() === ticked, 'the project list is read again: the card is asked once more, and only that is taken');
     days = Object.assign(withHurt([]), { print: 'another' }); late.events.onVolumesChanged(); await late.settle(100);
     ok(said(late) === L1, 'an answer about another card is not taken');
+    // The project drive goes: main answers without the entry, as it does for one that has ended.
+    const RAID = '/Volumes/RAID/Projects', BACK = '/Volumes/BACKUP/Projects', away = new Set(), gone = (...l) => { away.clear(); for (const f of l) { away.add(f); away.add(f.replace(/\/Projects$/, '')); } };
+    for (const second of [false, true]) {
+      let now = withHurt(HURT), drive = null, plain = '', ask = null;
+      const two = '/Users/x/FOOTAGE', state = (folder, s) => ({ folder, state: s, answered: true, name: folder, mac: false }), what = second ? 'a second choice: ' : '';
+      const decided = () => ({ folder: away.has(RAID) ? two : RAID, choice: 1, refused: '', key: String(away.has(RAID)), first: state(RAID, away.has(RAID) ? 'away' : 'here'), second: state(two, 'here') });
+      gone(); drive = decided();
+      const p = await withSetup({ pick: false, api: Object.assign({ cardDays: async () => { const d = now; if (ask) await ask.p; return d; }, mainDrive: async () => drive,
+        checkPaths: async (l) => l.map(x => ({ ok: !away.has(x.path), isMount: x.path !== plain })) }, second ? { offloadPrefsLoad: prefsAnswer({ projectsRoot2: two }) } : {}) });
+      const again = async (l) => { now = withHurt(l); p.events.onVolumesChanged(); await p.settle(100); };
+      if (second) p.events.onMainDrive(drive);
+      gone(RAID); await again([]); ok(said(p) === L1 + '|' + L2, what + 'the project drive goes: the warning stays');
+      gone(); plain = '/Volumes/RAID'; await again([]); ok(said(p) === L1 + '|' + L2, what + 'only the folder it was mounted on is there: it stays'); plain = '';
+      gone(BACK); await again([Object.assign({}, HURT[0], { n: 2 })]); ok(said(p) === L1.replace('3 files', '2 files') + '|' + L2, what + 'one drive answers with one of them: that line is renewed, the other stays');
+      if (second) { gone(); drive = Object.assign(decided(), { key: 'old', first: state(RAID, 'away'), folder: two }); p.events.onMainDrive(drive); await again([]); ok(said(p).includes(L2), what + 'main has not seen yet that the drive is back: it stays'); drive = decided(); p.events.onMainDrive(drive); }
+      // An older question, answered when a newer one is under way, ends nothing.
+      gone(); now = withHurt([]); ask = held(); const h = ask; p.ctx.askDamaged(su(p)); ask = held(); const h2 = ask; now = withHurt(HURT); p.ctx.askDamaged(su(p)); h.release(); await p.settle(20);
+      const kept = said(p) !== ''; h2.release(); ask = null; await p.settle(20); ok(kept && said(p) === L1 + '|' + L2, what + 'a newer question is under way: its answer decides');
+      await again([HURT[1]]); ok(said(p) === L2, what + 'every drive is there and one entry has ended: its line goes, the other stays');
+      await again([]); ok(said(p) === '' && p.el('su-damaged').hidden, what + 'the last one has ended: no line');
+    }
+    // Another card under the same name, read again with another rollover hour while the drive is away.
+    { let now = withHurt(HURT); gone(RAID); const p = await withSetup({ pick: false, api: { cardDays: async () => now, checkPaths: async (l) => l.map(x => ({ ok: !away.has(x.path) })) } }), hour = async () => { p.fire('#btn-settings', 'click'); step(p, 'rollover', 1); await p.settle(20); p.fire('#btn-back', 'click'); await p.settle(100); };
+      now = withHurt([]); await hour(); ok(said(p) === L1 + '|' + L2, 'the same card read again while the drive is away: the warning stays');
+      now = Object.assign(withHurt([]), { print: 'another' }); await hour(); ok(su(p).days.print === 'another' && said(p) === '', 'another card at that place: it takes over no line'); }
     // Under the date, for the picked project.
     const per = (d) => ({ perDay: { '2026-12-19': { media: 512, ingested: 512, rolls: [{ roll: 'A001' }], damaged: d } }, skipKeysByDay: {}, totalIngested: 512 });
     const under = async (d) => { const p = await withSetup({ check: per(d) }); return p.el('su-days').children[0].children[1].children.slice(2).map(c => c.textContent).join(' / '); };

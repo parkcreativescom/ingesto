@@ -193,17 +193,22 @@ const FAILED = (list) => OK_RESULT({ success: false, errors: list.length, errorL
     const main = (over) => ({ cardDays: async () => Object.assign({}, CARD_DAYS, { print: await print(right, 4) }), startCopy: async () => [OK_RESULT(), OK_RESULT()], popoverRun: async (l) => { open.splice(0, open.length, ...l); },
       offloadFinish: async (p) => { if (before) await before(); const a = handlers['offload-finish']({}, p); last.push(F.writingLast()); return a; }, offloadFinishRun: async (p) => { if (before) await before(); return handlers['offload-finish-run']({}, p); }, offloadEject: async (c) => handlers['offload-eject']({}, c), ...over });
     const USED = 'Another offload is using the card. It was not ejected.';
+    // From the setup, read, to main's last answer: a print of a card and real finish steps take their time.
+    const run = async (api, multi) => {
+      const page = await withSetup({ api }), P = page.get('P'); await page.until(() => P.su && P.su.days && !P.su.reading, 'the setup'); if (!multi) one(page);
+      page.fire('#su-go', 'click'); await page.until(() => P.done && !page.get('awaitsMain')(P.done), 'the result'); return page;
+    };
     for (const multi of [false, true]) {
       const what = multi ? 'several rolls' : 'one roll', eject = { offloadPrefsLoad: prefsAnswer({ ejectAfterVerified: true }) };
       slot.dir = right; ejects.length = 0; last = []; before = null; there = true;
-      let page = await withSetup({ api: main(eject) }); if (!multi) one(page); await go(page, 1500);
+      let page = await run(main(eject), multi);
       ok(ejects.join() === SND.path && list(page, 'dn-after').includes('The card was ejected.'), what + ', main\'s own eject: the card of the page\'s request is the one in the slot, it is ejected');
       ok(last.join() === (multi ? '0,0,1' : '1'), 'its last step is counted as the last one, no other (' + last.join() + ')');
       slot.dir = wrong; ejects.length = 0;
-      page = await withSetup({ api: main(eject) }); if (!multi) one(page); await go(page, 1500);
+      page = await run(main(eject), multi);
       ok(!ejects.length && list(page, 'dn-after').includes('Another card is in now. It was not ejected.'), 'another card in the slot: it stays in');
-      page = await withSetup({ api: main() }); if (!multi) one(page); await go(page, 1500);
-      const press = async () => { page.fire('#dn-eject', 'click'); await page.settle(500); return list(page, 'dn-after').pop(); };   // after main's words on the made-up folders of these results
+      page = await run(main(), multi);
+      const press = async () => { page.fire('#dn-eject', 'click'); await page.until(() => !page.get('P').done.ejecting, 'the eject'); return list(page, 'dn-after').pop(); };   // after main's words on the made-up folders of these results
       ok(await press() === 'Another card is in now. It was not ejected.' && !ejects.length, 'the button, the same: said');
       slot.dir = path.join(H.TMP, 'nothing-here'); ok(await press() === 'The card gave no answer. It was not ejected.' && !ejects.length, 'a card that cannot be read: "' + list(page, 'dn-after').pop() + '"');
       slot.dir = right; there = null; ok(await press() === 'The card gave no answer. It was not ejected.' && !ejects.length, 'a volume that gives no answer: the same'); there = true;
@@ -211,7 +216,7 @@ const FAILED = (list) => OK_RESULT({ success: false, errors: list.length, errorL
       open.splice(0); ok(await press() === 'The card was ejected.' && ejects.join() === SND.path, 'over: the button ejects it');
       // The same card is offloaded once more while the first reports are written.
       ejects.length = 0; before = async () => { if (open.length === 1) open.push(SND.path); };
-      page = await withSetup({ api: main(eject) }); if (!multi) one(page); await go(page, 1500);
+      page = await run(main(eject), multi);
       ok(!ejects.length && list(page, 'dn-after').includes(USED), what + ': the card is offloaded once more while the reports are written: main does not eject it');
       open.splice(0); before = null;
     }
@@ -240,20 +245,38 @@ const FAILED = (list) => OK_RESULT({ success: false, errors: list.length, errorL
       ok(!page.el('rn-errors').hidden && page.el('rn-errors').textContent === '2 errors so far. Do not format this card.', what + 'the red line with the errors stays');
       tell({ phase: 'check-card', copiedFiles: 1, totalFiles: 1, bytes: 10, totalBytes: 100 });
       ok(said(page) === 'Reading the card again|1 of 1|-|-|Skip damage check', what + said(page));
-      page.fire('#rn-cancel', 'click'); page.fire('#rn-cancel', 'click'); await page.settle(5);
+      await page.settle(700); page.fire('#rn-cancel', 'click'); page.fire('#rn-cancel', 'click'); await page.settle(5);
       tell({ phase: 'check', copiedFiles: 121, totalFiles: 512 });
       ok(skips === 1 && page.el('rn-stop').hidden === true && !page.calledWith('cancelCopy').length && page.el('rn-cancel').disabled, what + 'Skip asks nothing, stops no copy, and is sent once');
       gates[0].release(); await page.settle(200);
       if (multi) {
         ok(page.get('P').run.i === 1 && page.el('rn-cancel').textContent === 'Cancel' && !page.el('rn-cancel').disabled && page.el('rn-errors').hidden, what + 'the next roll: Cancel again, nothing left of the check');
-        tell({ phase: 'check', copiedFiles: 1, totalFiles: 2 }); page.fire('#rn-cancel', 'click'); ok(skips === 2, what + 'its check can be skipped on its own');
+        tell({ phase: 'check', copiedFiles: 1, totalFiles: 2 }); page.fire('#rn-cancel', 'click'); const early = skips; await page.settle(700); page.fire('#rn-cancel', 'click'); ok(early === 1 && skips === 2, what + 'its check can be skipped on its own');
         gates[1].release(); gates[2].release(); await page.settle(300);
       }
       ok(page.get('P').screen === 'done' && page.el('dn-verdict').textContent === 'Verified' && list(page, 'dn-lines').includes((multi ? 'S003: ' : '') + 'The damage check was skipped.'), what + 'the result is verified and says that the check was skipped');
     }
+    // A press on Cancel that is under way when the button becomes Skip.
+    {
+      const down = { mouse: (p) => p.fire('#rn-cancel', 'pointerdown'), Return: (p) => p.fire('#rn-cancel', 'keydown', { key: 'Enter' }), Space: (p) => p.fire('#rn-cancel', 'keydown', { key: ' ' }) };
+      const up = { mouse: (p) => { p.fireDoc('pointerup'); p.fire('#rn-cancel', 'click'); }, Return: (p) => p.fireDoc('keyup', { key: 'Enter' }), Space: (p) => { p.fireDoc('keyup', { key: ' ' }); p.fire('#rn-cancel', 'click'); } };
+      // Return clicks when it goes down and at every repeat, the others when they are let go.
+      const hold = (p, by, n) => { if (by === 'Return') for (let i = 0; i < n; i++) { p.fire('#rn-cancel', 'keydown', { key: 'Enter', repeat: true }); p.fire('#rn-cancel', 'click'); } };
+      for (const by of ['mouse', 'Return', 'Space']) for (const ms of [100, 900]) {
+        const g = held(); let skips = 0;
+        const page = await withSetup({ api: { startCopy: async () => { await g.p; return with2(D()); }, skipDamageCheck: async () => { skips++; }, offloadFinish: async () => ANSWER() } }); one(page); await go(page, 100);
+        const b = page.el('rn-cancel'), what = by + ', let go ' + ms + ' ms after the change: ';
+        down[by](page); page.events.onCopyProgress({ phase: 'check', copiedFiles: 1, totalFiles: 2 });
+        ok(b.textContent === 'Skip damage check' && !b.disabled, what + 'the button says Skip and does not look off');
+        hold(page, by, 3); await page.settle(ms); hold(page, by, 3); up[by](page); await page.settle(10);
+        ok(skips === 0 && page.el('rn-stop').hidden === true && !page.calledWith('cancelCopy').length && !b.disabled, what + 'nothing is skipped, nothing is asked');
+        await page.settle(700); down[by](page); if (by === 'Return') page.fire('#rn-cancel', 'click'); up[by](page); await page.settle(5);
+        ok(skips === 1 && b.disabled, what + 'the first press after it skips'); g.release(); await page.settle(50);
+      }
+    }
     // A call that main refuses: the button works again.
     { const g = held(), page = await withSetup({ api: { startCopy: async () => { await g.p; return with2(D()); }, skipDamageCheck: async () => { throw new Error('x'); }, offloadFinish: async () => ANSWER() } }); one(page); await go(page, 100);
-      page.events.onCopyProgress({ phase: 'check', copiedFiles: 1, totalFiles: 2 }); page.fire('#rn-cancel', 'click'); await page.settle(5);
+      page.events.onCopyProgress({ phase: 'check', copiedFiles: 1, totalFiles: 2 }); await page.settle(700); page.fire('#rn-cancel', 'click'); await page.settle(5);
       ok(!page.el('rn-cancel').disabled, 'a Skip that did not arrive can be pressed again'); g.release(); await page.settle(50); }
     for (const multi of [false, true]) {
       const what = (multi ? 'several rolls' : 'one roll') + ', a damaged file: ', stays = '1 file is damaged; the card stays in.'; let n = 0; const asks = [], kinds = [];
