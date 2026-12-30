@@ -22,8 +22,13 @@ const fs = require('fs');
 //
 // Both deadlines below count the ticks of a short timer, not the time on the
 // clock: a Mac that sleeps (lid closed) runs no ticks, and its sleep must not be
-// taken for the silence of a healthy card. A sleep costs one tick, and the card
-// has the rest of its time to answer after waking.
+// taken for the silence of a healthy card. A closed Mac also wakes for some
+// seconds again and again, so the ticks of several wakes must not add up: a tick
+// that comes more than half the deadline after the one before means the Mac
+// slept, and the count begins again at 0. The card then has its whole time to
+// answer after waking; a shorter sleep costs one tick. Under 200 ms (tests only)
+// half the deadline is too close to the tick itself, and 100 ms count instead.
+// A clock set back changes nothing.
 const SOURCE_STALL_MS = Number(process.env.INGESTO_STALL_MS) || 60000;
 // The volume list is not an ingest: a volume that has not answered in a few
 // seconds is shown as such, and asked again at the next refresh.
@@ -38,11 +43,16 @@ function settleWithin(key, start, ms) {
     _ioInFlight.set(key, pr);
     pr.then(() => { if (_ioInFlight.get(key) === pr) _ioInFlight.delete(key); });
   }
-  const step = Math.max(1, Math.min(1000, ms / 4)), ticks = Math.ceil(ms / step);
-  let timer = null, n = 0;
+  const step = Math.max(1, Math.min(1000, ms / 4)), ticks = Math.ceil(ms / step), gap = Math.max(100, ms / 2);
+  let timer = null, n = 0, last = Date.now();
   const late = new Promise(res => {
     const wait = () => {
-      timer = setTimeout(() => { if (++n >= ticks) res({ timeout: true }); else wait(); }, step);
+      timer = setTimeout(() => {
+        const now = Date.now(), slept = now - last > gap;
+        last = now;
+        n = slept ? 0 : n + 1;
+        if (n >= ticks) res({ timeout: true }); else wait();
+      }, step);
       if (timer.unref) timer.unref();
     };
     wait();
@@ -57,14 +67,16 @@ function stallError(what) {
 // is called once. A stream paused on purpose (a destination still writing the
 // previous chunk) is waiting for the DRIVE, not the card, and is not counted.
 function stallWatch(stream, ms, onStall) {
-  const step = Math.max(20, Math.min(1000, Math.floor(ms / 4))), ticks = Math.ceil(ms / step);
-  let quiet = 0, stopped = false;
+  const step = Math.max(20, Math.min(1000, Math.floor(ms / 4))), ticks = Math.ceil(ms / step), gap = Math.max(100, ms / 2);
+  let quiet = 0, stopped = false, last = Date.now();
   const touch = () => { quiet = 0; };
   stream.on('data', touch); stream.on('resume', touch);
   const t = setInterval(() => {
     if (stopped) return;
     if (stream.destroyed) { stop(); return; }
-    if (stream.isPaused()) { touch(); return; }
+    const now = Date.now(), slept = now - last > gap;
+    last = now;
+    if (stream.isPaused() || slept) { touch(); return; }
     if (++quiet >= ticks) { stop(); onStall(); }
   }, step);
   if (t.unref) t.unref();

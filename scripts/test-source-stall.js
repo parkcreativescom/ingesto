@@ -65,6 +65,24 @@ function sleepsDuringRead(ms, after) {
   } });
 }
 
+// A closed Mac wakes for some seconds again and again: four standstills of
+// 700 ms with 500 ms awake between them, then `done`, right after the last one.
+function naps(done) {
+  let left = 4;
+  const nap = () => { asleep(700); if (--left) setTimeout(nap, 500); else done(); };
+  setTimeout(nap, 20);
+}
+// A source whose second piece comes `after` ms after the last of these wakings.
+function napsDuringRead(after) {
+  let n = 0;
+  return new Readable({ read() {
+    n++;
+    if (n === 1) this.push(Buffer.alloc(1024, 7));
+    else if (n === 2) naps(() => setTimeout(() => this.push(Buffer.alloc(1024, 8)), after));
+    else this.push(null);
+  } });
+}
+
 // What the fake fs answers: the real one, except for the paths listed here.
 const hung = new Set();
 let statCalls = 0;
@@ -266,6 +284,50 @@ const keepAlive = setInterval(() => {}, 1000);
     setTimeout(() => asleep(1500), 20);
     for (let i = 0; i < 50 && !at; i++) await sleep(100);
     ok(at > 0 && at < 1500 + 2 * MS, 'stallWatch: a stream that stays silent is still given up (' + at + ' ms)');
+  }
+
+  console.log('\nthe Mac sleeps several times, awake for a moment in between');
+  {
+    const MS = 1000;   // each standstill is more than half of it, all together more than all of it
+    const r = await orHang(ctx.settleWithin('n1', () => new Promise(r => naps(() => setTimeout(() => r('here'), 150))), MS), 9000);
+    ok(r.v === 'here', 'settleWithin: the answer after the last waking counts');
+    let fired = 0, got = 0;
+    const s = napsDuringRead(150); s.on('data', b => { got += b.length; });
+    const ended = new Promise(res => { s.once('end', () => res('end')); s.once('close', () => res('closed')); });
+    ctx.stallWatch(s, MS, () => { fired++; s.destroy(); });
+    const how = await Promise.race([ended, sleep(9000).then(() => 'no end')]);
+    ok(fired === 0 && how === 'end' && got === 2048, 'stallWatch: the stream goes on to its end');
+
+    // Silent for good: given up after the last waking, with the whole deadline
+    // awake, not in one of the short wakes before it.
+    let woke = 0;
+    const r2 = await orHang(ctx.settleWithin('n2', () => { naps(() => { woke = Date.now(); }); return new Promise(() => {}); }, MS), 9000);
+    const a = woke ? Date.now() - woke : -1;
+    ok(r2.timeout === true && a >= MS * 0.9 && a < 2 * MS, 'settleWithin: a call that never comes back is given up after the last one (' + a + ' ms)');
+    await sleep(woke ? 0 : 5000);   // given up too early: let the standstills end
+    let at = 0; woke = 0;
+    const s2 = silentAfter(1); s2.on('data', () => {});
+    ctx.stallWatch(s2, MS, () => { at = woke ? Date.now() - woke : -1; });
+    naps(() => { woke = Date.now(); });
+    for (let i = 0; i < 90 && !(at && woke); i++) await sleep(100);
+    ok(at >= MS * 0.9 && at < 2 * MS, 'stallWatch: a stream that stays silent is given up after the last one (' + at + ' ms)');
+  }
+
+  console.log('\nthe clock is set back an hour while a source is silent');
+  {
+    let back = 0;
+    ctx.Date = { now: () => Date.now() - back };
+    let t0 = Date.now(), at = 0;
+    setTimeout(() => { back = 3600e3; }, 200);
+    const r = await orHang(ctx.settleWithin(null, () => new Promise(() => {}), 400), 5000).catch(() => ({}));
+    const a = Date.now() - t0;
+    back = 0; t0 = Date.now();
+    const s = silentAfter(1); s.on('data', () => {});
+    ctx.stallWatch(s, 400, () => { at = Date.now() - t0; });
+    setTimeout(() => { back = 3600e3; }, 200);
+    for (let i = 0; i < 500 && !at; i++) await sleep(10);
+    ctx.Date = Date;
+    ok(r.timeout === true && a >= 398 && a < 1100 && at >= 280 && at < 1100, '400 ms stay 400 ms: a call after ' + a + ', a stream after ' + at);
   }
 
   console.log('\nthe deadline keeps its length when nobody sleeps');
