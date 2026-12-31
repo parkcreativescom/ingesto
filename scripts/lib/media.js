@@ -130,6 +130,7 @@ function tiffDir(tags, at, big) {
 }
 
 // ── RW2 ─────────────────────────────────────────────────────────────────────
+// The layout of the Panasonic formats 4 and 8 is as RawSpeed (LGPL 2.1 or later) describes it; no code of it was taken.
 
 const RAW_AT = 1024;      // where the picture data starts
 const STRIPS = 12;        // places in a table of strips

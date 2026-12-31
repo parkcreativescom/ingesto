@@ -60,7 +60,7 @@ function dayConflictText(rows) {
 }
 // Under the list of a stopped offload that can be resumed.
 const RESUME_NOTE = 'Resume copies the rest. It is offered here until you press Done.';
-const BACK_NOTE = 'Put the card back to resume. It is offered here until you press Done.';
+const BACK_NOTE = 'Put the card back to resume. Offered here until you press Done.';
 const RETRY_NOTE = 'To try again, set up the card once more: dates already offloaded come up unticked.';
 // The line under a stopped result: what Resume does while its card is in the
 // slot, or what to do when the card was pulled (the button is off then).

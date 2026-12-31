@@ -28,8 +28,10 @@ macOS · Windows · Linux.
   photos, clips and sound files that are empty, cut short or never finished, and
   the result says so. Missing pieces inside a file are not found.
 - **MD5 beside xxHash64** on offloads from the panel, in the ASC MHL and the CSV
-  report, at the two levels that read the copies back.
-- **Appearance**: light, dark or as the system, for both windows.
+  report, at the two levels that read the copies back. In the ASC MHL the MD5
+  stands as "original", because only the xxHash64 is compared.
+- **Appearance**: light, dark or as the system, for both windows. The pictures in
+  this README and the manual in `docs/manual` still show ingesto's own look.
 
 ---
 
@@ -228,7 +230,7 @@ Three columns: what you copy, what is happening, where it goes.
 **Destinations** (right)
 
 - Each destination lists **the folders it will create**, one per card of the
-  batch: the drive in grey, the new folder in green.
+  batch: the drive, then the new folder on it.
 - **Folder structure**: build the name from the **Insert** menu, grouped into
   the card, the date, text typed by you (**Insert > Custom text…** adds a fixed text
   such as `DAY1`), and separators. Drag the tokens to

@@ -709,7 +709,7 @@ console.log('\nF4: the notes under a result');
   ok(!has(L('summarizeRun')(rolls, { 0: [g()], 1: [g()], 2: [g()] }, su, PREFS)) && !has(L('summarizeRun')(rolls, { 0: [g()] }, su, PREFS)), 'not on a verified or a stopped offload');
   const withResume = { resume: { from: 1, payload: {} } }, noPlan = { resume: null };
   ok(L('resumeNote')(withResume, true) === 'Resume copies the rest. It is offered here until you press Done.', 'card in the slot: Resume copies the rest');
-  ok(L('resumeNote')(withResume, false) === 'Put the card back to resume. It is offered here until you press Done.', 'card pulled: put it back, no Resume button to talk about');
+  ok(L('resumeNote')(withResume, false) === 'Put the card back to resume. Offered here until you press Done.', 'card pulled: put it back, no Resume button to talk about');
   ok(L('resumeNote')(noPlan, true) === '' && L('resumeNote')(null, false) === '' && L('resumeNote')({ resume: { from: 1, payload: null, why: 'x' } }, true) === '', 'no Resume on offer: no note');
   const sOne = L('summarize')([g({ success: false, canceled: true, resumable: true })], su, PREFS);
   ok(sOne.kind === 'cancelled' && sOne.lines.length === 0, 'one stopped roll: the summary has no Resume line of its own');

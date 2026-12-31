@@ -87,7 +87,6 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
 (async () => {
   await call('offload-prefs-save', { projectsRoot: rootM, backupRoot: rootB, projectsRoot2: '', rolloverHour: 4, verifyLevel: 'verify', ejectAfterVerified: true });
 
-  // ── Y12, Y11 ──────────────────────────────────────────────────────────────
   for (const kind of ['camera', 'sound']) {
     const snd = kind === 'sound', first = snd ? 'S001' : 'A001', F = snd ? TAKE : IMG, make = snd ? wav : jpg;
     console.log('\na ' + kind + ' card with a damaged file comes back with a new date');
@@ -140,7 +139,6 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     }
   }
 
-  // ── Y8 ────────────────────────────────────────────────────────────────────
   console.log('\nanother roll holds the same damaged file without an entry');
   const CASES = {
     'a roll of the app before the check, then one that finds it': [{ damageCheck: false, alsoMd5: false }, {}],
@@ -191,7 +189,6 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     } finally { fs.readFileSync = read; }
   }
 
-  // ── W11, W9, W16, W17, W10 ────────────────────────────────────────────────
   console.log('\nwhat the setup says about the card, the result says too');
   {
     const PR = require('../src/main/projects'), MD = require('../src/main/main-drive'), CD = require('../src/main/card-days');
@@ -362,7 +359,6 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     }
   }
 
-  // ── W12 ───────────────────────────────────────────────────────────────────
   console.log('\na known damaged file is copied again, and the check has no answer for it');
   {
     const swap = (o, k, f) => { const was = o[k]; o[k] = f; return () => { o[k] = was; }; };
@@ -430,7 +426,6 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     }
   }
 
-  // ── Y6 ────────────────────────────────────────────────────────────────────
   console.log('\nthe quit question in the last roll, after a first one that did not end well');
   {
     const REST = ' Quitting now ends the check, and the reports are not written.', open = fs.createReadStream;
@@ -457,7 +452,6 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     eq(s.q, ['The copies are verified.' + REST], 'and the question no longer speaks of errors');
   }
 
-  // ── Y5 ────────────────────────────────────────────────────────────────────
   console.log('\na new damaged file in one roll, a known one in another');
   {
     const card = H.fresh('RET_NOTE'); await project('NOTE');
