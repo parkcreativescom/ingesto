@@ -90,10 +90,9 @@ console.log('\n248 files on the card, 186 of them already ingested');
   ok(tile(h,'Already ingested') === '186', 'already ingested: ' + tile(h,'Already ingested'));
   // The number the operator is actually after, and it is computed, not read.
   ok(tile(h,'New files') === '62', 'new files is the subtraction: ' + tile(h,'New files'));
-  ok(/New files<\/div>\s*<div class="sr-val" style="color:var\(--green\)"/.test(h),
-     'green next to orange, the same code as the ingest queue');
-  ok(/Already ingested<\/div>\s*<div class="sr-val" style="color:var\(--orange\)"/.test(h),
-     'orange means passed over');
+  ok(/New files<\/div>\s*<div class="sr-val">/.test(h) && /Already ingested<\/div>\s*<div class="sr-val">/.test(h),
+     'two numbers, in the color of the type: green and yellow are for how a copy ended');
+  ok(/<div class="sum-card" data-kind="warn">/.test(h), 'and the head of the window is the one of a warning');
   ok(tile(h,'Card') === 'A001_LUMIX', 'the card is named');
   ok(/Last ingest/.test(h), 'and the date of the previous ingest is there');
 }

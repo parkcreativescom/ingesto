@@ -39,7 +39,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
 // Every node the function touches, and nothing else. classList is a real set,
 // so "did the overlay open" is a fact and not a string match.
 function makeEl() {
-  return { className: '', innerHTML: '', textContent: '',
+  return { className: '', innerHTML: '', textContent: '', dataset: {},
            _cl: new Set(),
            get classList() { const s = this._cl; return { add: c => s.add(c), remove: c => s.delete(c),
                                                          contains: c => s.has(c) }; } };
@@ -50,6 +50,8 @@ for (const id of ['vf-r-ico','vf-r-grid','vf-r-lists','vf-r-title','vf-r-sub','v
 const ctx = vm.createContext({
   document: { getElementById: id => els[id] || makeEl() },
   console,
+  // English: the text itself, with its {values}.
+  trf: (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => String(v[k])),
   esc: s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'),
 });
 vm.runInContext(extractFn(REND, 'showVerifyResult'), ctx);
@@ -66,6 +68,8 @@ const show = (res) => { for (const id in els) { els[id].className=''; els[id].in
                                  icls: els['vf-r-ico'].className,
                                  ico: els['vf-r-ico'].innerHTML,
                                  lists: els['vf-r-lists'].innerHTML,
+                                 checked: (/>Checked<\/div><div class="sr-val">([^<]*)</.exec(els['vf-r-grid'].innerHTML) || [])[1],
+                                 kind: els['verify-result-ov'].dataset.kind,
                                  sub: els['vf-r-sub'].textContent,
                                  open: els['verify-result-ov'].classList.contains('open') }; };
 
@@ -131,6 +135,22 @@ console.log('\na cancelled verification claims nothing');
   const v = show(R({ canceled: true, matched: 1 }));
   ok(v.title === 'VERIFICATION STOPPED', 'it is its own state, not a failure ("' + v.title + '")');
   ok(!/sum-ico err/.test(v.icls), 'and it does not wear the failure icon');
+  const part = show(R({ canceled: true, total: 186, matched: 3 })).checked;
+  ok(part === '3 of 186', 'Checked says what was read, not the length of the list ("' + part + '")');
+  const bad = show(R({ canceled: true, total: 186, matched: 3, corrupted: ['A.MOV'], missing: ['B.MOV'] })).checked;
+  ok(bad === '5 of 186', 'a corrupted and a missing file were looked at too ("' + bad + '")');
+  const all = show(R({ total: 186, matched: 186 })).checked;
+  ok(all === '186', 'a check that went to its end shows the one number ("' + all + '")');
+}
+
+console.log('\n"was checked and matches" stands only where it is true');
+{
+  const said = (o) => /was checked and matches/.test(show(R(o)).lists);
+  ok(!said({ canceled: true, matched: 1, extra: ['A.MOV'] }), 'not after a cancel');
+  ok(!said({ missing: ['B.MOV'], extra: ['A.MOV'] }), 'not beside a missing file');
+  ok(!said({ total: 0, matched: 0, extra: ['A.MOV'] }), 'not for a manifest that lists nothing');
+  ok(said({ extra: ['A.MOV'] }), 'extra files alone: it does');
+  ok(/This one was added after the ingest/.test(show(R({ canceled: true, matched: 1, extra: ['A.MOV'] })).lists), 'the rest of the note stays');
 }
 
 console.log('\na manifest that lists nothing verified nothing');
@@ -157,6 +177,17 @@ console.log('\na folder that was never ingested with a manifest');
   ok(/Nothing is wrong with the folder/.test(v.lists), 'and the text says so outright');
   ok(v.open === true, 'the window still opens');
 }
+
+console.log('\nthe band says the same as the words (data-kind)');
+for (const [want, what, res] of [
+  ['verified', 'everything matches', R()],
+  ['partial',  'a file the manifest does not know', R({ extra: ['A.MOV'] })],
+  ['partial',  'a manifest that lists nothing', R({ total: 0, matched: 0 })],
+  ['stopped',  'stopped', R({ canceled: true, matched: 1 })],
+  ['failed',   'a corrupted file', R({ matched: 1, corrupted: ['A.MOV'] })],
+  ['failed',   'corruption found before it was stopped', R({ canceled: true, corrupted: ['A.MOV'] })],
+  ['none',     'no manifest at all', { ok: false, reason: 'no-manifest' }],
+]) { const k = show(res).kind; ok(k === want, `${what}: ${k}`); }
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

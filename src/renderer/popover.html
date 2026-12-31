@@ -16,6 +16,7 @@
                img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'none'; form-action 'none';
                base-uri 'none'; frame-src 'none'; object-src 'none'">
 <title>Offload</title>
+<link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="popover/popover.css">
 <script src="../shared/folder-names.js"></script>
 <script src="../shared/modes.js"></script>
@@ -104,6 +105,7 @@
 
     <div class="field">
       <div class="label">Recording dates on the card</div>
+      <ul id="su-damaged" class="warn damaged" hidden></ul>
       <div id="su-days"></div>
       <label id="su-only-new-row" class="check" hidden>
         <input id="su-only-new" type="checkbox"><span>Copy only what is new</span>
@@ -243,6 +245,12 @@
       <div id="st-verify" class="radios" role="radiogroup" aria-label="Verification"></div>
     </div>
     <div class="field">
+      <label class="check"><input id="st-md5" type="checkbox" aria-describedby="st-md5-hint"><span>Also write MD5</span></label>
+      <div id="st-md5-hint" class="hint indent">An MD5 of every file beside its xxHash64, in the ASC MHL and the CSV report. The two levels without verification write no MD5.</div>
+      <label class="check"><input id="st-damage" type="checkbox" aria-describedby="st-damage-hint"><span>Look for damaged files</span></label>
+      <div id="st-damage-hint" class="hint indent">The check looks for files that are empty, cut short or never finished. Missing pieces inside a file are not found.</div>
+    </div>
+    <div class="field">
       <label class="check"><input id="st-auto-open" type="checkbox"><span>Open this panel when a card is inserted</span></label>
       <label class="check"><input id="st-auto-start" type="checkbox"><span>Start automatically when a known camera's card is inserted</span></label>
       <div class="hint indent">Only for today's cards from a camera that already has a letter in the last project, after a 10 second countdown you can cancel. While this is on, every card starts with the last project instead of a new one.</div>
@@ -252,6 +260,14 @@
     <div class="field field-row">
       <div class="label">New shooting day starts at</div>
       <div class="stepper"><button class="step" data-step="rollover" data-d="-1" type="button" aria-label="Earlier">&#8722;</button><span id="st-rollover" class="step-val"></span><button class="step" data-step="rollover" data-d="1" type="button" aria-label="Later">+</button></div>
+    </div>
+    <div class="field field-row">
+      <div class="label">Appearance</div>
+      <div id="st-look" class="seg" role="radiogroup" aria-label="Appearance">
+        <button class="seg-btn" data-look="system" type="button" role="radio" aria-checked="false">System</button>
+        <button class="seg-btn" data-look="light" type="button" role="radio" aria-checked="false">Light</button>
+        <button class="seg-btn" data-look="dark" type="button" role="radio" aria-checked="false">Dark</button>
+      </div>
     </div>
     <div class="field two">
       <div><div class="label">Operator</div><input id="st-operator" class="input" type="text" spellcheck="false" autocomplete="off"></div>

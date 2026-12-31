@@ -301,7 +301,10 @@ function probeCacheEviction(file) {
 // every destination, stopped the read (the digest is then of a part only).
 // With no destination at all it reads and fingerprints the source.
 // Rejects only when the SOURCE read itself fails (which affects every dest).
-function copyFanOut(src, destFiles, onBytes, hasher, stallMs) {
+// `side` (Offload, optional): a job of side-hash.js, given every piece as it is
+// read. When too much is waiting for its threads the read is held back, in the
+// middle of a file too; it never makes the copy fail.
+function copyFanOut(src, destFiles, onBytes, hasher, stallMs, side) {
   return new Promise((resolve, reject) => {
     if (hasher) hasher.init();
     // In SECURE/PRO (hasher present) the destination is read back for
@@ -325,6 +328,11 @@ function copyFanOut(src, destFiles, onBytes, hasher, stallMs) {
     const state = new Array(N).fill('open');   // open | done | failed
     const failed = new Array(N).fill(null);
     let pendingFinish = N, readEnded = false, settled = false;
+    // The read may be held for two reasons at once (a destination still writing,
+    // the side hash behind): it goes on when neither is left.
+    let holds = 0;
+    const holdRead = () => { holds++; rs.pause(); };
+    const letGo = () => { if (--holds === 0 && !settled) rs.resume(); };
     let complete = false;   // the read of the source reached its end (not stopped, not cancelled)
 
     const maybeSettle = () => {
@@ -420,6 +428,9 @@ function copyFanOut(src, destFiles, onBytes, hasher, stallMs) {
           return;
         }
       }
+      // Released by Cancel as well (side-hash.js): the next piece then ends the copy.
+      const behind = side ? side.update(chunk) : null;
+      if (behind) { holdRead(); behind.then(letGo); }
       onBytes(chunk.length);
       const slow = [];
       for (let i = 0; i < N; i++) {
@@ -429,13 +440,13 @@ function copyFanOut(src, destFiles, onBytes, hasher, stallMs) {
       if (slow.length) {
         // Backpressure: pause the read until every lagging destination drained.
         // 'close' also unblocks so a failing destination can't stall the read.
-        rs.pause();
+        holdRead();
         let remaining = slow.length;
         let cancelPoll = null;
         const oneDone = () => {
           if (--remaining === 0) {
             if (cancelPoll) { clearInterval(cancelPoll); cancelPoll = null; }
-            if (!settled) rs.resume();
+            letGo();
           }
         };
         for (const i of slow) {

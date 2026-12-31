@@ -118,9 +118,15 @@ function showSummary(R, opt){
     lead.className = 'sum-lead '+(V.leadKind||'bad');
     lead.textContent = V.lead || '';
   }
+  // The band of the window (window.css). The verdict is the one above; a copy
+  // that nothing read back is yellow, not green, and a run that wrote nothing
+  // is neutral.
+  document.getElementById('sum-ov').dataset.kind =
+      V.ico==='err' ? 'failed' : V.icoShape==='stop' ? 'stopped'
+    : V.ico==='ok' ? (runMode===MODE.SECURE||runMode===MODE.PRO ? 'verified' : 'copied')
+    : R.some(r=>r.success===true) ? 'partial' : 'none';
   // Under it: the card, the algorithm, and in FAST and SIZE CHECK the word the
-  // operator must not be allowed to assume. In red, because it is the one
-  // thing on a green window that is not reassuring.
+  // operator must not be allowed to assume.
   ico.className='sum-ico '+V.ico;
   ico.innerHTML = V.ico==='ok'?ICO_CHECK : V.ico==='err'?ICO_X : V.icoShape==='stop'?ICO_STOP : ICO_WARN;
   const cardNames=[...new Set(R.map(r=>r.sourceName))];
@@ -136,23 +142,22 @@ function showSummary(R, opt){
   const v1Ms=sum(g=>g[0].verify1Ms);
   const v2Ms=sum(g=>g[0].verify2Ms);
   const srow=(l,v,st)=>`<div class="srow"><div class="sr-lbl">${l}</div><div class="sr-val"${st?` style="${st}"`:''}>${v}</div></div>`;
-  // MODE tile: mode name coloured with the copy-mode palette, algorithm on a
+  // MODE tile: mode name in its copy-mode badge, algorithm on a
   // smaller sub-line (nothing left to truncate). Fixed 4×2 grid:
   //   MODE · FILES COPIED · TOTAL SIZE · AVG SPEED
   //   COPY · 1ST VERIFY  · 2ND VERIFY · TOTAL
-  // Same four colours as the COPY MODE badges: the two must never disagree on
-  // what a mode looks like.
-  const MODE_UI={fast:['FAST','var(--grey)'],normal:['SIZE CHECK','var(--blue)'],
-                 slow:['SECURE','var(--orange)'],pro:['PRO','var(--pro)']};
-  const [mName,mCol]=MODE_UI[runMode]||['','var(--text)'];
+  // The same badge as in COPY MODE: the two must never disagree on what a mode
+  // looks like.
+  const MODE_UI={fast:['FAST','bf'],normal:['SIZE CHECK','bn'],slow:['SECURE','bs'],pro:['PRO','bp']};
+  const [mName,mBadge]=MODE_UI[runMode]||['',''];
   // The double read is an option OF the mode, so it rides in the mode tile, on
   // the same line, smaller. When it is off, nothing is written: never "double
   // read: no". The algorithm has left this tile and lives under the title.
   const dbl = R.some(r=>r.proDoubleRead===true);
   const modeTile=`<div class="srow"><div class="sr-lbl">Mode</div>`+
-    `<div class="sr-mode" style="color:${mCol}">${mName}`+
+    `<div class="sr-mode"><span class="mbadge ${mBadge}">${mName}</span>`+
     (dbl?`<span class="sr-opt"> + CARD RE-READ</span>`:'')+`</div></div>`;
-  const dash='<span style="color:var(--text3)">-</span>';
+  const dash='<span>-</span>';
   // Per card, then summed: three cards passing over 10 files each is 30, and
   // taking the max across the whole run would report 10.
   const skipped=skippedTotal;
@@ -188,12 +193,14 @@ function showSummary(R, opt){
   if(skipped>0) t2.push(`<div class="srow" style="grid-column:1/-1"><div class="sr-lbl">Not copied</div>`+
     `<div class="sr-note">${skipped} file${skipped>1?'s':''} already verified on this destination, `+
     `left out on&nbsp;purpose</div></div>`);
+  // Both rows stand on the same columns.
+  const cols='repeat('+Math.max(rows.length, Math.min(t2.length,5))+',1fr)';
   { const g1=document.getElementById('s-grid');
-    g1.style.gridTemplateColumns='repeat('+rows.length+',1fr)';   // three tiles, four with the clips
+    g1.style.gridTemplateColumns=cols;
     g1.innerHTML = rows.join(''); }
   const g2=document.getElementById('s-grid2');
   g2.className='sum-grid2'+(t2.length>=5?' n5':'');
-  g2.style.gridTemplateColumns='repeat('+Math.min(t2.length,5)+',1fr)';
+  g2.style.gridTemplateColumns=cols;
   g2.innerHTML=t2.join('');
 
   // ── One block per card ──────────────────────────────────────────────────
@@ -312,13 +319,12 @@ function showSummary(R, opt){
       // "your footage is safe", explain simply, keep the numbers as a small
       // technical footnote for those who want them.
       cv.innerHTML =
-        `<div style="margin:8px 0;padding:11px 13px;border-radius:var(--rs);`+
-        `border:1px solid rgba(242,160,61,.5);background:rgba(242,160,61,.12);color:var(--orange);font-size:12.5px;line-height:1.5">`+
+        `<div class="s-note cv-note">`+
         `<b>The extra card check did not really run</b><br>`+
         `Your footage is fine: every file was copied and verified on the destination.<br>`+
         `But the card re-read was answered by the computer's memory, not by the card itself, `+
         `so it couldn't test the card's health. Consider this ingest verified at <b>SECURE</b> level.`+
-        `<div style="margin-top:5px;color:var(--text3);font-size:11px;">`+
+        `<div class="s-note-d">`+
         // The footnote must state what was actually measured, not an inference
         // from pass speeds: the verdict comes from a direct test, so the
         // numbers shown are that test's.
@@ -330,22 +336,19 @@ function showSummary(R, opt){
           : `The computer's memory could not be cleared before re-reading, so the card itself was never asked.`)+
         `</div>`+
         (canRedo
-          ? `<div style="margin-top:9px;padding-top:9px;border-top:1px solid rgba(242,160,61,.3);color:var(--text2);">`+
+          ? `<div class="cv-more">`+
             `You can run the card check for real: the card stays in the reader, and your copied files are untouched.`+
-            `<button id="dr-redo" style="display:block;width:100%;margin-top:8px;padding:9px;border-radius:var(--rs);`+
-            `border:1px solid rgba(242,160,61,.5);background:rgba(242,160,61,.16);color:var(--orange);`+
-            `font-family:var(--font);font-size:12.5px;font-weight:700;cursor:pointer;">`+
+            `<button id="dr-redo" class="sum-close">`+
             `⟳ Check card</button></div>`
           : ``)+
-        `<div id="dr-result" style="margin-top:8px;"></div>`+
+        `<div id="dr-result"></div>`+
         `</div>`;
       const rb = document.getElementById('dr-redo');
       if(rb) rb.onclick = () => redoDoubleRead();
     } else if(verified && !cold && !canceled && ok){
       cv.style.display='block';
       cv.innerHTML =
-        `<div style="margin:8px 0;padding:11px 13px;border-radius:var(--rs);`+
-        `border:1px solid rgba(94,155,255,.4);background:rgba(94,155,255,.10);color:var(--blue);font-size:12.5px;line-height:1.5">`+
+        `<div class="s-note cv-note cv-info">`+
         `<b>You can double-check this later</b><br>`+
         `Today's check ran right after the copy, so part of it may have been answered by the computer's memory. `+
         `For extra peace of mind: another day, re-plug the drive and press <b>Verify</b> on this folder, `+

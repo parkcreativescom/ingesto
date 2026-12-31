@@ -118,6 +118,14 @@ async function load(opts) {
     },
     // Lets pending promises and the short timers of the page run.
     async settle(ms) { await new Promise(r => setTimeout(r, (ms || 0) / SPEED)); await new Promise(r => setImmediate(r)); },
+    // Waits until the page is as far as f says; on a busy Mac that takes longer than any fixed pause.
+    async until(f, what) {
+      for (let i = 0; i < 1000 && !f(); i++) await new Promise(r => setTimeout(r, 10));
+      if (!f()) throw new Error('waited in vain for ' + (what || 'the page'));
+      await new Promise(r => setImmediate(r));
+    },
+    // An event that reaches the document only: a mouse button or a key let go.
+    fireDoc(type, props) { for (const f of docListeners[type] || []) f(Object.assign({ type, preventDefault() {}, stopPropagation() {} }, props || {})); },
     calledWith: (name) => calls.filter(c => c.name === name),
   };
   return page;

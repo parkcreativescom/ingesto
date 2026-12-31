@@ -50,9 +50,20 @@ const TF_LBL = { queued:'QUEUED', copy:'COPYING', resume:'RESUMING', copied:'COP
                  done:'VERIFIED ✓', err:'ERROR',
                  // a finished card in a mode that reads nothing back
                  doneFast:'COPIED ✓ (not verified)', doneNormal:'COPIED ✓ (sizes checked)' };
-const TF_COL = { copy:'var(--green)', copied:'var(--green)', verify:'var(--blue)',
-                 source:'var(--pro)', done:'var(--green)', err:'var(--red)',
+// The bar of each phase. Green, yellow and signal are for how it ended.
+const TF_COL = { copy:'var(--act)', copied:'var(--act)', verify:'var(--text2)',
+                 source:'var(--third)', done:'var(--ok)', err:'var(--bad)',
                  queued:'transparent' };
+// How a card or a destination ended, for its look (data-kind). In a mode that
+// reads nothing back, "done" is a copy that was not verified. A destination
+// that stays "copied" on a card with errors was not verified either.
+function tfKind(phase, errors){
+  if(phase === 'err') return 'failed';
+  if(phase === 'done') return S.tf.hasV1 && !S.tf.sizeOnly ? 'verified' : 'copied';
+  return phase === 'copied' && errors ? 'copied' : 'none';
+}
+const TF_FILL = { verified:'var(--ok)', copied:'var(--warn)', failed:'var(--bad)' };
+const TF_INK  = { verified:'var(--ok-t)', copied:'var(--warn-t)', failed:'var(--bad-t)' };
 
 function tfIsNetwork(p){
   const v = S.volumes.find(x => x.path === p);
@@ -365,9 +376,9 @@ function tfGlobal(){
   return { frac, phase: cur, left, bytes, eta };
 }
 
-function tfBar(phase, frac, thin){
+function tfBar(phase, frac, thin, errors){
   return `<div class="tf-bar${thin?' thin':''}"><i style="width:${(frac*100).toFixed(1)}%;`
-       + `background:${TF_COL[phase]||'transparent'}"></i></div>`;
+       + `background:${TF_FILL[tfKind(phase, errors)]||TF_COL[phase]||'transparent'}"></i></div>`;
 }
 
 // Per-card ring. The bar underneath says WHICH phase by its colour; the ring
@@ -385,10 +396,10 @@ function tfRingInner(frac, clean, px){
   return (frac >= 0.999 && clean) ? TF_TICK(px) : Math.round(frac*100)+'%';
 }
 // The figure of a card: how far the whole card is (copy, then verification),
-// in the colour of its phase. A figure without a ring: the one ring on screen
+// in the colour of how it ended. A figure without a ring: the one ring on screen
 // is the queue's, so the two are never read as the same measure.
 function tfCardPct(i, phase, frac, clean){
-  const col = TF_COL[phase] && TF_COL[phase] !== 'transparent' ? TF_COL[phase] : 'var(--text3)';
+  const col = TF_INK[tfKind(phase)] || 'var(--text)';
   return `<span class="tf-cpct" id="tfcpct-${i}" style="color:${col}">${tfRingInner(frac, clean, 18)}</span>`;
 }
 
@@ -423,24 +434,24 @@ function tfRender(){
     const head = multi
       ? `<div class="tf-hd">${ring}<span class="tf-nm">${esc(c.name)}</span>
            <span class="tf-sub">${sub}${sub?' · ':''}${plur(c.dests.length,'destination')}</span>${resumeNote}
-           <span class="tf-chip ${c.phase}" id="tfchip-${i}">${chip}</span></div>`
+           <span class="tf-chip ${c.phase}" data-kind="${tfKind(c.phase)}" id="tfchip-${i}">${chip}</span></div>`
       : `<div class="tf-hd">${ring}<span class="tf-nm">${esc(c.name)}</span><span class="tf-arrow">→</span>
            <span class="tf-nm">${esc(dst0 ? dst0.name : '-')}</span>
            ${dst0 && dst0.net ? '<span class="tf-net">NETWORK</span>' : ''}${resumeNote}
-           <span class="tf-chip ${c.phase}" id="tfchip-${i}">${chip}</span></div>`;
+           <span class="tf-chip ${c.phase}" data-kind="${tfKind(c.phase)}" id="tfchip-${i}">${chip}</span></div>`;
 
     const kids = multi ? `<div class="tf-kids">` + c.dests.map((x,j) => `
         <div class="tf-kid">
-          <div class="tf-hd" style="margin-bottom:5px;"><span class="tf-dot"></span>
-            <span class="tf-nm" style="font-size:12.5px;">${esc(x.name)}</span>
+          <div class="tf-hd">
+            <span class="tf-nm">${esc(x.name)}</span>
             ${x.net ? '<span class="tf-net">NETWORK</span>' : ''}
             <span class="tf-kspd" id="tfdspd-${i}-${j}">${x.speed>0?fmtSpd(x.speed):''}</span>
-            <span class="tf-chip ${x.phase}" id="tfdchip-${i}-${j}">${
+            <span class="tf-chip ${x.phase}" data-kind="${tfKind(x.phase, c.errors)}" id="tfdchip-${i}-${j}">${
               x.phase==='done' ? doneLbl : TF_LBL[x.phase]}</span>
             <span class="tf-kpct" id="tfdpct-${i}-${j}"
-              style="color:${TF_COL[x.phase]&&TF_COL[x.phase]!=='transparent'?TF_COL[x.phase]:'var(--text3)'}"
+              style="color:${TF_INK[tfKind(x.phase, c.errors)]||'var(--text)'}"
               >${Math.round(x.frac*100)}%</span></div>
-          <div id="tfdbar-${i}-${j}">${tfBar(x.phase, x.frac, true)}</div>
+          <div id="tfdbar-${i}-${j}">${tfBar(x.phase, x.frac, true, c.errors)}</div>
         </div>`).join('') + `</div>` : '';
 
     return `<div class="tf-card ${multi?'multi ':''}${c.phase==='queued'?'queued':c.phase==='done'?'done':''}" id="tfc-${i}">
@@ -457,7 +468,7 @@ function tfRender(){
 // Cheap path: move the bars and refresh the labels, no DOM rebuild.
 function tfPaint(){
   if(!S.tf) return;
-  const sig = S.tf.cards.map(c => c.phase + '/' + c.dests.map(x=>x.phase).join(',') + '/' + c.files + '/' + (c.resumed ? c.resumedFiles : '')).join('|');
+  const sig = S.tf.cards.map(c => c.phase + '/' + c.dests.map(x=>x.phase).join(',') + '/' + c.files + '/' + (c.resumed ? c.resumedFiles : '') + (c.errors ? '!' : '')).join('|');
   if(sig !== S._tfSig){ S._tfSig = sig; tfRender(); }
   else {
     S.tf.cards.forEach((c,i) => {
@@ -501,7 +512,7 @@ function tfPaint(){
     const C = 2*Math.PI*arc.r.baseVal.value;
     arc.setAttribute('stroke-dasharray', C.toFixed(2));
     arc.setAttribute('stroke-dashoffset', (C*(1-g.frac)).toFixed(2));
-    arc.style.stroke = TF_COL[g.phase] || 'var(--green)';
+    arc.style.stroke = TF_COL[g.phase] || 'var(--act)';
   }
   if(pct){
     // The queue tick waits for every card to be clean — one card in error and
@@ -509,7 +520,6 @@ function tfPaint(){
     const clean = S.tf.cards.every(c => tfDoneClean(c));
     const want = tfRingInner(g.frac, clean, 36);
     if(pct.innerHTML !== want) pct.innerHTML = want;
-    pct.style.color = TF_COL[g.phase] || 'var(--green)';
   }
   if(lbl){
     // Each figure says what it is. The volume is the size of the WHOLE job;

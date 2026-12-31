@@ -14,35 +14,45 @@
 //   runStarted(event, options, destinations, sources) / relay(event, channel, data) / runEnded()
 //   offloadOn()     an offload of the panel is open, from its first roll to its last
 //                   report (the quit guard asks it: between two rolls nothing copies)
+//   checkDamage(event, source, destinations, results, options)   the damage check of the
+//                   roll just copied: waits for it and puts its answer on every result, as
+//                   `damage`, and into lastRun for the finish step. Never throws
+//   copyStopped()   the copy was cancelled: its damage check ends too
 //   sendPopover(channel, ...data)
 'use strict';
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { app, ipcMain, dialog, powerSaveBlocker } = require('electron');
+const { app, ipcMain, dialog, powerSaveBlocker, nativeTheme } = require('electron');
 const tray = require('./tray');
 const cardWatch = require('./card-watch');
 const offloadPrefs = require('./offload-prefs');
+const appearance = require('./appearance');
 const mainDrive = require('./main-drive');
 const { getMountedVolumes } = require('./volumes');
 const { tryExecFile } = require('./util');
+const { settleWithin } = require('./io-deadline');
 const { detectCamera } = require('./camera-detect');
 const { MODE, modeVerifiesContents } = require('../shared/modes');
 const { overallProgress } = require('../shared/offload-run');
 const { cardDays, cardPrint, cardFileList } = require('./card-days');
 const finish = require('./offload-finish');
+const mediaCheck = require('./media-check');
 
 let ctx = { createWindow: () => {}, getMainWindow: () => null, sendUI: () => {} };
 let run = null;   // the ingest in progress: { plan, state, pct, source }
 // The last ingest started, kept after it ends: the reports are written for
-// its destinations only. { dests: [{ path, name }], skipKeys, mode }
+// its destinations only. { dests: [{ path, name }], skipKeys, mode, damage, lastRoll }
+// damage: the answer of the damage check; lastRoll: no other roll of its offload follows.
 let lastRun = null;
 
 const isMac = process.platform === 'darwin';
 
 function init(c) {
   ctx = Object.assign(ctx, c || {});
+  // Light or dark, before a window is made.
+  appearance.init({ ipcMain, nativeTheme, userData: userData(), windows: () => [tray.popover(), ctx.getMainWindow()] });
   // The panel's window plumbing. Fire and forget: nothing waits on them.
   // A page drawn again has no offload of its own.
   ipcMain.on('popover-rendered', () => { setOpen([]); tray.onRendered(); });
@@ -54,6 +64,9 @@ function init(c) {
   ipcMain.on('popover-hide', () => tray.hidePopover());
   ipcMain.handle('open-full-window', async () => { openFull(); return true; });
   ipcMain.handle('ingest-running', async () => !!run);
+  ipcMain.handle('skip-damage-check', async () => mediaCheck.skip());
+  // A process that hangs in a read would outlive the app and keep the drive in use.
+  app.on('will-quit', () => mediaCheck.endAll());
   // Cards and settings.
   ipcMain.handle('cards-current', async () => cardWatch.current());
   // The panel opens: look again (a mount event missed, a card pulled while it
@@ -61,7 +74,8 @@ function init(c) {
   ipcMain.handle('cards-refresh', async () => { await cardWatch.refresh(); return cardWatch.current(); });
   ipcMain.handle('offload-prefs-load', async () => prefs());
   ipcMain.handle('offload-prefs-save', async (_, p) => {
-    const saved = withDefaults(offloadPrefs.save(userData(), p));
+    // Never the appearance: the page's copy of it can be old, and appearance.js owns it.
+    const saved = withDefaults(offloadPrefs.save(userData(), Object.assign({}, p, { appearance: undefined })));
     // A drive with a folder on it is no card any more, or is one again: the scan says so, and tells the drive.
     if (['projectsRoot', 'projectsRoot2', 'backupRoot'].some(k => p && k in p)) cardWatch.refresh();
     return saved;
@@ -73,8 +87,17 @@ function init(c) {
   // Offload: the card's dates, and a print of the card that tells another card of the same names apart.
   ipcMain.handle('card-days', async (_, p, rollover) => {
     // One walk of the card, for the dates and for the print.
-    const hour = Number(rollover) || 0, list = cardFileList(String(p), hour);
-    const r = cardDays(String(p), hour, list); r.print = await cardPrint(String(p), hour, list); return r;
+    const card = String(p), mine = ++asked, none = { lines: [], files: [], all: true };
+    try {
+      const hour = Number(rollover) || 0, list = cardFileList(card, hour);
+      const r = cardDays(card, hour, list); r.print = await cardPrint(card, hour, list);
+      // The page gets the lines; the files stay here, for the result (passedOver).
+      // It failed, but the card is known: what was found on it before stays.
+      const found = await damagedBefore(list, card).catch(() => Object.assign({}, none, { all: false }));
+      r.damagedBefore = found.lines;
+      keepOnCard(card, mine, r.print, found);
+      return r;
+    } catch (e) { keepOnCard(card, mine, '', none); throw e; }   // no print: what was found before stays
   });
 
 
@@ -118,14 +141,42 @@ function init(c) {
   // The folders of the settings that are not there.
   const missingRoots = (p) => rootsOf(p).filter(f => !isFolder(f));
   const history = () => { try { return localHistory.readEntries(userData()); } catch (_) { return []; } };
-  ipcMain.handle('projects-list', async () => {
-    // Decided afresh: a drive that has gone to sleep since must not be read for this.
-    const p = prefs(), d = await drive.decide(p);
+  const listOf = (p, d) => {
     if (!d) return p.projectsRoot ? projects.listProjects(p.projectsRoot, history()) : [];
     // The projects of both choices, the one in use first.
     const all = choices(d).map(x => x.folder).sort((a, b) => (b === d.folder) - (a === d.folder));
     return projects.listProjects(all, history(), unread(d));
+  };
+  ipcMain.handle('projects-list', async () => {
+    // Decided afresh: a drive that has gone to sleep since must not be read for this.
+    const p = prefs();
+    return listOf(p, await drive.decide(p));
   });
+  // What earlier offloads found on this card, over the projects of that list and all their
+  // folders that are read: the backup drive alone knows it too. all: every folder of the
+  // settings was there and read, so that what is not named any more has ended.
+  async function damagedBefore(list, cardPath) {
+    const p = prefs(), d = await drive.last(p), before = await allThere(p, d);
+    const roots = (d ? readable(d) : [p.projectsRoot]).concat(p.backupRoot).filter(Boolean);
+    const found = await projects.damagedOnCard(listOf(p, d).map(x => ({ name: x.name, paths: roots.map(r => path.join(r, x.name)) })), list, cardPath);
+    // Looked at once more after the reading: a drive that went meanwhile counts as away.
+    return Object.assign(found, { all: before && await allThere(p, await drive.last(p)) });
+  }
+  // The rule of the page (logic.js damageAllRead). d: main's answer about the two choices; one
+  // that is away or gave no answer settles it, and no drive is asked. No call here holds the
+  // app. A folder left behind where a drive was mounted is on the Mac's own disk.
+  async function allThere(p, d) {
+    if (!p.projectsRoot || (d && readable(d).length < 2)) return false;
+    const ask = async (how, f) => (await settleWithin('', () => mainDrive.disk[how](f), mainDrive.disk.ms)).v, volumes = mainDrive.disk.volumes + path.sep;
+    for (const f of [p.projectsRoot, p.projectsRoot2, p.backupRoot].filter(Boolean)) {
+      const st = await ask('stat', f);
+      if (!st || !st.isDirectory()) return false;
+      if (!path.resolve(f).startsWith(volumes)) continue;
+      const vol = await ask('lstat', volumes + path.resolve(f).slice(volumes.length).split(path.sep)[0]), mac = await ask('stat', '/');
+      if (!vol || !mac || (!vol.isSymbolicLink() && vol.dev === mac.dev)) return false;
+    }
+    return true;
+  }
   ipcMain.handle('project-state', async (_, name) => {
     const s = prefs(), d = await drive.decide(s), p = decided(s, d);
     const where = projectPaths(name, p, d);
@@ -147,12 +198,15 @@ function init(c) {
   // Against the folders of the run the panel would start: main and backup.
   // With a second choice: on the folder the project was just read for.
   ipcMain.handle('project-card-check', async (_, name, cardPath, rollover) => {
-    const s = prefs(), d = await drive.last(s), p = decided(s, d);
+    const mine = ++asked, s = prefs(), d = await drive.last(s), p = decided(s, d);
     const where = projectPaths(name, p, d);
     const h = Number(rollover);
     const hour = Number.isInteger(h) && h >= 0 && h <= 11 ? h : p.rolloverHour;
-    if (typeof cardPath !== 'string' || !cardPath) return { perDay: {}, totalMedia: 0, totalIngested: 0, totalOnSomeDrives: 0, skipKeysByDay: {} };
-    return projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour);
+    if (typeof cardPath !== 'string' || !cardPath) return { perDay: {}, totalMedia: 0, totalIngested: 0, totalOnSomeDrives: 0, skipKeysByDay: {}, knownDamaged: [], cleared: [] };
+    // No answer: what an earlier card at this path had does not count for this one.
+    const r = await projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour).catch((e) => { keepKnown(cardPath, name, mine, [], []); throw e; });
+    keepKnown(cardPath, name, mine, r.knownDamaged, r.cleared);
+    return r;
   });
   // Not on a card, whatever the settings say (cardRefusal). Asked before anything is made.
   // shown: the folder on the panel's screen, told when a second choice is set. The drives
@@ -171,6 +225,9 @@ function init(c) {
     const moved = other(await drive.decide(s));
     if (moved) return moved;
     try {
+      // A project without a folder holds nothing, whatever one of its name held before. What
+      // the setup said about the card stays: that is of every drive.
+      if (!rootsOf(p).some(r => isFolder(path.join(r, name)))) keepKnown(cardPath, name, ++asked, [], []);
       const paths = projects.ensureProject(rootsOf(p), name, readable(d), byHistory(name, d));
       pressed = { name, paths };
       return { ok: true, paths };
@@ -394,6 +451,7 @@ function runStarted(event, options, destinations, sources) {
     dests: (Array.isArray(destinations) ? destinations : []).filter(d => d && typeof d.path === 'string').map(d => ({ path: d.path, name: String(d.name || '') })),
     skipKeys: Array.isArray(o.skipKeys) ? o.skipKeys.slice() : [],
     mode: typeof o.mode === 'string' ? o.mode : null,
+    damage: null, lastRoll: isLastRoll(o.offload),
   };
   run = {
     plan: {
@@ -409,6 +467,7 @@ function runStarted(event, options, destinations, sources) {
     writes = writes.filter(w => w.card !== card || w.project !== o.offload.project)
       .concat({ card, project: o.offload.project, roots: lastRun.dests.map(d => path.dirname(path.resolve(d.path))) });
   }
+  if (o.offload && card) endedOf({ path: card }, o.offload).add(o.offload.roll);
   tray.setBusy(true);
   sendPopover('ingest-busy', true);
 }
@@ -425,17 +484,107 @@ function relay(event, channel, data) {
 }
 function runEnded() {
   run = null;
+  mediaCheck.drop();   // nothing is left of it, unless the engine itself threw
   tray.setBusy(false);
   sendPopover('ingest-busy', false);
 }
 
+// ── The damage check ────────────────────────────────────────────────────────
+// The damaged files of earlier rolls that a check of a card against its project named, as
+// main found them: a run that passes over them says so, and not on the panel's word.
+// The questions are counted when they are asked: an answer to an older one than the answer
+// kept changes nothing, and neither does an error of an older one.
+let asked = 0;
+const knownOf = new Map();   // card and project -> { n, known, cleared } of cardVsProject, the last few
+const filesOn = new Map();   // card -> { n, print, files } of damagedOnCard, over all projects and drives, the last few
+const knownKey = (card, project) => card + '\n' + project;
+const fileKey = (f) => f.rel + '|' + f.size + '|' + f.mtimeSec;   // the engine's skip key
+function keep(map, k, x) {
+  if (map.has(k) && x.n < map.get(k).n) return;
+  map.delete(k); map.set(k, x);
+  while (map.size > 20) map.delete(map.keys().next().value);
+}
+function keepKnown(card, project, n, known, cleared) { keep(knownOf, knownKey(card, project), { n, known, cleared }); }
+// The same card: what was found on it stays until an answer for which every folder was read
+// (found.all) does not name it, as the setup keeps its lines (bindings.js takeDamaged). An
+// answer without a print says nothing about the card: it could not be read, or the question
+// failed. Another card at that path has a print of its own.
+function keepOnCard(card, n, print, found) {
+  const was = filesOn.get(card);
+  if (!print && was && was.print) return;
+  const id = (f) => f.project + '\n' + f.rel, now = new Set(found.files.map(id));
+  const stay = was && was.print === print && !found.all ? was.files.filter(f => !now.has(id(f))) : [];
+  keep(filesOn, card, { n, print, files: found.files.concat(stay) });
+}
+// The damaged files of this card that its project has or had: those of the check of the card
+// against the project, and with them what the setup found on the card for this project on
+// any drive, under any name a roll had then, unless that check found the project to hold it
+// otherwise. Each once.
+function knownFiles(source, options) {
+  const project = options.offload.project, { known, cleared } = knownOf.get(knownKey(source.path, project)) || { known: [], cleared: [] };
+  const said = new Set(known.concat(cleared).map(fileKey));
+  return known.concat((filesOn.get(source.path) || { files: [] }).files.filter(f => mainDrive.sameName(f.project, project) && !said.has(fileKey(f))));
+}
+// { known, again, broken }. known: those this roll passed over. again: the others, which it
+// copies again if they are among its files; media-check.js names the ones its check has no
+// answer for. broken: those of again by the dates of this roll alone, for when nothing else
+// can be asked.
+// Passed over by its skip key; and, said once, with the last roll of the offload, by its
+// date: a damaged file that stays on the card because this offload does not copy its date
+// is no less damaged. A date nobody ticked and one the panel dropped because it has nothing
+// new look the same from here.
+function passedOver(source, o) {
+  const skipped = new Set(Array.isArray(o.skipKeys) ? o.skipKeys : []), own = o.dayFilter && Array.isArray(o.dayFilter.days) ? o.dayFilter.days : null;
+  const rolls = splitRolls(o.offload), days = rolls.length ? rolls.map(r => r && r.day) : own;
+  const stays = (f) => !!days && isLastRoll(o.offload) && !days.includes(f.day);
+  const all = knownFiles(source, o), over = (f) => skipped.has(fileKey(f)) || stays(f), rest = all.filter(f => !over(f));
+  const named = (f) => ({ path: f.rel, kind: f.kind, what: f.what, roll: f.roll, dayFolder: f.dayFolder });
+  return { known: all.filter(over).map(named), again: rest.map(f => Object.assign(named(f), { size: f.size, mtimeSec: f.mtimeSec })),
+    broken: rest.filter(f => !own || own.includes(f.day)).map(named) };
+}
+function splitRolls(offload) { return offload && offload.split && Array.isArray(offload.split.rolls) ? offload.split.rolls : []; }
+function isLastRoll(offload) {
+  const rolls = splitRolls(offload);
+  return !rolls.length || (rolls[rolls.length - 1] || {}).roll === offload.roll;
+}
+// The rolls of the offload that began and did not end well (errors, stopped, the engine
+// threw), for the quit question. Per roll: one that a Resume ends well is taken out again.
+let ended = { key: '', bad: new Set() };
+const hasErrors = (results) => results.some(r => r && (r.errors || !r.success));
+function endedOf(source, offload) {
+  const rolls = splitRolls(offload).map(r => r && r.roll);
+  const key = JSON.stringify([source.path, offload.project, rolls.length ? rolls : [offload.roll]]);
+  if (ended.key !== key) ended = { key, bad: new Set() };
+  return ended.bad;
+}
+async function checkDamage(event, source, destinations, results, options) {
+  let old = { known: [], again: [], broken: [] }, damage = null;
+  try {
+    if (!options || !options.offload) { mediaCheck.drop(); return; }
+    old = passedOver(source, options);
+    const others = [...endedOf(source, options.offload)].some(r => r !== options.offload.roll);
+    if (run) Object.assign(run, { checking: others ? 'errors' : 'good', results });   // the check can still add errors to them
+    damage = await mediaCheck.answer({ source, destinations, results, options, known: old.known, again: old.again, tell: (d) => relay(event, 'copy-progress', d) });
+  } catch (_) { try { mediaCheck.drop(); damage = mediaCheck.broken(results, old.known, old.again); } catch (e) { damage = { files: 0, left: 0, damaged: [], known: old.known.concat(old.broken), failed: true }; } }
+  if (run) run.checking = '';
+  if (lastRun) lastRun.damage = damage;
+  for (const r of results) if (r) r.damage = damage;
+  // After the check: it can have found that a copy is no good one.
+  if (!hasErrors(results)) endedOf(source, options.offload).delete(options.offload.roll);
+}
+function copyStopped() { mediaCheck.stop(); }
+
 // The words of the quit question when nothing copies any more and every open offload is in
-// its last finish step; '' otherwise, and main.js says that an ingest runs.
+// its last finish step; '' otherwise, and main.js says that an ingest runs. The damage check
+// comes before that step: the copies are made, but not between two rolls of one offload.
 function quitText(what) {
+  if (run && run.checking && lastRun && lastRun.lastRoll) return what === 'message' ? 'The damage check of the last offload is still running.'
+    : (run.checking === 'errors' || hasErrors(run.results) ? 'The offload has errors. Do not format this card.' : modeVerifiesContents(lastRun.mode) ? 'The copies are verified.' : 'The copies are finished.')
+      + ' Quitting now ends the check, and the reports are not written.';
   if (run || !open.length || finish.writingLast() < open.length) return '';
   return what === 'message' ? 'The reports of the last offload are still being written.'
     : 'Nothing is being copied any more. Quitting now can leave the reports, the history line or the notification out.';
 }
 
-module.exports = { init, ready, showPanel, sendPopover, openFull, fullWindowClosed, runStarted, relay, runEnded,
+module.exports = { init, ready, showPanel, sendPopover, openFull, fullWindowClosed, runStarted, relay, runEnded, checkDamage, copyStopped,
   volumesChanged, isRunning: () => !!run, offloadOn: () => open.length > 0, quitText };

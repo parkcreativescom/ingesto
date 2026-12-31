@@ -45,6 +45,9 @@ function newSetup(card) {
     countdown: 0, countdownTimer: null,
     touched: false,    // something on the setup was pressed: no countdown begins any more
     rolloverRead: 4,   // the rollover the card's dates were read with
+    damagedBefore: [], // what earlier offloads found on this card: [{ project, roll, n }]
+    damageAsked: 0, damageTaken: 0,   // questions for it so far, and the one whose answer is on screen
+    damagePrint: '',   // the card that answer was about
     seq: 0,            // bumped by every reload, so a late answer of an older one is dropped
   };
 }

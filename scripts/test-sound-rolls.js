@@ -240,7 +240,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
      'the manifest says which date the roll holds and where the others went (' + comment(m[0]).replace(/^.*PARTIAL/, 'PARTIAL') + ')');
   ok(/PARTIAL: this roll holds 2026-12-05, 2026-11-29 goes to S002 and 2026-12-01 to S003 of the same offload/.test(comment(m[2])), 'the same in the last roll');
   ok(/Roll: S003/.test(comment(m[1])) && /Shooting Day: 3/.test(comment(m[1])) && /Shooting Date: 20261201/.test(comment(m[1])), 'each manifest carries its own roll, day and date');
-  ok(R(0).every(r => (r.notes || []).some(n => n.code === 'OF-1' && /^PARTIAL: This roll holds 2026-11-29/.test(n.text) && /every roll/.test(n.detail))), 'note OF-1 says the same, and to format only when every roll is verified');
+  ok(R(0).every(r => (r.notes || []).some(n => n.code === 'OF-1' && /^PARTIAL: This roll holds 2026-11-29/.test(n.text) && n.detail === 'Format the card only when every roll of this offload is verified and none of them has damaged files.')), 'note OF-1 says the same, and to format only when every roll is verified and none has damaged files');
   const reps = ['20261129_Day02', '20261201_Day03', '20261205_Day04'].map(d => path.join(rootMain, P1, d, 'Reports'));
   ok(reps.every((d, i) => fs.existsSync(d) && fs.readdirSync(d).some(n => n.startsWith(plan1[i].roll + '_') && n.endsWith('.html'))
      && fs.readdirSync(d).some(n => n.endsWith('.csv')) && fs.readdirSync(d).some(n => n.startsWith(plan1[i].roll + '_') && n.endsWith('.pdf'))), 'a roll report (HTML, CSV, PDF) in each day\'s Reports');
@@ -251,7 +251,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
      'the roll report says which date it holds and where the others are');
   const day3 = fs.readFileSync(path.join(reps[1], '20261201_Day03_report.html'), 'utf8');
   ok(/<b>S003<\/b>/.test(day3) && !/<b>S002<\/b>|<b>S004<\/b>/.test(day3), 'the Day report of 1 Dec lists S003 only');
-  ok(!/PARTIAL/.test(day3) && day3.includes('S003 holds one recording date of a sound card. The card\'s other dates go to S002 (Sunday 29 November 2026) and S004 (Saturday 5 December 2026) of the same offload. Format the card only when every roll of this offload is verified.'), 'and does not call it PARTIAL: it says where the other dates go and when to format (review 8, G5)');
+  ok(!/PARTIAL/.test(day3) && day3.includes('S003 holds one recording date of a sound card. The card\'s other dates go to S002 (Sunday 29 November 2026) and S004 (Saturday 5 December 2026) of the same offload. Format the card only when every roll of this offload is verified and none of them has damaged files.'), 'and does not call it PARTIAL: it says where the other dates go and when to format (review 8, G5)');
   const hist = LH.readEntries(userData).slice(histBefore);
   ok(hist.length === 3 && hist.map(e => e.rec.offload.roll + ' ' + e.rec.offload.dayFolder).join(', ') === 'S002 20261129_Day02, S003 20261201_Day03, S004 20261205_Day04',
      'a history line per roll (' + hist.map(e => e.rec.offload.roll).join(', ') + ')');
@@ -293,7 +293,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     // G5: the Day report of S001 is written when S001 ends. S002 was stopped and S003 never started, so it must not say they exist.
     const dayF = run2.outcome[0].find(r => r.relFolder).relFolder.split('/')[0];
     const dayRep = fs.readFileSync(path.join(rootMain, P2, dayF, 'Reports', dayF + '_report.html'), 'utf8');
-    ok(!/PARTIAL/.test(dayRep) && dayRep.includes('S001 holds one recording date of a sound card. The card\'s other dates go to S002 (Tuesday 1 December 2026) and S003 (Saturday 5 December 2026) of the same offload. Format the card only when every roll of this offload is verified.'), 'the Day report of S001, with S002 stopped and S003 not started: the dates go to them, and when to format; no PARTIAL');
+    ok(!/PARTIAL/.test(dayRep) && dayRep.includes('S001 holds one recording date of a sound card. The card\'s other dates go to S002 (Tuesday 1 December 2026) and S003 (Saturday 5 December 2026) of the same offload. Format the card only when every roll of this offload is verified and none of them has damaged files.'), 'the Day report of S001, with S002 stopped and S003 not started: the dates go to them, and when to format; no PARTIAL');
     ok(!/are in S00|stayed on the card/.test(dayRep), 'it does not say the other dates are in rolls that never ran');
   }
   const s3 = rollDir(rootMain, P2, '20261205_Day03', 'S003');
@@ -565,6 +565,56 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     await gives('taken out during the eject', Object.assign({}, refuses, reads(tx1), { mounted: async () => ++left % 2 === 1 }), print1, 1, { ejected: false, ejectError: null });
     const notCard = await F.ejectCard({ path: tx1, print: print1 }, deps(run2.runDests));
     ok(!notCard.ejected && /^Not a card: /.test(notCard.ejectError), 'a path that is no volume is never ejected');
+  }
+
+  // Damaged files on the card (docs/plans/damage-check.md): the number is kept per roll, and
+  // the notification and the eject look at all rolls. The answer of the check is made here.
+  console.log('\ndamaged files on a sound card with several dates');
+  {
+    prefs = await call('offload-prefs-save', { verifyLevel: 'verify' });
+    const P = 'SOUND_DAMAGE', su = await setupFor(makeCard('snd-damage'), P), run = await offload(su);
+    await run.go(0);
+    const names = run.rolls.map(x => x.roll).join();
+    ok(names === 'S001,S002,S003', 'three rolls: ' + names);
+    const check = (o) => Object.assign({ files: 2, checked: 2, whole: { WAV: 2 }, start: {}, noend: {}, unknown: {}, unknownFiles: [], damaged: [], known: [], sameContent: [], readAgain: [], models: [], left: 0, skipped: false, failed: false }, o);
+    const bad = (...ps) => check({ damaged: ps.map(p => ({ path: p, kind: 'WAV', what: 'open', card: 'same', copy: 'Main' })) });
+    const old = (...ps) => check({ known: ps.map(p => ({ path: p, kind: 'WAV', what: 'empty', roll: 'S009', dayFolder: '20261101_Day01' })) });
+    let nr = 0;
+    // damage and over: one per roll. A roll whose over is null is not finished at all.
+    const whole = async (damage, over, end, mode) => {
+      const runId = 'hurt' + (nr++) + Date.now().toString(36), fins = [];
+      for (let i = 0; i < 3; i++) {
+        if (over && over[i] === null) continue;
+        fins.push(await F.finishRoll(copy(Object.assign({ results: run.outcome[i], summary: { kind: 'verified', title: 'Verified', lead: '' }, project: P, roll: run.rolls[i].roll, media: 'sound',
+          dayNo: run.rolls[i].dayNo, shootDate: run.rolls[i].day, camera: 'Zoom F6', operator: 'Jo', role: 'Sound', verifyLabel: 'Verify copies', partialDays: [run.rolls[i].day], split: run.rolls[i].payload.options.offload.split,
+          runId, startedAt: Date.now() - 1000, endedAt: Date.now(), source: { path: '/Volumes/SNDHURT', name: 'x' }, eject: false }, (over && over[i]) || {})), deps(run.runDests, { mode: mode || 'pro', damage: damage[i] })));
+      }
+      const n = ejects.length;
+      const fin = await F.finishRun(copy(Object.assign({ runId, project: P, source: { path: '/Volumes/SNDHURT', print: 'same' }, rolls: run.rolls.map(x => ({ roll: x.roll, dayNo: x.dayNo, shootDate: x.day })), eject: true }, end || {})), deps(run.runDests));
+      return { fins, fin, note: notes[notes.length - 1], ejected: ejects.length > n };
+    };
+    const is = (r, title, body, eject, what) => ok(r.note.title === title && r.note.body === body && !r.ejected && r.fin.ejectError === eject, what + ': ' + r.note.title + ' / ' + r.note.body + ' / ' + r.fin.ejectError);
+    const A = '261201/261201-T001/261201-T001.WAV', B = '261205/261205-T001/261205-T001.WAV';
+    let r = await whole([check({}), bad(A, 'B.WAV'), check({})]);
+    is(r, 'S001 to S003: 2 files damaged', 'Do not format this card. Damaged files in S002. SOUND_DAMAGE.', '2 files are damaged; the card stays in.', 'every roll copied');
+    ok(r.fin.verified === true && r.fins.every(f => f.verified === true), 'the copies of every roll are verified: that is about the copies alone');
+    const page = fs.readFileSync(r.fins[1].reports.rollHtml, 'utf8');
+    ok(page.includes('Format the card only when every roll of this offload is verified and none of them has damaged files.') && page.includes('recording not finished. The recorder may repair it.') && /class="verdict warn">2 files damaged</.test(page), 'the roll report of S002: its title, the sentence for several dates, and the recorder may repair it');
+    ok(/class="verdict ok">Verified</.test(fs.readFileSync(r.fins[0].reports.rollHtml, 'utf8')), 'that of S001 is verified');
+    r = await whole([bad(A), null, null], [null, null, null].map(() => ({ summary: { kind: 'damaged', title: '1 file damaged', lead: '' } })), { leftOnCard: ['2026-12-20'] });
+    is(r, 'S001 to S003: 1 file damaged', 'Do not format this card. Damaged files in S001. SOUND_DAMAGE. PARTIAL.', '1 file is damaged; the card stays in.', 'one file, dates left on the card, a panel that says damaged, no answer for two rolls');
+    r = await whole([bad(A), bad(B), null], null, null, 'normal');
+    is(r, 'S001 to S003: 2 files damaged', 'Do not format this card. Damaged files in S001, S002. SOUND_DAMAGE.', '2 files are damaged; the card stays in.', 'two rolls, copies not read back');
+    ok(r.fin.verified === false, 'and not verified');
+    r = await whole([null, old(A), old(B)]);
+    is(r, 'S001 to S003: 2 files damaged', 'Do not format this card. 2 files offloaded earlier are damaged and may still be recovered from it. SOUND_DAMAGE.', '2 files are damaged; the card stays in.', 'only files of an earlier offload');
+    r = await whole([bad(A), old(B), null]);
+    is(r, 'S001 to S003: 2 files damaged', 'Do not format this card. Damaged files in S001, S002. SOUND_DAMAGE.', '2 files are damaged; the card stays in.', 'both kinds: all are counted, and every roll that has some is named');
+    const FAILED = { summary: { kind: 'failed', title: 'Failed', lead: '' }, results: run.outcome[1].map(x => Object.assign({}, x, { success: false, errors: 1 })) };
+    r = await whole([bad(A), null, null], [{}, FAILED, null]);
+    is(r, '1 of 3 rolls verified', 'SOUND_DAMAGE. S001 1 file damaged, S002 failed, S003 not started. Do not format this card.', 'Not every roll was verified; the card stays in.', 'one failed and one not started: the words of today');
+    r = await whole([null, { off: true, known: [] }, check({ skipped: true, left: 1 })]);
+    ok(r.note.title === '3 rolls on 3 recording dates, verified' && r.ejected && r.fin.ejected, 'nothing found, switched off or skipped: verified and ejected as before');
   }
 
   // J5: main's verdict is set where it is made; a step of the reports that throws later does not change it.

@@ -27,13 +27,13 @@ function volIconSymbol(v) {
 
 function getVolIcon(v, isSrc, isDst) {
   const sym = volIconSymbol(v);
-  const color = isSrc ? 'var(--red)' : isDst ? 'var(--green)' : 'var(--text3)';
+  const color = (isSrc || isDst) ? 'var(--text)' : 'var(--text2)';
   return `<svg style="width:48px;height:48px;color:${color}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#${sym}"/></svg>`;
 }
 
 function getZoneIcon(zone) {
   if (zone === 'src') {
-    return `<svg style="width:20px;height:20px;color:var(--red)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-sdcard"/></svg>`;
+    return `<svg style="width:20px;height:20px;color:var(--text)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-sdcard"/></svg>`;
   }
-  return `<svg style="width:20px;height:20px;color:var(--green)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>`;
+  return `<svg style="width:20px;height:20px;color:var(--text)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>`;
 }

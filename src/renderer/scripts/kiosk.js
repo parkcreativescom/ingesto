@@ -154,7 +154,7 @@ async function kioskBrowse(){
   kioskUpdateStart();
 }
 // The kiosk says where the camera model came from the way the standard window
-// does: a green (A) when it was read off the card, a grey (M) once typed over.
+// does: an (A) when it was read off the card, an (M) once typed over.
 function kioskCamMark(k){
   const el = document.getElementById('k-cam-auto'); if(!el) return;
   el.innerHTML = k === 'A' ? MARK_A : k === 'M' ? MARK_M : '';
@@ -232,8 +232,8 @@ function kioskProgress(d){
     else      f = d.phase==='verify' ? (hasV?0.5+d.progress*0.5:1) : (hasV?d.progress*0.5:d.progress);
   }
   const phase = d.phase==='verify' ? (d.pass==='source'?'Card re-read…':'Verifying…') : 'Copying…';
-  const phaseCol = d.phase==='verify' ? (d.pass==='source'?'var(--pro)':'var(--blue)') : 'var(--green)';
-  { const kp=document.getElementById('krun-phase'); kp.textContent=phase; kp.style.color=phaseCol; }
+  const phaseCol = d.phase==='verify' ? (d.pass==='source'?TF_COL.source:TF_COL.verify) : TF_COL.copy;
+  document.getElementById('krun-phase').textContent=phase;
   const RING_C = 502.65; // 2 * PI * r(80)
   const ring=document.getElementById('krun-ring');
   ring.style.strokeDashoffset = (RING_C * (1 - f)).toFixed(1);
@@ -296,7 +296,7 @@ function kioskAfterIngest(R){
     // One of the three answers, not a paraphrase: "keep it and start again"
     // is one reading away from "carry on".
     kioskShowResult('stop','Stopped',
-      'Nothing was deleted, and this card is not complete on any drive.', K_KEEP);
+      'Nothing was deleted, and this card is not complete on any drive.', K_KEEP, 'stopped');
     return;
   }
   if(unstable>0){
@@ -330,7 +330,7 @@ function kioskAfterIngest(R){
           : filtered
           ? 'The file filter excluded every file on this card.'
           : 'This card is empty, or you picked a folder inside it.',
-        'Check what you loaded, then start again.');
+        'Check what you loaded, then start again.', 'none');
       return;
     }
     const bad = R.filter(r=>(r.failedFiles&&r.failedFiles.length)||r.errors);
@@ -367,16 +367,16 @@ function kioskAfterIngest(R){
   // "Verified. You can remove your card." exactly as for a real cold check
   // would use the word where it is worth the most, and means the least.
   const cached = R.some(r=>r.doubleReadCached || r.coldVerify===false);
-  // Same colour as the main window: a copy that went fine is green
-  // whatever the mode; the words say what was and was not checked, and the
-  // card is still to be kept.
+  // The last argument is the look, as in the main window: a copy that nothing
+  // read back is yellow, and so is one whose check may have come from memory.
+  // The card is still to be kept.
   if(modes.has(MODE.FAST)){
-    kioskShowResult('ok','Copied','Not verified. Sizes and contents were not checked.', K_KEEP);
+    kioskShowResult('ok','Copied','Not verified. Sizes and contents were not checked.', K_KEEP, 'copied');
   } else if(modes.has(MODE.SIZE_CHECK)){
-    kioskShowResult('ok','Copied','Sizes match. Contents were not checked.', K_KEEP);
+    kioskShowResult('ok','Copied','Sizes match. Contents were not checked.', K_KEEP, 'copied');
   } else if(cached){
     kioskShowResult('ok','Copied & checked',
-      'The check may have read from memory, not from the drive.', K_KEEP);
+      'The check may have read from memory, not from the drive.', K_KEEP, 'partial');
   } else if(skipped>0){
     // One card at a time in the kiosk, but be explicit anyway: taking min for
     // one number and max for the other would describe neither card.
@@ -396,9 +396,11 @@ function kioskShort(msg){
 }
 // `answer` is the line that decides what happens to the card. It is always
 // last, always bold, and it is the only line some people read.
-function kioskShowResult(kind,title,sub,answer){
+// `look` is the band (data-kind) when it is not the usual one of `kind`.
+function kioskShowResult(kind,title,sub,answer,look){
   const card=document.getElementById('kr-card');
   card.className='kr-card '+(kind==='ok'?'ok':kind==='warn'?'warn':kind==='stop'?'stop':'fail');
+  card.dataset.kind = look || {ok:'verified',warn:'partial',stop:'none'}[kind] || 'failed';
   const ICO_CHECK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.801 10A10 10 0 1 1 17 3.335"/><path d="m9 11 3 3L22 4"/></svg>';
   const ICO_X='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>';
   const ICO_W='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';

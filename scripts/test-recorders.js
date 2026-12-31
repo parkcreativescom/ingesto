@@ -219,6 +219,12 @@ console.log('\nthe header reader by itself');
 console.log('\nsound and nothing else, last');
 {
   ok(label('not-photo') === null && label('not-video') === null, 'one picture, or one video, among the sound: not a recorder');
+  const w64 = H.fresh('w64');
+  W.writeWav(path.join(w64, 'T001.WAV'), {});
+  for (const n of ['T002.W64', 'T003.RF64']) fs.writeFileSync(path.join(w64, n), 'x');
+  ok(label2(w64) === 'Audio recorder', 'a WAV beside a W64 and an RF64: those are sound, still a recorder');
+  fs.writeFileSync(path.join(w64, 'IMG_0001.PEF'), 'x');
+  ok(label2(w64) === null, 'with a RAW photo of any make beside them: not a recorder');
   ok(label('not-no-sound') === null, 'no sound at all: not a recorder');
   ok(label('not-hidden-only') === null, 'hidden files and folders do not count: a card of them is not a recorder');
   ok(label('hidden-picture') === 'Audio recorder', 'a hidden picture, a hidden file and a system folder with a picture do not stop it');

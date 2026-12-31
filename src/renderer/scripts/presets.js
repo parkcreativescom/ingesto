@@ -64,8 +64,8 @@ function renderPresets(){
   });
 }
 
-// Where a value came from, said in one glyph beside its label: a green (A)
-// when ingesto read it off the card, a grey (M) when a human typed it. The
+// Where a value came from, said in one glyph beside its label: an (A)
+// when ingesto read it off the card, a paler (M) when a human typed it. The
 // camera model is the only field that is ever detected today, so it is the
 // only one that carries a mark; the day another field is detected, it gets one
 // the same way.
@@ -79,12 +79,12 @@ function srcMark(src, field){
   if(has && !src._camDetected) return MARK_M;
   return has ? MARK_A : '';
 }
-const MARK_A = '<svg class="sif-mk" width="12" height="12" viewBox="0 0 24 24" role="img" aria-label="detected on the card">'
-  + '<title>detected on the card</title><circle cx="12" cy="12" r="10" fill="none" stroke="#35c98b" stroke-width="2"/>'
-  + '<text x="12" y="12" text-anchor="middle" dominant-baseline="central" fill="#35c98b" font-size="13" font-weight="700">A</text></svg>';
-const MARK_M = '<svg class="sif-mk" width="12" height="12" viewBox="0 0 24 24" role="img" aria-label="typed by hand">'
-  + '<title>typed by hand</title><circle cx="12" cy="12" r="10" fill="none" stroke="#8b909b" stroke-width="2"/>'
-  + '<text x="12" y="12" text-anchor="middle" dominant-baseline="central" fill="#8b909b" font-size="12" font-weight="700">M</text></svg>';
+const MARK_A = '<svg class="sif-mk" width="16" height="16" viewBox="0 0 24 24" role="img" aria-label="detected on the card">'
+  + '<title>detected on the card</title><circle cx="12" cy="12" r="11" fill="none" stroke="var(--text)" stroke-width="2"/>'
+  + '<text x="12" y="12" text-anchor="middle" dominant-baseline="central" fill="var(--text)" font-size="16.5" font-weight="700">A</text></svg>';
+const MARK_M = '<svg class="sif-mk" width="16" height="16" viewBox="0 0 24 24" role="img" aria-label="typed by hand">'
+  + '<title>typed by hand</title><circle cx="12" cy="12" r="11" fill="none" stroke="var(--text2)" stroke-width="2"/>'
+  + '<text x="12" y="12" text-anchor="middle" dominant-baseline="central" fill="var(--text2)" font-size="16.5" font-weight="700">M</text></svg>';
 // Typing in a detected field makes it a typed field. Recorded on the source so
 // it survives a redraw, and NOT re-rendered here: rebuilding the list on every
 // keystroke would take the caret out of the field being typed in.

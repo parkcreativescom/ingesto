@@ -19,6 +19,22 @@ macOS · Windows · Linux.
 
 ---
 
+## What this fork adds
+
+- **A menu bar panel** (macOS): insert a card, pick the project, and the card is
+  copied to the project folder on the main drive and, when one is set, on the
+  backup. The full window described below is still there.
+- **A damage check** on offloads from the panel: it looks in the copies for
+  photos, clips and sound files that are empty, cut short or never finished, and
+  the result says so. Missing pieces inside a file are not found.
+- **MD5 beside xxHash64** on offloads from the panel, in the ASC MHL and the CSV
+  report, at the two levels that read the copies back. In the ASC MHL the MD5
+  stands as "original", because only the xxHash64 is compared.
+- **Appearance**: light, dark or as the system, for both windows. The pictures in
+  this README and the manual in `docs/manual` still show ingesto's own look.
+
+---
+
 ## See it work — 60 seconds
 
 [![ingesto — 60-second overview](https://img.youtube.com/vi/_rSURz65jlo/maxresdefault.jpg)](https://youtu.be/_rSURz65jlo)
@@ -167,7 +183,7 @@ Three columns: what you copy, what is happening, where it goes.
   a new card starts from the last values entered, until you change them. Notes
   describe one card and are cleared after each ingest. The **broom** beside the
   title clears all four fields in one click.
-- A small green **(A)** beside a label means ingesto read the value off the
+- A small **(A)** beside a label means ingesto read the value off the
   card; a grey **(M)** means it was typed, on this card or carried over from
   the previous one.
 - Under the name of a loaded card: its **total size**, its **clips** and its
@@ -214,7 +230,7 @@ Three columns: what you copy, what is happening, where it goes.
 **Destinations** (right)
 
 - Each destination lists **the folders it will create**, one per card of the
-  batch: the drive in grey, the new folder in green.
+  batch: the drive, then the new folder on it.
 - **Folder structure**: build the name from the **Insert** menu, grouped into
   the card, the date, text typed by you (**Insert > Custom text…** adds a fixed text
   such as `DAY1`), and separators. Drag the tokens to
@@ -272,8 +288,9 @@ While a copy runs, the centre column shows the queue:
   nested line per destination carrying its own percentage and its own
   throughput. A drive falling behind the others is visible instead of being
   averaged away.
-- a **bar that says which phase** by its colour — green copying, blue verifying,
-  violet during the card re-read, red on error.
+- a **bar that says which phase** by its colour: blue copying, grey verifying,
+  black during the card re-read (sand in the dark look). Green, yellow and red
+  are kept for how it ended: verified, copied but not verified, error.
 - live figures under the header: current file, files and data remaining, speed
   with its throughput graph, time remaining (estimated per phase), errors.
 
@@ -345,7 +362,7 @@ A locked, full-screen view for a shared ingest station: one card, big type, a
 ring that follows the whole queue, and an automatic eject when the ingest is
 complete — the screen says *Verified* only after a SECURE or PRO run, and *do
 not erase it yet* after a FAST or SIZE CHECK one. The camera model detected on
-the card carries the same green **(A)** as in the standard window. Leaving
+the card carries the same **(A)** as in the standard window. Leaving
 kiosk mode requires a PIN, which is never written to disk.
 
 ### Verifying a folder later

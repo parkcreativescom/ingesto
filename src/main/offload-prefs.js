@@ -32,6 +32,8 @@ const DEFAULTS = Object.freeze({
   backupRoot: '',
   autoOpen: true,
   verifyLevel: 'reread',
+  alsoMd5: true,          // an MD5 beside xxHash64, at the levels that read every copy back
+  damageCheck: true,      // look for files that are already damaged on the card (media-check.js)
   ejectAfterVerified: false,
   rolloverHour: 4,
   operator: '',
@@ -40,7 +42,10 @@ const DEFAULTS = Object.freeze({
   soundTemplate: SOUND_TEMPLATE,
   autoStart: false,
   lastProject: '',
+  appearance: 'system',   // light or dark: only appearance.js changes it
 });
+
+const APPEARANCES = ['system', 'light', 'dark'];
 
 const FILE = 'offload-prefs.json';
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max || 1000) : null);
@@ -53,12 +58,13 @@ function clean(raw, base) {
     const v = str(r[k], 4096);
     if (v !== null && (v === '' || path.isAbsolute(v))) out[k] = v;
   }
-  for (const k of ['autoOpen', 'ejectAfterVerified', 'autoStart']) if (typeof r[k] === 'boolean') out[k] = r[k];
+  for (const k of ['autoOpen', 'alsoMd5', 'damageCheck', 'ejectAfterVerified', 'autoStart']) if (typeof r[k] === 'boolean') out[k] = r[k];
   if (typeof r.verifyLevel === 'string' && VERIFY_LEVELS[r.verifyLevel]) out.verifyLevel = r.verifyLevel;
   const h = Number(r.rolloverHour);
   if (Number.isInteger(h) && h >= 0 && h <= 11) out.rolloverHour = h;
   for (const k of ['operator', 'role', 'lastProject']) { const v = str(r[k], 200); if (v !== null) out[k] = v.trim(); }
   for (const k of ['cameraTemplate', 'soundTemplate']) { const v = str(r[k], 400); if (v && v.trim()) out[k] = v.trim(); }
+  if (APPEARANCES.includes(r.appearance)) out.appearance = r.appearance;
   if (!out.role) out.role = DEFAULTS.role;
   return out;
 }
@@ -83,4 +89,4 @@ function verifyOptions(level) {
   return { mode: l.mode, proDoubleRead: l.proDoubleRead, ascMhl: l.ascMhl, label: l.label };
 }
 
-module.exports = { load, save, clean, verifyOptions, DEFAULTS, VERIFY_LEVELS, CAMERA_TEMPLATE, SOUND_TEMPLATE };
+module.exports = { load, save, clean, verifyOptions, DEFAULTS, APPEARANCES, VERIFY_LEVELS, CAMERA_TEMPLATE, SOUND_TEMPLATE };

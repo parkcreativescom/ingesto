@@ -70,7 +70,8 @@ function loadContext() {
 }
 
 // results: copy-complete; ctx: { roll, source: { path, name }, dests: [{ path, name }],
-// operator, camera, note }
+// operator, camera, note, damagedOnCard (files broken on the card itself; 0 or none:
+// the record as the full window makes it) }
 function buildRecords(results, c) {
   const ctx = loadContext();
   const run = {
@@ -81,6 +82,7 @@ function buildRecords(results, c) {
     // The number column of the report holds the roll name (A002): it is what
     // names the folder here, as the counter does in the full window.
     counters: [c.roll],
+    damagedOnCard: c.damagedOnCard || 0,
   };
   ctx.S.dests = run.dests; ctx.S.sources = run.sources;
   ctx.__args = { R: results, run };

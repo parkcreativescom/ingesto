@@ -150,7 +150,7 @@ console.log('\nthe document and the window never contradict each other');
 {
   const wctx = vm.createContext({ ...require('../src/shared/modes'),
     console,
-    document: { getElementById: () => ({ className:'', style:{}, innerHTML:'', textContent:'',
+    document: { getElementById: () => ({ className:'', style:{}, dataset:{}, innerHTML:'', textContent:'',
       querySelector:()=>null, querySelectorAll:()=>[],
       classList:{ add(){}, remove(){}, toggle(){}, contains:()=>false } }) },
     S: {}, window: { ingesto: { platform:'darwin', isRemovable: async()=>false,

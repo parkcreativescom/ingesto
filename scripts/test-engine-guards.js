@@ -89,10 +89,10 @@ const SMALL = { 'CLIP/A.MOV': 3000, 'CLIP/B.MOV': 2000 };
   // ── 3. A failure that used to be silent ───────────────────────────────────
   console.log('\na card that refuses the journal says so');
   {
-    // The journal is written through a temporary file: a folder in its place
-    // makes the write fail the way a write-protected card does.
+    // The journal is written through a temporary file: a file with a second
+    // name in its place is not written to, as on a write-protected card.
     const c = H.card(H.fresh('c-journal'), SMALL), d = H.fresh('d-journal');
-    fs.mkdirSync(path.join(c, '.ingesto.json.tmp'));
+    fs.writeFileSync(path.join(c, 'mine.txt'), 'x'); fs.linkSync(path.join(c, 'mine.txt'), path.join(c, '.ingesto.json.tmp'));
     const r = (await ingest([src(c, 'A001')], [d], { writeSentinel: true }))[0];
     ok(r.success === true, 'the ingest itself succeeds (the footage is on the drive)');
     ok((r.notes || []).some(n => n.code === 'CV-8'), 'and the window gets the remark: this ingest was not recorded on the card');

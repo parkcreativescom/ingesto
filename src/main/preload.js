@@ -124,6 +124,7 @@ Object.assign(ingestoAPI, {
   popoverHide:          ()              => ipcRenderer.send('popover-hide'),
   openFullWindow:       ()              => ipcRenderer.invoke('open-full-window'),
   ingestRunning:        ()              => ipcRenderer.invoke('ingest-running'),
+  skipDamageCheck:      ()              => ipcRenderer.invoke('skip-damage-check'),
   onPopoverShown:       (cb)            => subscribe('popover-shown', (_, d) => cb(d)),
   onIngestBusy:         (cb)            => subscribe('ingest-busy', (_, on) => cb(on)),
   cardsCurrent:         ()              => ipcRenderer.invoke('cards-current'),
@@ -169,6 +170,13 @@ Object.assign(ingestoAPI, {
   pickedCard:           (p)             => ipcRenderer.invoke('picked-card', p),
   getLoginItem:         ()              => ipcRenderer.invoke('offload-login-item'),
   setLoginItem:         (on)            => ipcRenderer.invoke('offload-login-item', !!on),
+});
+
+// Offload: light or dark, for both windows (appearance.js).
+Object.assign(ingestoAPI, {
+  appearance:           ()              => ipcRenderer.invoke('appearance-get'),
+  setAppearance:        (v)             => ipcRenderer.invoke('appearance-set', v),
+  onAppearance:         (cb)            => subscribe('appearance-changed', (_, v) => cb(v)),
 });
 
 // main.js always creates the window with contextIsolation: true, so the API

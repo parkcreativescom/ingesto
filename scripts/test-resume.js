@@ -394,6 +394,42 @@ const refusal = (R, code) => R.length > 0 && R.every(r => r.refused === true && 
        'an ordinary ingest says nothing of the kind');
   }
 
+  console.log('\nthe MD5 of a resumed roll (Offload)');
+  {
+    // Every file of the manifest against the card itself.
+    const md5s = (dir) => { const d = path.join(dir, 'ascmhl'), n = fs.readdirSync(d).find(f => f.endsWith('.mhl')), out = {};
+      for (const m of fs.readFileSync(path.join(d, n), 'utf8').matchAll(/<path[^>]*>([^<]*)<\/path>\s*(?:<md5 action="original"[^>]*>([0-9a-f]{32})<)?/g)) out[m[1].normalize('NFC')] = m[2] || null;
+      return out; };
+    const real = (card, rel) => require('crypto').createHash('md5').update(fs.readFileSync(path.join(card, rel))).digest('hex');
+    const right = (dir, card, rels) => { const l = md5s(dir); return Object.keys(l).length === rels.length && rels.every(r => l[r.normalize('NFC')] === real(card, r)); };
+    const O = { ascMhl: true, extraHash: 'md5' };
+    const s = setup('md5');
+    const R1 = await startAndStopAt(s.card, [s.d1, s.d2], 'DCIM/100/CLIP0004.MP4', O);
+    const R2 = await start(s.card, [s.d1, s.d2], O, { resume: { relFolder: R1[0].relFolder } });
+    ok(R2.every(r => r.success === true && r.resumedFiles > 0 && right(r.destPath, s.card, Object.keys(CARD))), 'every file has its MD5, the ones that were already there too');
+
+    // One drive holds the clip, the other must get it and fails in the middle
+    // of it: the card is read again for the first one. The MD5 is of that read.
+    const long = { 'A.MOV': 1024 * 1024, 'B.MOV': 60 * 1024 * 1024 + 5, 'C.MOV': 1024 * 1024 };
+    const t = { card: H.card(H.fresh('md5b-card'), long), d1: H.fresh('md5b-d1'), d2: H.fresh('md5b-d2') };
+    const S1 = await startAndStopAt(t.card, [t.d1, t.d2], 'C.MOV', O);
+    fs.unlinkSync(path.join(S1[1].destPath, 'B.MOV'));
+    const make = nocache.createWriteStream; let broke = 0, reads = 0;
+    const open = fs.createReadStream;
+    nocache.createWriteStream = function (p) { const w = make.apply(this, arguments);
+      if (p.startsWith(S1[1].destPath) && /B\.MOV/.test(p)) { const wr = w.write; let n = 0;
+        w.write = function () { if (++n === 3) { broke++; w.destroy(new Error('drive gone')); return false; } return wr.apply(this, arguments); }; }
+      return w; };
+    fs.createReadStream = function (p) { if (p === path.join(t.card, 'B.MOV')) reads++; return open.apply(this, arguments); };
+    let S2;
+    try { S2 = await start(t.card, [t.d1, t.d2], O, { resume: { relFolder: S1[0].relFolder } }); }
+    finally { nocache.createWriteStream = make; fs.createReadStream = open; }
+    ok(broke === 1 && reads === 2, 'the second drive broke off in the clip and the card was read again (' + reads + ' reads)');
+    ok(S2[0].success === true && right(S2[0].destPath, t.card, Object.keys(long)), 'the copy already there has the MD5 of the whole clip');
+    ok(S2[1].failedFiles.join() === 'B.MOV' && right(S2[1].destPath, t.card, ['A.MOV', 'C.MOV']), 'the one that failed has no entry and no MD5');
+    ok(!S2.some(r => r.errorList.some(e => e.file === '(MD5)')), 'and no MD5 is reported missing');
+  }
+
   console.log('\ningesto killed in the middle of a file, started again at once');
   {
     // A real process, really killed: what a crash, a forced quit or a power
@@ -421,8 +457,12 @@ const refusal = (R, code) => R.length > 0 && R.every(r => r.refused === true && 
     const P = await call('resume-probe', { source: { name: 'A001', path: k.card, counter: '001' }, destinations: dests([k.d1]), options: opts({}), relFolder: '001_A001' });
     ok(P.ok === true, 'started again at once: the stopped ingest can be resumed (' + JSON.stringify(P) + ')');
     const R = await start(k.card, [k.d1], {}, { resume: { relFolder: '001_A001' } });
-    ok(R[0].success === true && R[0].resumed === true && !fs.existsSync(part) && !fs.existsSync(path.join(folder, MARK)) && same(media(folder), media(k.card)),
-       'and the resume ends with the card whole and checked, nothing left behind');
+    const there = media(folder), card = media(k.card);
+    const whole = R[0].success === true && R[0].resumed === true && !fs.existsSync(part) && !fs.existsSync(path.join(folder, MARK)) && same(there, card);
+    ok(whole, 'and the resume ends with the card whole and checked, nothing left behind' + (whole ? '' : ': ' + JSON.stringify({
+      success: R[0].success, resumed: R[0].resumed, refused: R[0].refused, refusalCode: R[0].refusalCode, refusalData: R[0].refusalData, errorList: R[0].errorList,
+      partLeft: fs.existsSync(part), markerLeft: fs.existsSync(path.join(folder, MARK)),
+      differ: [...new Set(Object.keys(card).concat(Object.keys(there)))].filter(f => !same(there[f], card[f])), sameOrder: same(Object.keys(there), Object.keys(card)) })));
   }
 
   H.cleanup();

@@ -6,6 +6,8 @@
 // the mode verifies, then one more read of the card when it is re-read.
 // The engine reports each phase on its own scale (copy: card bytes; verify:
 // every read-back plus the re-read), so the two are put end to end here.
+// The damage check comes after all of that and has a figure of its own: files
+// ("check"), or the bytes read from the card once more ("check-card").
 (function (root) {
 'use strict';
 
@@ -26,6 +28,11 @@ function overallProgress(prog, plan, state) {
     const total = queueBytes(card, plan);
     const done = Math.min(card, d.copiedBytes || 0);
     return { done, total, fraction: total > 0 ? Math.min(1, done / total) : 0 };
+  }
+  if (d.phase === 'check' || d.phase === 'check-card') {
+    const card = d.phase === 'check-card';
+    const total = Math.max(0, (card ? d.totalBytes : d.totalFiles) || 0), done = Math.min(total, (card ? d.bytes : d.copiedFiles) || 0);
+    return { done, total, fraction: total > 0 ? done / total : 0 };
   }
   // Verify: the engine's totalBytes here is every read of this phase.
   const card = st.cardBytes || 0;

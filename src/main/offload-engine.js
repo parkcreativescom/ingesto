@@ -136,7 +136,7 @@ function partialNote(run) {
   if (split) {
     const sp = splitOf(run);
     return { code: 'OF-1', text: 'PARTIAL: ' + split.charAt(0).toUpperCase() + split.slice(1) + '.',
-      detail: sp.left.length ? 'Do not format the card from this result.' : 'Format the card only when every roll of this offload is verified.' };
+      detail: sp.left.length ? 'Do not format the card from this result.' : 'Format the card only when every roll of this offload is verified and none of them has damaged files.' };
   }
   return { code: 'OF-1',
     text: `PARTIAL: ${n} media file${n > 1 ? 's' : ''} left on the card by date selection.`,

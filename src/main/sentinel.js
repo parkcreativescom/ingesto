@@ -45,8 +45,9 @@ const { RESUME_FILE } = require('./copy-io');
 
 const SENTINEL_NAME = '.ingesto.json';
 // ingesto's own bookkeeping at the ROOT of a card, never footage: it is not
-// copied, not counted, and not listed as a new file. One rule for the copy
-// (engine.js, the scan of the card) and for the card's log (listAllFiles):
+// copied, not counted, and not listed as a new file. One list of names for the
+// copy (engine.js, the scan of the card, which passes over ordinary files only)
+// and for the card's log (listAllFiles):
 //   - the tracking log and what derives from it (.unreadable backup, the
 //     .tmp of an interrupted write);
 //   - the write-protect probe (.ingesto_wtest_<ms>), unlinked right after it
@@ -57,6 +58,10 @@ function isCardBookkeeping(name) {
   return name === SENTINEL_NAME || name.startsWith(SENTINEL_NAME + '.')
       || name.startsWith('.ingesto_wtest_') || name === RESUME_FILE;
 }
+// Offload: the same names as a disk that ignores capitals compares them: other
+// capitals, the long s and the st ligature are the same letters to it. (The
+// dotless i counts as an i here too, though the disk keeps it apart.)
+function isCardNameFolded(name) { return isCardBookkeeping(name.toUpperCase().toLowerCase()); }
 
 // ──────────────────────────────────────────────────────────────────────────
 // Write-protect detection, WITHOUT writing anything.
@@ -345,6 +350,13 @@ async function appendIngest(root, destination, filesIngested, ingestoVersion, me
   if (!isWritable(root)) {
     return { ok: false, reason: 'write-protected' };
   }
+  // Offload: the log is written through its .tmp name. Only a free name or an
+  // ordinary file with no second name is written to; with anything else there,
+  // nothing on the card is changed.
+  try {
+    const st = fs.lstatSync(path.join(root, SENTINEL_NAME + '.tmp'));
+    if (!st.isFile() || st.nlink !== 1) return { ok: false, reason: `${SENTINEL_NAME}.tmp on the card is not an ordinary file of its own` };
+  } catch (e) { if (e.code !== 'ENOENT') return { ok: false, reason: e.message }; }
   // destination may be a single path (legacy) or an array of destination paths.
   // 'destination' (singular, first path) is kept so older readers still work;
   // 'destinations' lists every destination that succeeded.
@@ -384,8 +396,8 @@ async function appendIngest(root, destination, filesIngested, ingestoVersion, me
     //
     // A write that fails leaves its .tmp where it is rather than deleting it:
     // nothing is ever deleted on a card. The next journal write overwrites
-    // that same file, and the scanner already skips every .ingesto.json.*
-    // sibling, so it is never mistaken for footage.
+    // that same file, and the scanner already skips every ordinary file named
+    // .ingesto.json.*, so it is never mistaken for footage.
     const tmp = sentPath + '.tmp';
     fs.writeFileSync(journalOnly(root, tmp), JSON.stringify(sentinel, null, 2), 'utf8');
     fs.renameSync(journalOnly(root, tmp), journalOnly(root, sentPath));
@@ -396,4 +408,4 @@ async function appendIngest(root, destination, filesIngested, ingestoVersion, me
   }
 }
 
-module.exports = { inspectCard, appendIngest, listAllFiles, isWritable, readSentinel, sentinelIsDamaged, ingestUsable, SENTINEL_NAME, isCardBookkeeping };
+module.exports = { inspectCard, appendIngest, listAllFiles, isWritable, readSentinel, sentinelIsDamaged, ingestUsable, SENTINEL_NAME, isCardBookkeeping, isCardNameFolded };

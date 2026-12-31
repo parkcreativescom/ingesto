@@ -4,7 +4,9 @@
 # Makes a test card without a real card: an ExFAT disk image laid out like a
 # Sony camera card (PRIVATE/M4ROOT/CLIP with MP4 and XML sidecars, DCIM
 # stills), with clips on two days, one of them shot at 01:30 (the 04:00
-# rollover files it under the day before), and an empty folder.
+# rollover files it under the day before), and an empty folder. The camera
+# card holds random bytes, so the damage check calls its clips and its photo
+# damaged.
 #
 #   bash scripts/offload-test-card.sh NAME DIR [sound|sound-days|sounddevices]
 #     NAME   volume name (TESTCARD_A, A003R2VJ, ZOOM_F6 ...)

@@ -27,11 +27,16 @@ function fillDropdown(list, items, onPick) {
     const li = el('li', null, null);
     li.setAttribute('role', 'option');
     li.setAttribute('aria-selected', String(!!it.selected));
+    li.dataset.value = String(it.value);
     li.appendChild(el('span', null, it.label));
     if (it.sub) li.appendChild(el('span', 'sub', it.sub));
     li.addEventListener('click', (e) => { e.stopPropagation(); closeDropdown(); onPick(it.value); });
     list.appendChild(li);
   }
+}
+// Moves the mark to the chosen item; the rows stay the elements they are.
+function markChosen(list, items) {
+  for (const li of list.children) li.setAttribute('aria-selected', String(items.some(it => it.selected && String(it.value) === li.dataset.value)));
 }
 // Shows a list or the calendar under its button and holds the panel open.
 function openPopup(pop, btn) {
@@ -103,8 +108,13 @@ async function readProjects(su) {
   // Whatever its spelling: the two choices can hold it in capitals or not.
   const last = free && (list.find(p => p.name === P.prefs.lastProject) || list.find(p => sameFolder(p.name, P.prefs.lastProject)));
   if (last) { su.projectMode = 'existing'; su.projectName = last.name; su.projectExists = true; }
-  // The menu is open: other names, other rows. With the same names no row goes from under a press.
-  if (changed && openDD === $('su-project-list')) { fillDropdown(openDD, ...projectMenu(P.su)); openPopup(openDD, openDDBtn); }
+  // The menu is open: other names, other rows. With the same names no row goes from under a
+  // press; only the mark moves when another project was proposed. By name: the order can differ.
+  if (openDD === $('su-project-list')) {
+    const menu = projectMenu(P.su);
+    if (changed) { fillDropdown(openDD, ...menu); openPopup(openDD, openDDBtn); }
+    else markChosen(openDD, menu[0]);
+  }
   return !!last;
 }
 
@@ -128,7 +138,37 @@ function driveChanged(d) {
   }
   rereadList(su);
 }
-function rereadList(su) { readProjects(su).then((other) => { if (other && P.su === su && setupOpen()) loadProject(false); }); }
+function rereadList(su) { askDamaged(su); readProjects(su).then((other) => { if (other && P.su === su && setupOpen()) loadProject(false); }); }
+// What earlier offloads found on this card, over all listed projects: main says it with the
+// card's dates. The project drive is often plugged in after the card, so it is asked once more
+// when the project list is read again; of that answer only this is taken. The answer to
+// the question asked last counts, whenever it comes.
+async function askDamaged(su) {
+  const mine = ++su.damageAsked;
+  const days = await API.cardDays(su.card.path, su.rolloverRead).catch(() => null);
+  if (days && takeDamaged(su, days, mine) && P.su === su && P.screen === 'setup' && !P.run) renderSetup();
+}
+function takeDamaged(su, days, asked) {
+  // Another card under the same name has an announcement of its own.
+  if (asked < su.damageTaken || (su.days && su.days.print !== days.print)) return false;
+  // The card is still the same: what was said about it stays, also when the drive that knows
+  // it has gone, until it is sure that the entry has ended.
+  const now = damagedBeforeOf(days), missing = su.damagePrint === days.print ? damagedMissing(su.damagedBefore, now) : [];
+  su.damageTaken = asked; su.damagePrint = days.print; su.damagedBefore = now.concat(missing);
+  if (su.damagedBefore.length && P.su === su) stopCountdown();
+  if (missing.length) dropEnded(su, missing, asked);
+  return true;
+}
+// The drives are looked at after the answer: one that went while main read is away then too.
+// A question asked meanwhile decides for itself. With one of two choices away or silent the
+// line stays in any case: then no drive is asked, or a silent one would hold the whole app.
+async function dropEnded(su, missing, asked) {
+  if (su.damageAsked !== asked || !damageAllRead([], [], P.drive)) return;
+  const folders = damageFolders(P.prefs), there = await API.checkPaths(folders.map(p => ({ path: p }))).catch(() => null);
+  if (su.damageAsked !== asked || !damageAllRead(folders, there, P.drive)) return;
+  su.damagedBefore = damagedMissing(su.damagedBefore, missing);
+  if (P.su === su && P.screen === 'setup' && !P.run) renderSetup();
+}
 // An answer that came with a project just read: its numbers are for that folder. The list
 // is read again when it is not the folder the page knew.
 function takeDrive(su, d) {
@@ -173,9 +213,10 @@ function readWithDrives(su, back) {
   rereadList(su);
 }
 // Main's answer now, where no project is read with it (the start, a folder changed in
-// Settings). Not asked without a second choice.
+// Settings). Not asked without a second choice: then the last answer no longer counts.
 async function askDrive() {
-  if (!P.prefs || !P.prefs.projectsRoot2) return;
+  if (!P.prefs) return;
+  if (!P.prefs.projectsRoot2) { P.drive = null; return; }
   try { P.drive = await API.mainDrive(); } catch (_) {}
   if (P.screen === 'settings') renderSettings();
 }
@@ -188,6 +229,7 @@ async function askDrive() {
 async function readCard(su, first) {
   const hour = P.prefs.rolloverHour;
   su.rolloverRead = hour;
+  const asked = ++su.damageAsked;
   const [facts, days] = await Promise.all([
     // The facts once: the first reading, or when an earlier one was dropped before they came.
     first || !su.facts ? API.cardFacts(su.card.path).catch(() => null) : Promise.resolve(su.facts),
@@ -198,6 +240,7 @@ async function readCard(su, first) {
   // Date field empty, bp 2026-12-07).
   if (P.su !== su || su.rolloverRead !== hour || (P.run && P.run.setup === su)) return false;
   su.facts = facts; su.days = days; su.allDays = (days && days.days) || []; su.cardRead = true;
+  if (days) takeDamaged(su, days, asked);
   // A new project's date is suggested from the card's latest recording date,
   // unless one was picked meanwhile.
   if (!su.dateTouched && days && days.latestDay) su.newDate = days.latestDay;
@@ -400,18 +443,17 @@ bind('#su-days', 'click', onDayClick);
 bind('#su-days', 'contextmenu', onDayClick);
 function setTicked(list) { setTicks(P.su, list); edited(); }
 bind('#su-only-new', 'change', function () { setOnlyNew(P.su, this.checked); edited(); });
+// The rows of the Shooting Date menu. Any date of the card, or today: a card shot
+// before midnight and offloaded the next morning is filed under the day it was shot.
+function dateMenu(su) {
+  const opts = [...new Set(su.allDays.map(d => d.day).concat([today()]))].sort();
+  return opts.map(d => ({ label: window.OffloadShared.displayDay(d), value: d, selected: d === su.fileUnder, sub: d === today() ? 'today' : '' }));
+}
 bind('#su-date-btn', 'click', (e) => {
   e.stopPropagation();
   const su = P.su; if (numbersWait(su)) return;
   if (openDD === $('su-date-list')) { closeDropdown(); return; }
-  // Any date of the card, or today: a card shot before midnight and offloaded
-  // the next morning is filed under the day it was shot.
-  const opts = [...new Set(su.allDays.map(d => d.day).concat([today()]))].sort();
-  openDropdown($('su-date-list'), opts.map(d => ({ label: window.OffloadShared.displayDay(d), value: d, selected: d === su.fileUnder,
-    sub: d === today() ? 'today' : '' })), (v) => {
-    setDate(su, v);
-    edited();
-  });
+  openDropdown($('su-date-list'), dateMenu(su), (v) => { setDate(su, v); edited(); });
 });
 bind('.step', 'click', function () {
   const d = Number(this.dataset.d), what = this.dataset.step;
@@ -431,7 +473,7 @@ bind('#su-roll-list', 'click', (e) => {
   edited();
 });
 bind('.seg-btn', 'click', function () {
-  const su = P.su; if (!su || su.media === this.dataset.media) return;
+  const su = P.su; if (!su || !this.dataset.media || su.media === this.dataset.media) return;
   setKind(su, this.dataset.media);
   edited();
 });
@@ -597,7 +639,7 @@ async function runRollsFrom(run, from, firstPayload, resume, prior) {
   renderRunning(null);
   const res = await runRolls(run.rolls, from, {
     start: (i, payload) => {
-      run.i = i; run.state = {}; run.ended = ''; run.reporting = false; run.checking = false; run.rollStarted = Date.now();
+      run.i = i; run.state = {}; run.skipped = -1; run.ended = ''; run.reporting = false; run.checking = false; run.rollStarted = Date.now();
       // A stop question left open belongs to the roll that starts now.
       setText('rn-stop-text', stopText(run.rolls, i));
       if (P.run === run) renderRunning(null);
@@ -641,7 +683,29 @@ async function runRollsFrom(run, from, firstPayload, resume, prior) {
 
 // ── Running ─────────────────────────────────────────────────────────────────
 API.onCopyProgress((d) => { if (P.run && P.screen === 'running') renderRunning(d); });
+// Skip counts only for a press that began when the button took one (screens.js, SKIP_QUIET):
+// a mouse button, Return or Space can be held down while Cancel becomes Skip, and a held
+// Return clicks again and again. A press is over a moment after its release, since the click
+// comes with the release.
+let pressTooSoon = false;
+const skipOpen = () => !!P.run && !!P.run.checksDamage && !!P.run.skipOpen;
+const isPressKey = (e) => e.key === 'Enter' || e.key === ' ';
+bind('#rn-cancel', 'pointerdown', () => { pressTooSoon = !skipOpen(); });
+bind('#rn-cancel', 'keydown', (e) => { if (isPressKey(e) && !e.repeat) pressTooSoon = !skipOpen(); });
+const pressOver = () => setTimeout(() => { pressTooSoon = false; }, 0);
+document.addEventListener('pointerup', pressOver);
+document.addEventListener('pointercancel', pressOver);
+document.addEventListener('keyup', (e) => { if (isPressKey(e)) pressOver(); });
 bind('#rn-cancel', 'click', () => {
+  // Only the damage check is left: it ends for this roll, and nothing is asked, because the
+  // copy is complete. The next roll is checked again.
+  if (P.run && P.run.checksDamage) {
+    const run = P.run, i = run.i;
+    if (run.skipped === i || pressTooSoon || !run.skipOpen) return;
+    run.skipped = i; drawCancel(run);
+    API.skipDamageCheck().catch(() => { if (run.skipped === i) run.skipped = -1; if (P.run === run) drawCancel(run); });
+    return;
+  }
   if (P.run) setText('rn-stop-text', stopText(P.run.rolls, P.run.i, P.run.ended, P.run.stopRequested));
   // Stopped already: the question only says what happens, there is nothing to keep or stop.
   const over = !!P.run && P.run.stopRequested;
@@ -703,7 +767,7 @@ async function finishRoll(run, i, results) {
       last: i === run.rolls.length - 1 || summary.kind === 'cancelled',
       autoStarted: run.autoStarted, startedAt: multi ? run.rollStarted : run.started, endedAt: Date.now(),
       source: cardOf(su),
-      eject: !multi && !!P.prefs.ejectAfterVerified && summary.kind === 'verified',
+      eject: !multi && asksEject(summary),
     });
   } catch (e) { fin = { verified: false, errors: ['The report of ' + r.roll + ' could not be written: ' + String((e && e.message) || e)] }; }
   run.finishes[i] = fin || {};
@@ -711,6 +775,8 @@ async function finishRoll(run, i, results) {
   // What main decided about the verification overrules the panel's word.
   if (!multi) takeFinish(mine, fin);
 }
+// With damaged files too: main then keeps the card in, and says why.
+function asksEject(summary) { return !!P.prefs.ejectAfterVerified && (summary.kind === 'verified' || summary.kind === 'damaged'); }
 // The card for main's finish steps: its print too, so that only this card is ejected.
 function cardOf(su) { return { path: su.card.path, name: su.card.label || su.card.name, print: (su.days && su.days.print) || '' }; }
 // Main has answered for this result: the answer goes into what it holds already.
@@ -741,7 +807,7 @@ async function finishRun(run, res) {
     fin = await API.offloadFinishRun({
       runId: run.runId, project: su.projectName, source: cardOf(su),
       rolls: run.rolls.map(x => ({ roll: x.roll, dayNo: x.dayNo, shootDate: x.day })), leftOnCard: leftOnCard(su),
-      eject: !!P.prefs.ejectAfterVerified && summary.kind === 'verified',
+      eject: asksEject(summary),
     });
   } catch (_) { fin = null; }
   takeFinish(done, fin);
@@ -832,6 +898,8 @@ bind('#st-backup-rm', 'click', () => { P.pickRefused = ''; savePrefs({ backupRoo
 bind('#st-verify', 'change', (e) => { if (e.target && e.target.name === 'verify') savePrefs({ verifyLevel: e.target.value }); });
 bind('#st-auto-open', 'change', function () { savePrefs({ autoOpen: this.checked }); });
 bind('#st-auto-start', 'change', function () { savePrefs({ autoStart: this.checked }); });
+bind('#st-md5', 'change', function () { savePrefs({ alsoMd5: this.checked }); });
+bind('#st-damage', 'change', function () { savePrefs({ damageCheck: this.checked }); });
 bind('#st-eject', 'change', function () { savePrefs({ ejectAfterVerified: this.checked }); });
 bind('#st-login', 'change', async function () { P.loginItem = await API.setLoginItem(this.checked).catch(() => P.loginItem); renderSettings(); });
 bind('#st-operator', 'change', function () { savePrefs({ operator: this.value.trim() }); });
@@ -854,6 +922,30 @@ function bindTemplate(inputId, errId, key, resetId, def) {
 bindTemplate('#st-cam-tpl', 'st-cam-err', 'cameraTemplate', '#st-cam-reset', '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}');
 bindTemplate('#st-snd-tpl', 'st-snd-err', 'soundTemplate', '#st-snd-reset', '{shootdate}_Day{day}/Sound_Media/{roll}');
 bind('#st-full', 'click', () => API.openFullWindow());
+
+// ── Appearance: light, dark or as the Mac ───────────────────────────────────
+// Main keeps the value (appearance.js). The page sends a choice and draws what main
+// answers, and hears of a change made in the full window.
+function drawLook(v) {
+  for (const b of document.querySelectorAll('#st-look .seg-btn')) {
+    const on = b.dataset.look === v;
+    b.setAttribute('aria-checked', String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+}
+async function chooseLook(b) { const v = await API.setAppearance(b.dataset.look).catch(() => null); if (v) drawLook(v); }
+bind('#st-look .seg-btn', 'click', function () { chooseLook(this); });
+// The arrow keys move and choose, as in any group of radio buttons.
+bind('#st-look', 'keydown', (e) => {
+  const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+  const all = [...document.querySelectorAll('#st-look .seg-btn')], i = all.indexOf(e.target);
+  if (!d || i < 0) return;
+  e.preventDefault();
+  const b = all[(i + d + all.length) % all.length];
+  b.focus(); chooseLook(b);
+});
+// A stand-in for main (docs/qa) may not know these calls.
+if (API.onAppearance) { API.onAppearance(drawLook); API.appearance().then(v => { if (v) drawLook(v); }).catch(() => {}); }
 
 // ── Cards ───────────────────────────────────────────────────────────────────
 bind('#idle-cards', 'click', (e) => {

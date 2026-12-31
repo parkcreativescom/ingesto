@@ -241,7 +241,9 @@ const byDay = (r) => Object.fromEntries(r.days.map(d => [d.day, d]));
     const rs = await call('card-days', card, '4');
     ok(JSON.stringify(rs) === JSON.stringify(r4), 'a rollover sent as text is read as a number');
     // Changed on purpose (review C1): the IPC answer also carries `print`, the function does not.
-    const { print, ...r4rest } = r4;
+    // And `damagedBefore`, what earlier offloads found on this card.
+    const { print, damagedBefore, ...r4rest } = r4;
+    ok(Array.isArray(damagedBefore) && damagedBefore.length === 0, 'no earlier offload found anything on this card');
     ok(JSON.stringify(r4rest) === JSON.stringify(cardDays(card, 4)) && !('print' in cardDays(card, 4)), 'the same answer as the function, plus a print');
     ok(typeof print === 'string' && /^[0-9a-f]{40}$/.test(print) && print === (await call('card-days', card, 4)).print, 'the print is a hash, the same each time');
     ok(!('keys' in r4.days[0]) && Object.keys(r4.days[0]).sort().join() === 'bytes,day,files,mediaFiles,side', 'the answer stays small: no file list per day');

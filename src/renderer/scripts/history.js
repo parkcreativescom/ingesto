@@ -71,13 +71,24 @@ function setHistoryView(v){
   S.historyView = v;
   refreshSessionLog();
 }
+// Offload: a roll of the panel with files that are damaged on the card. This
+// computer's record says the copies are fine and keeps the number beside it
+// (rec.offload.damaged); the report on the drives calls the card suspect. The
+// record is shown and exported in the words of that report (buildRunRecords).
+// Any other record, a failed one too, is given back as it is.
+function historyShownRec(rec){
+  const n = rec && rec.offload && rec.offload.damaged;
+  if(!Number.isInteger(n) || n <= 0 || rec.rclass !== 'r-ok') return rec;
+  return Object.assign({}, rec, { rclass: 'r-suspect',
+    result: String(rec.result || 'OK').replace(/^OK/, `${n} file${n>1?'s':''} damaged`) });
+}
 // The entries of the computer's history, as rows of the list. A card whose
 // folder is still on one of its drives can be opened there; one whose drives
 // were erased or unplugged keeps its line and says so.
 function localHistoryRows(entries){
   return (Array.isArray(entries) ? entries : []).map(e => {
     const here = e.dests.filter(d => d.present);
-    return { rec: e.rec, ts: e.ts, local: true,
+    return { rec: historyShownRec(e.rec), ts: e.ts, local: true,
              drives: e.dests.map(d => d.name || d.path),
              gone: here.length === 0,
              destPath: here.length ? here[0].path : '' };
@@ -109,15 +120,16 @@ async function refreshSessionLog(){
       return;
     }
     renderHistoryChoice(view);
-    // Each destination answers with the records of ITS report. The same card
-    // written to two drives appears once, with both drive names beside it.
+    // Each destination answers with the records of ITS report. The same ingest
+    // written to two drives appears once, with both drive names beside it. The
+    // date is part of the key: a roll offloaded again is a line of its own.
     const byKey = new Map();
     for(const d of dests){
       let res=null;
       try{ res = await window.ingesto.reportRead(d.path); }catch(_){ res=null; }
       if(!res || res.unreadable || !Array.isArray(res.records)) continue;
       for(const r of res.records){
-        const key = String(r.n||'') + '\u0000' + String(r.card||'');
+        const key = historyKey(r);
         const prev = byKey.get(key);
         if(prev){
           prev.drives.push(d.name||d.path);
@@ -133,9 +145,11 @@ async function refreshSessionLog(){
     // Lines cleared by the operator are hidden here, and only here: the reports
     // on the drives are the archival record and are never touched.
     const hidden = new Set(Array.isArray(S.historyHidden) ? S.historyHidden : []);
+    // Of one name the newest comes first, by the date the report writes (dd.mm.yyyy hh:mm).
+    const when = row => String(row.rec.date||'').replace(/^(\d\d)\.(\d\d)\.(\d{4})/, '$3$2$1');
     const rows=[...byKey.values()]
       .filter(row => !hidden.has(historyKey(row.rec)))
-      .sort((a,b)=>String(b.rec.n||'').localeCompare(String(a.rec.n||'')));
+      .sort((a,b)=>String(b.rec.n||'').localeCompare(String(a.rec.n||'')) || when(b).localeCompare(when(a)));
     _sessRows = rows;
     renderSessionLog(rows);
     card.style.display='flex';
@@ -199,11 +213,13 @@ function renderHistoryChoice(view){
     clr.title = t; clr.setAttribute('aria-label', view === 'computer' ? t : 'Clear the ingest history');
   }
 }
-const SESS_ICON = {
-  'r-ok':      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#35c98b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M20 6 9 17l-5-5"/></svg>',
-  'r-err':     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f2555a" stroke-width="2.2" stroke-linecap="round" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"/><path d="M12 7v6"/><path d="M12 16.5h.01"/></svg>',
-  'r-suspect': '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f2a03d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"/><path d="M12 8v5"/><path d="M12 16h.01"/></svg>',
-};
+// How an ingest of the history ended, for its look (data-kind on the line).
+// A copy that nothing read back is "copied", as in the summary. Offload: a card
+// that is suspect because of damaged files has the panel's mark for them; both
+// views say so at the start of the result.
+function sessKind(rclass, readBack, result){
+  return rclass==='r-err' ? 'failed' : rclass==='r-suspect' ? (/^\d+ files? damaged/.test(result||'') ? 'damaged' : 'partial') : readBack ? 'verified' : 'copied';
+}
 function renderSessionLog(rows){
   const list=document.getElementById('sess-list');
   const sum=document.getElementById('sess-sum');
@@ -245,7 +261,6 @@ function renderSessionLog(rows){
   list.innerHTML=rows.map((row,idx)=>{
     const r=row.rec;
     const cls=['r-ok','r-err','r-suspect'].includes(r.rclass)?r.rclass:'r-ok';
-    const col=cls==='r-err'?'#f2555a':(cls==='r-suspect'?'#f2a03d':'#35c98b');
     // "VERIFIED" only for a mode that read the copy back (SECURE, PRO). A
     // FAST or SIZE CHECK line that went fine is COPIED: VERIFIED here would
     // contradict its own details, which say "not verified".
@@ -256,15 +271,14 @@ function renderSessionLog(rows){
     // user's and never translated; the hint on the box around it is ours.
     const drives=row.drives.length>1?`${row.drives.length} drives`:`<span data-i18n-skip>${esc(row.drives[0]||'')}</span>`;
     const open = _sessOpen.has(historyKey(r));
-    return `<div class="sess-item${open?' open':''}"><div class="sess-row" role="button" tabindex="0" data-i="${idx}"
+    return `<div class="sess-item${open?' open':''}" data-kind="${sessKind(cls, readBack, r.result)}"><div class="sess-row" role="button" tabindex="0" data-i="${idx}"
       aria-expanded="${open?'true':'false'}" aria-label="Details of ${esc(r.card||'')}">
       <svg class="sess-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-      ${SESS_ICON[cls]}
       <span class="sess-n">${esc(r.n||'')}</span>
       <span class="sess-name">${esc(r.card||'')}</span>
       <span class="sess-folder">${esc(r.folder||r.card||'')}</span>
       <span class="sess-drives${row.gone?' gone':''}"${row.gone?` title="Not on a connected drive any more"`:''}>${drives}</span>
-      <span style="font-size:9px;font-weight:700;letter-spacing:.06em;color:${col};background:${col}26;padding:2px 6px;border-radius:4px;flex-shrink:0;">${state}</span>
+      <span class="sess-state">${state}</span>
       ${row.gone ? '<span class="sess-rev-off"></span>' : `<button class="sess-rev" data-i="${idx}" aria-label="Reveal ${esc(r.card||'')} on the destination" title="Reveal on the destination"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg></button>`}
     </div>${sessDetails(row)}</div>`;
   }).join('');
@@ -378,7 +392,7 @@ function onProgress(d){
   pushSpark(d.speed);
 
   const phase = d.phase==='verify' ? (d.pass==='source'?'Card re-read':'Verifying') : d.resumed ? 'Resuming' : 'Copying';
-  const col   = d.phase==='verify' ? (d.pass==='source'?'var(--pro)':'var(--blue)') : 'var(--green)';
+  const col   = d.phase==='verify' ? (d.pass==='source'?TF_COL.source:TF_COL.verify) : TF_COL.copy;
   const strip = document.getElementById('tf-stats');
   if(strip) strip.style.setProperty('--pb-color', col);
 
@@ -386,7 +400,7 @@ function onProgress(d){
   const txt = (id, t)    => { const el=document.getElementById(id); if(el) el.textContent = t; };
 
   { const t=document.getElementById('h-title');
-    if(t){ t.textContent = phase; t.style.color = col; } }
+    if(t) t.textContent = phase; }
   txt('h-file', d.currentFile || '-');
   // During verification the engine counts CHECKS — one per file per
   // destination, plus the source pass — because that is what its progress
@@ -708,6 +722,16 @@ function buildFailureGroups(R){
     }
     if(e.file && String(e.file).startsWith('(')) continue;   // sidecars have their own remark
     if(isUnlistedFolder(e)) continue;                          // named under "could not be read at all"
+    // The second read of the card: the copy is there, and the file is named in
+    // the group "unstable" above. The destination has nothing to do with it.
+    if(e.reread) continue;
+    // Offload: a name with a backslash or a link that leads off the card
+    // (engine.js, scanCard). The engine's sentence is the reason.
+    if(e.notTaken){
+      const t=String(e.error);
+      add(g,'not-taken:'+t,'Left on the card', t.charAt(0).toUpperCase()+t.slice(1)).files.push(e.file);
+      continue;
+    }
     // Order matters. A read-back that fails with EIO is a verify failure, not a
     // file that was never copied: the copy IS on the drive, quarantined. Saying
     // "not copied" would send the operator looking for a file that is there.
@@ -878,7 +902,7 @@ async function exportLocalHistory(){
   if(!choice) return;
   const picked = historyPeriod(entries, choice.from, choice.to);
   if(!picked.length){ showToast('No ingest in this period.', 'info', 5000); return; }
-  const records = picked.map(e => e.rec);
+  const records = picked.map(e => historyShownRec(e.rec));
   const created = new Date(picked[0].ts).toISOString(), now = new Date().toISOString();
   const label = trf('History of this computer, {from} to {to}', { from: fmtDay(new Date(choice.from+'T12:00:00').getTime()), to: fmtDay(new Date(choice.to+'T12:00:00').getTime()) });
   const stem = `INGESTO_history_${choice.from.replace(/-/g,'')}_${choice.to.replace(/-/g,'')}`;
@@ -898,7 +922,7 @@ function askHistoryExport(fromDay, toDay){
   return new Promise(resolve => {
     const ov = document.createElement('div');
     ov.id = 'histexport-ov';
-    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:6000;display:flex;align-items:center;justify-content:center;padding:16px;';
+    ov.style.cssText = 'position:fixed;inset:0;background:var(--veil);z-index:6000;display:flex;align-items:center;justify-content:center;padding:16px;';
     const sw = (id, label, on) => `<span class="hx-fmt"><label class="switch"><input type="checkbox" id="${id}" aria-label="${label}"${on?' checked':''}><span class="slider"></span></label><span data-i18n-skip>${label}</span></span>`;
     ov.innerHTML = `<div class="mi-card" style="max-width:400px;">`+
       `<div class="mi-h">${esc(tr('Export history'))}</div>`+

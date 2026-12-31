@@ -48,6 +48,7 @@ function showVerifyResult(res, folder){
   const ICO_CHECK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.801 10A10 10 0 1 1 17 3.335"/><path d="m9 11 3 3L22 4"/></svg>';
   const ICO_X='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>';
   const ICO_WARN='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
+  const ov=document.getElementById('verify-result-ov');
   const ico=document.getElementById('vf-r-ico');
   const grid=document.getElementById('vf-r-grid');
   const lists=document.getElementById('vf-r-lists');
@@ -56,6 +57,7 @@ function showVerifyResult(res, folder){
   const folderName = folder.replace(/[\\/]+$/,'').split(/[\\/]/).pop();
 
   if(!res || !res.ok){
+    ov.dataset.kind='none';
     ico.className='sum-ico cancel'; ico.innerHTML=ICO_WARN;
     title.className='sum-h1 vf-o';
     title.textContent='NOTHING TO VERIFY HERE';
@@ -94,6 +96,8 @@ function showVerifyResult(res, folder){
   const emptyManifest = res.total === 0;
   const state = foundBad ? 'red' : res.canceled ? 'stopped'
               : emptyManifest ? 'stopped' : ok ? 'green' : 'amber';
+  // The band of the window (window.css).
+  ov.dataset.kind = state==='green' ? 'verified' : state==='red' ? 'failed' : res.canceled ? 'stopped' : 'partial';
   ico.className='sum-ico '+({green:'ok',amber:'cancel',stopped:'cancel',red:'err'})[state];
   ico.innerHTML = state==='green'?ICO_CHECK:state==='red'?ICO_X:ICO_WARN;
   title.className='sum-h1 '+({green:'vf-g',amber:'vf-o',stopped:'vf-o',red:'vf-r'})[state];
@@ -103,8 +107,10 @@ function showVerifyResult(res, folder){
          amber:'ALL LISTED FILES VERIFIED', red:'VERIFICATION FAILED' })[state];
   sub.textContent = folderName;
   let listsHtmlPre='';
+  // After a cancel the count is what was read, not the length of the list.
+  const read = res.matched + res.corrupted.length + res.missing.length;
   grid.innerHTML =
-    '<div class="srow"><div class="sr-lbl">Checked</div><div class="sr-val">'+res.total+'</div></div>'+
+    '<div class="srow"><div class="sr-lbl">Checked</div><div class="sr-val">'+(res.canceled ? trf('{n} of {total}', { n:read, total:res.total }) : res.total)+'</div></div>'+
     '<div class="srow"><div class="sr-lbl">Matched</div><div class="sr-val">'+res.matched+'</div></div>'+
     '<div class="srow"><div class="sr-lbl">Corrupted</div><div class="sr-val'+(res.corrupted.length?' bad':'')+'">'+res.corrupted.length+'</div></div>'+
     '<div class="srow"><div class="sr-lbl">Missing</div><div class="sr-val'+(res.missing.length?' bad':'')+'">'+res.missing.length+'</div></div>'+
@@ -130,7 +136,8 @@ function showVerifyResult(res, folder){
       ' file'+(res.extra.length>1?'s':'')+' in this folder '+(res.extra.length>1?'are':'is')+
       ' not in the manifest</div>'+
       res.extra.map(f=>'<div class="vf-fitem">'+esc(f)+'</div>').join('')+
-      '<div class="vf-note"><b>Every file the manifest lists was checked and matches.</b> '+
+      // True only when nothing failed, nothing was stopped and the list held files.
+      '<div class="vf-note">'+(state==='amber'?'<b>Every file the manifest lists was checked and matches.</b> ':'')+
       (res.extra.length>1?'These were':'This one was')+' added after the ingest, or the ingest '+
       'could not vouch for '+(res.extra.length>1?'them':'it')+'. If '+
       (res.extra.length>1?'one of them is':'it is')+' footage, copy it from the card again.</div>'+

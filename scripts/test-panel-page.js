@@ -501,7 +501,7 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
     const page = await withSetup({ api: { browseFolderHeld: async () => { await dialog.p; return '/Volumes/NEW'; }, projectState: async () => { if (slow) await gate.p; return PROJECT; },
       startCopy: async (p) => { started.push(p); return [OK_RESULT(), OK_RESULT()]; }, offloadFinish: async () => ANSWER(), offloadFinishRun: async () => ({}) } });
     page.fire('#btn-settings', 'click'); page.fire('#st-backup-btn', 'click'); page.fire('#btn-back', 'click'); await page.settle(10);
-    slow = true; dialog.release(); await page.settle(450);
+    slow = true; dialog.release(); await page.settle(900);
     ok(page.el('su-go').disabled && page.el('su-reason').textContent === 'Reading the project.', 'a folder chosen after Back: Offload is off until the project is read there');
     gate.release(); await page.settle(20);
     const shown = page.el('su-dests').children[1].children[1].children.map(c => c.textContent).join('');
@@ -876,6 +876,39 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
     ok(started.length === 4 && started.every(p => p.options.offload.verifyLevel === 'size' && p.options.mode === 'normal') && !!started[2].sources[0].resume, 'all four starts at the size check, the third into the stopped folder');
     ok(fins.every(p => p.verifyLevel === 'size' && p.summary.kind !== 'verified'), 'and main is told the size check for every roll, never verified');
     ok(fins.length === 4 && runs.length === 2 && fins.concat(runs).every(p => p.eject === false), 'the eject is never asked for');
+  }
+
+  console.log('\nAlso write MD5: the switch in Settings');
+  {
+    // Main's answer from before the switch has no such key: on.
+    const page = await withSetup({ card: CAM, api: { startCopy: async () => [OK_RESULT(), OK_RESULT()], offloadFinish: async () => ANSWER() } });
+    const P = page.get('P'), box = page.el('st-md5'), asks = () => page.calledWith('startCopy').map(c => c.args[0].options.extraHash || 'none').join();
+    const press = async (on) => { page.fire('#btn-settings', 'click'); page.fire('#st-md5', 'change', { checked: on }); await page.settle(20); };
+    page.fire('#btn-settings', 'click'); ok(box.checked === true, 'on in Settings when nothing was set'); page.fire('#btn-back', 'click'); await page.settle(50);
+    await press(false);
+    ok(P.prefs.alsoMd5 === false && box.checked === false && JSON.stringify(page.calledWith('offloadPrefsSave').map(c => c.args[0])) === '[{"alsoMd5":false}]', 'switched off: kept as alsoMd5, alone');
+    page.fire('#btn-back', 'click'); await page.settle(50); page.fire('#su-go', 'click'); await page.settle(250);
+    ok(asks() === 'none', 'an offload now asks the engine for no MD5');
+    await press(true); page.fire('#btn-back', 'click'); await page.settle(50);
+    page.fire('#dn-done', 'click'); page.events.onCardGone(CAM.path); page.events.onCardInserted(CAM); await page.settle(250); await pickLast(page);
+    page.fire('#su-go', 'click'); await page.settle(250);
+    ok(asks() === 'none,md5', 'switched on again: the next one asks for it');
+  }
+
+  console.log('\nLook for damaged files: the switch in Settings');
+  {
+    // Main keeps the setting (src/main/offload-prefs.js); here a stand-in does.
+    let kept = await prefsAnswer()();
+    const page = await withSetup({ card: CAM, api: { offloadPrefsLoad: async () => Object.assign({}, kept), offloadPrefsSave: async (p) => (kept = Object.assign({}, kept, p)), startCopy: async () => [OK_RESULT(), OK_RESULT()], offloadFinish: async () => ANSWER() } });
+    const box = page.el('st-damage'), asks = () => page.calledWith('startCopy').map(c => c.args[0].options.offload.damageCheck).join();
+    const back = async () => { page.fire('#btn-back', 'click'); await page.settle(50); };
+    page.fire('#btn-settings', 'click'); ok(box.checked === true, 'on when nothing was set');
+    page.fire('#st-damage', 'change', { checked: false }); await page.settle(20);
+    ok(kept.damageCheck === false && box.checked === false && JSON.stringify(page.calledWith('offloadPrefsSave').map(c => c.args[0])) === '[{"damageCheck":false}]', 'switched off: kept as damageCheck, alone');
+    await back(); page.fire('#su-go', 'click'); await page.settle(250); ok(asks() === 'false', 'an offload now asks for no check');
+    page.fire('#btn-settings', 'click'); page.fire('#st-damage', 'change', { checked: true }); await page.settle(20); await back();
+    page.fire('#dn-done', 'click'); page.events.onCardGone(CAM.path); page.events.onCardInserted(CAM); await page.settle(250); await pickLast(page);
+    page.fire('#su-go', 'click'); await page.settle(250); ok(asks() === 'false,true', 'switched on again: the next one asks for it');
   }
 
   console.log(`\n${pass} passed, ${fail} failed`);

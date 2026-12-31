@@ -106,6 +106,19 @@ const refused = (r) => r && r.success === false && r.copiedFiles === 0 &&
     ok(counts.every(c => c === 2), 'each checksum list holds exactly its two files (' + counts.join(', ') + ')');
   }
 
+  console.log('\nthe second read gives other data, or fails: the entry says which (Offload)');
+  for (const [what, reread, text, spoil] of [['other data', 'other', /^source read unstable$/, (f) => { const b = fs.readFileSync(f); b[0] ^= 1; fs.writeFileSync(f, b); }],
+    ['an error', 'failed', /^could not be read a second time: .*(ENOENT|no such file)/, (f) => fs.unlinkSync(f)]]) {
+    const card = fresh('card-' + reread), d1 = fresh('r1-' + reread), d2 = fresh('r2-' + reread), f = path.join(card, 'A.MXF');
+    mk(card, { 'A.MXF': 'aaa', 'B.MXF': 'bbbb' });
+    const { performCopyMulti } = require(path.join(__dirname, '..', 'src', 'main', 'engine.js'));
+    let done = false;   // spoiled when both drives have been read back
+    const R = await performCopyMulti({ name: 'A003', path: card, counter: '003' }, [{ name: 'D1', path: d1 }, { name: 'D2', path: d2 }],
+      opts({ mode: 'pro', proAlgo: 'xxh64', proDoubleRead: true, writeSentinel: false }), e => { if (!done && e.phase === 'verify' && e.pass === 'dest' && e.copiedFiles === 4) { done = true; spoil(f); } });
+    const es = R.map(r => (r.errorList || []).filter(e => e.phase === 'source'));
+    ok(done && es.every(l => l.length === 1 && l[0].file === 'A.MXF' && l[0].reread === reread && text.test(l[0].error)) && R.every(r => !r.success && r.errors === 1), what + ': ' + JSON.stringify(es[0]));
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });
