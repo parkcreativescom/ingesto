@@ -82,6 +82,15 @@ function historyShownRec(rec){
   return Object.assign({}, rec, { rclass: 'r-suspect',
     result: String(rec.result || 'OK').replace(/^OK/, `${n} file${n>1?'s':''} damaged`) });
 }
+// Offload: the sentence about a checksum file that was not written, '' when there is none. The
+// copies are verified, but the line is yellow, as the panel's result was. This computer's record
+// of a roll has the sentence; any other one has the engine's own entry for each list.
+function historyNoList(rec){
+  if(!rec || rec.rclass !== 'r-ok') return '';
+  const said = rec.offload && rec.offload.listsMissing;
+  if(typeof said === 'string' && said) return said;
+  return (Array.isArray(rec.errs) ? rec.errs : []).some(e => e && e.phase === 'sidecar') ? 'Not every checksum file could be written.' : '';
+}
 // The entries of the computer's history, as rows of the list. A card whose
 // folder is still on one of its drives can be opened there; one whose drives
 // were erased or unplugged keeps its line and says so.
@@ -89,7 +98,7 @@ function localHistoryRows(entries){
   return (Array.isArray(entries) ? entries : []).map(e => {
     const here = e.dests.filter(d => d.present);
     return { rec: historyShownRec(e.rec), ts: e.ts, local: true,
-             drives: e.dests.map(d => d.name || d.path),
+             drives: e.dests.map(d => d.name || d.path), paths: e.dests.map(d => d.path),
              gone: here.length === 0,
              destPath: here.length ? here[0].path : '' };
   }).sort((a,b) => b.ts - a.ts);
@@ -132,13 +141,13 @@ async function refreshSessionLog(){
         const key = historyKey(r);
         const prev = byKey.get(key);
         if(prev){
-          prev.drives.push(d.name||d.path);
+          prev.drives.push(d.name||d.path); prev.paths.push(d.path);
           // A card that failed on ANY destination is a card that failed.
           if(r.rclass==='r-err' || prev.rec.rclass==='r-err'){
             prev.rec = (r.rclass==='r-err') ? r : prev.rec;
           }
         }else{
-          byKey.set(key, { rec:r, drives:[d.name||d.path], destPath:d.path });
+          byKey.set(key, { rec:r, drives:[d.name||d.path], paths:[d.path], destPath:d.path });
         }
       }
     }
@@ -169,7 +178,8 @@ function sessDetails(row){
   const num=x=>(typeof x==='number'&&isFinite(x)&&x>0)?x:0;
   const copy=num(r.copyMs), v1=num(r.v1Ms), v2=num(r.v2Ms), total=copy+v1+v2;
   const bytes=num(Number(r.bytes));
-  const speed=(copy&&bytes)?bytes/(copy/1000):0;
+  // Offload: none for a stopped card: its size is what the drives have, the time that of one run.
+  const speed=(copy&&bytes&&r.result!=='canceled')?bytes/(copy/1000):0;
   const phases=[copy?`copy ${fmtReportDur(copy)}`:'', v1?`verify ${fmtReportDur(v1)}`:'', v2?`card re-read ${fmtReportDur(v2)}`:'']
     .filter(Boolean).join(' · ');
   const who=[r.operator, r.cam, r.pp].filter(x=>x).join(' · ');
@@ -187,7 +197,7 @@ function sessDetails(row){
     + cell('DESTINATIONS', esc(row.drives.join(', ')), true, true)
     + (who?cell('OPERATOR · CAMERA · PROFILE', esc(who), true, true):'')
     + (r.note?cell('NOTE', `<div class="md-note">${mdToHtml(r.note)}</div>`, true, true):'')
-    + (r.rclass==='r-err'||r.rclass==='r-suspect'?cell('RESULT', esc(r.result||''), true):'')
+    + (r.rclass==='r-err'||r.rclass==='r-suspect'?cell('RESULT', esc(r.result||''), true):historyNoList(r)?cell('RESULT', esc(historyNoList(r)), true):'')
     + `</div>`;
 }
 // "02.11.2026", from a time in ms.
@@ -255,9 +265,20 @@ function renderSessionLog(rows){
   // The computer's history says how far back it goes: that is what an export
   // of a whole shoot is checked against.
   const since = local ? ` · since ${fmtDay(rows[rows.length-1].ts)}` : '';
-  if(sum) sum.innerHTML = esc(`${rows.length} card${rows.length>1?'s':''} · ${fmtSize(bytes)}${since}`)
+  if(sum) sum.innerHTML = esc(`${rows.length} roll${rows.length>1?'s':''} · ${fmtSize(bytes)}${since}`)
     + (hiddenN ? ` · <button class="sess-restore">${hiddenN} hidden, show again</button>` : '');
   { const rb = sum && sum.querySelector('.sess-restore'); if(rb) rb.onclick = function(){ restoreIngestHistory(); }; }
+  // Offload: the drive a destination is on, as driveName (main-drive.js) has it:
+  // the destination is the project's folder, its name says nothing about the drive.
+  // '' for a folder of this Mac. The top of a Windows drive, and a destination
+  // without a path, keep the name they have.
+  const driveOf=(p, name)=>{
+    const s = String(p||''), mac = /^\/+Volumes\/+([^/]+)/.exec(s);
+    if(mac) return mac[1];
+    if(s.startsWith('/')) return '';
+    const win = /^(?:([A-Za-z]:)|\\\\[^\\/]+[\\/]+([^\\/]+))[\\/]+[^\\/]/.exec(s);   // D:\x, \\server\share\x
+    return win ? (win[1] ? win[1].toUpperCase() : win[2]) : (name||s);
+  };
   list.innerHTML=rows.map((row,idx)=>{
     const r=row.rec;
     const cls=['r-ok','r-err','r-suspect'].includes(r.rclass)?r.rclass:'r-ok';
@@ -268,16 +289,19 @@ function renderSessionLog(rows){
     const state=cls==='r-err'?'FAILED':(cls==='r-suspect'?'SUSPECT':(readBack?'VERIFIED':'COPIED'));
     // Two drives is the common case and reads better as a count; one drive is
     // named, because knowing WHICH one is the useful part. The name is the
-    // user's and never translated; the hint on the box around it is ours.
-    const drives=row.drives.length>1?`${row.drives.length} drives`:`<span data-i18n-skip>${esc(row.drives[0]||'')}</span>`;
+    // user's and never translated; the hint on the box around it is ours, and
+    // so is "this Mac". Offload: the whole path is in the hint.
+    const paths=(row.paths||[]).filter(Boolean).join(', '), one=driveOf((row.paths||[])[0], row.drives[0]);
+    const drives=row.drives.length>1?`${row.drives.length} drives`:(one||!row.drives.length)?`<span data-i18n-skip>${esc(one)}</span>`:'this Mac';
+    const hint=row.gone?`Not on a connected drive any more${paths?': '+paths:''}`:paths;
     const open = _sessOpen.has(historyKey(r));
-    return `<div class="sess-item${open?' open':''}" data-kind="${sessKind(cls, readBack, r.result)}"><div class="sess-row" role="button" tabindex="0" data-i="${idx}"
+    return `<div class="sess-item${open?' open':''}" data-kind="${readBack && historyNoList(r) ? 'partial' : sessKind(cls, readBack, r.result)}"><div class="sess-row" role="button" tabindex="0" data-i="${idx}"
       aria-expanded="${open?'true':'false'}" aria-label="Details of ${esc(r.card||'')}">
       <svg class="sess-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
       <span class="sess-n">${esc(r.n||'')}</span>
       <span class="sess-name">${esc(r.card||'')}</span>
       <span class="sess-folder">${esc(r.folder||r.card||'')}</span>
-      <span class="sess-drives${row.gone?' gone':''}"${row.gone?` title="Not on a connected drive any more"`:''}>${drives}</span>
+      <span class="sess-drives${row.gone?' gone':''}"${hint?` title="${esc(hint)}"`:''}>${drives}</span>
       <span class="sess-state">${state}</span>
       ${row.gone ? '<span class="sess-rev-off"></span>' : `<button class="sess-rev" data-i="${idx}" aria-label="Reveal ${esc(r.card||'')} on the destination" title="Reveal on the destination"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg></button>`}
     </div>${sessDetails(row)}</div>`;
@@ -518,6 +542,22 @@ function driveNameOf(r){
   return base || tr('the destination');
 }
 
+// Offload: what the errors of a result say about the CARD. An entry the engine refused
+// (notTaken) counts as an error of the scan, but nothing failed to read: it was seen, and is
+// still on the card. For the window, the kiosk and the phone.
+//   left    the refused entries
+//   scan    part of the card could not be listed
+//   src     something could not be read from the card (scan errors too)
+//   same    what a re-copy left alone because of the card (engine.js, notSameCard and scanCard),
+//           or because it did not run at all (phase 'retry'): no drive had a part in it
+//   failed  the files that failed, others: how many errors there are, without the refused and these
+function cardTrouble(r){
+  const errs=(r.errorList||[]), left=errs.filter(e=>e.notTaken), src=errs.filter(e=>e.origin==='source' && !e.notTaken), same=errs.filter(e=>e.notSame||e.gone||e.absent||e.notFound||e.phase==='retry');
+  if(same.some(e=>e.phase==='retry')) return { left, same, src:false, scan:false, failed:[], others:0 };
+  const aside=new Set(left.concat(same).map(e=>e.file)), failed=(r.failedFiles||[]).filter(f=>!aside.has(f));
+  return { left, same, src:src.length>0, scan:!!r.scanIncomplete && (!left.length || src.some(e=>e.phase==='scan')),
+           failed, others:Math.max((r.errors||0)-left.length-same.length, failed.length) };
+}
 // What the end-of-ingest window is allowed to say when something went wrong.
 // The rule the twelve failures share: the title names the DRIVE or the CARD,
 // never the number of errors, and the constant line is
@@ -565,6 +605,11 @@ function failureVerdict(R, ctx){
   // both carry errors:1. Neither may be counted as a lost file below.
   const inert = r => !!(r.refused || r.emptyReason);
   const refusedCards = R.filter(r=>r.refused);
+  // Offload: under a re-copy the first run did write: a drive that is not there now makes no
+  // card "not started", and the files are as open as before.
+  if(ctx.recopy && refusedCards.length && R.every(r=>inert(r) || r.success===true) && !ctx.canceled)
+    return { title: R.some(r=>!inert(r) && (r.copiedFiles||0)>0) ? ['PART OF THIS CARD','WAS NOT\u00a0COPIED'] : ['NOTHING WAS COPIED','FROM THIS\u00a0CARD'], cls:'t-bad', ico:'err',
+      lead:KEEP+(refusedCards.every(r=>r.refusalCode==='PF-E8') ? ' Connect the drive and re-copy\u00a0again.' : ' Re-copy\u00a0again.'), leadKind:'bad' };
   if(refusedCards.length && R.every(r=>inert(r) || r.success===true) && !ctx.canceled){
     const names=[...new Set(refusedCards.map(r=>r.sourceName||'a card'))];
     const copied = R.some(r=>!inert(r) && r.success===true && (r.copiedFiles||0)>0);
@@ -574,9 +619,17 @@ function failureVerdict(R, ctx){
              cls:'t-warn', ico:'cancel',
              lead:'Nothing was written for '+(names.length===1?'it':'them')+'.', leadKind:'warn' };
   }
+  // Offload: a re-copy looks at single files, not at the whole card or at which drive answers,
+  // so it never says that the card can go. A whole offload that reads every copy back does.
+  const many=new Set(R.map(r=>r.sourcePath||r.sourceName)).size>1, it=many?'them':'it';
+  // ctx.first: notes of this window say what comes before Start Ingest (summary.js, beforeStart).
+  const NOT_YET=(many ? 'Do not format these cards yet.' : 'Do not format this card yet.')+' Offload '+it+' once more'+(ctx.readBack ? '' : ' in SECURE or\u00a0PRO')
+    +(ctx.first ? ': read the notes below first, then press Start Ingest.' : ': press Start Ingest, and '+(many ? 'each whole card' : 'the whole card')+' goes into a new folder.')+' A green result clears\u00a0'+it+'.';
+  if(ctx.ok && ctx.recopy) return { title:ctx.missingSidecars.length ? ctx.okTitle.split('\n') : [ctx.okTitle, 'THIS DOES NOT CLEAR THE\u00a0CARD'+(many?'S':'')], cls:'t-warn', ico:'cancel',
+    lead:(ctx.missingSidecars.length && ctx.noVerify && !ctx.first ? ctx.noVerify+' cannot be re-verified later. ' : '')+NOT_YET, leadKind:'warn' };
   if(ctx.ok){
     if(ctx.missingSidecars.length) return { title:ctx.okTitle.split('\n'), cls:'t-warn', ico:'cancel',
-      lead:'Every file was copied and verified. This folder cannot be re-verified later.',
+      lead:'Every file was copied and verified.'+(ctx.noVerify ? ' '+ctx.noVerify+' cannot be re-verified later.' : ''),   // Offload
       leadKind:'warn' };
     return { title:[ctx.okTitle], cls:'t-ok', ico:'ok', lead:'', leadKind:'ok' };
   }
@@ -597,31 +650,69 @@ function failureVerdict(R, ctx){
   if(ctx.retrySuspect && R.every(r=>r.success===true))
     return { title:['THE FILES WERE\u00a0RE-COPIED','THIS CARD IS STILL\u00a0SUSPECT'],
     cls:'t-bad', ico:'err', lead:KEEP+' Copy it again on another\u00a0reader.', leadKind:'bad' };
+  // Offload: the same for a card with entries the engine never takes (notTaken): the re-copy
+  // is good, and they are still on the card. Another reader would change nothing.
+  if(ctx.retryLeft && R.every(r=>r.success===true))
+    return { title:['THE FILES WERE\u00a0RE-COPIED','SOME ENTRIES ARE STILL ON THE\u00a0CARD'],
+    cls:'t-bad', ico:'err', lead:KEEP+' Copy the entries below by\u00a0hand.', leadKind:'bad' };
+  // Offload: and for a card of the run that is not complete: refused, files not proven yet on
+  // a drive, or without its list. This window is about the files of the re-copy only, and
+  // green here is read as "all of them may be formatted". open: retryOpen (summary.js). A file
+  // that only another offload can bring is not left to copy.
+  const open=ctx.retryOpen||[];
+  if(open.length && R.every(r=>r.success===true)){
+    const names=open.map(o=>o.name), n=open.reduce((a,o)=>a+o.can,0);
+    return { title:['THE FILES WERE\u00a0RE-COPIED', open.length===1 ? `${names[0]} IS\u00a0NOT\u00a0COMPLETE` : `${open.length} CARDS ARE\u00a0NOT\u00a0COMPLETE`],
+    cls:'t-bad', ico:'err', lead:'Do not format '+names.slice(0,3).join(', ')+(open.length>3?` and ${open.length-3} more`:'')+'.'
+      +(open.some(o=>o.touched) ? '' : (open.length===1?' It was':' They were')+' not part of this\u00a0re-copy.')
+      +(n ? ` ${n} file${n===1?' is':'s are'} left to\u00a0copy.` : open.every(o=>o.again) ? (open.length===1 ? ' Offload it\u00a0again.' : ' Offload them\u00a0again.') : ''), leadKind:'bad' };
+  }
   // The card is the problem. Opposite conclusion from a drive failure, so it is
   // a different window: it does not talk about drives, and EJECT is withheld.
   const unstable=R.reduce((a,r)=>a+((r.unstableFiles&&r.unstableFiles.length)||0),0);
   if(unstable) return { title:['THIS CARD IS NOT GIVING','THE SAME DATA\u00a0TWICE'], cls:'t-bad',
     ico:'err', lead:KEEP+' Copy it again on another\u00a0reader.', leadKind:'bad' };
+  // Offload: a re-copy without its card. Nothing of it was read, and no drive had a part in it.
+  if(R.some(r=>(r.errorList||[]).some(e=>e.absent))) return { title:['THE CARD IS\u00a0NOT','CONNECTED'],
+    cls:'t-bad', ico:'err', lead:KEEP+' Put the card in and re-copy\u00a0again.', leadKind:'bad' };
+  // Offload: refused entries (notTaken) are all that went wrong: the card was read in full,
+  // and no reader changes a name. With another error beside them that one has the title.
+  { const T=R.filter(r=>!inert(r)).map(cardTrouble);
+    if(T.some(t=>t.left.length) && T.every(t=>!t.others && !t.same.length)) return { title:['PART OF THIS CARD','WAS NOT\u00a0COPIED'],
+      cls:'t-bad', ico:'err', lead:KEEP+' Copy the entries below by\u00a0hand.', leadKind:'bad' }; }
   // A share failing its SMB signature check: another reader would change
   // nothing, another way to reach the card would.
-  if(R.some(r=>r.scanIncomplete)) return { title:['PART OF THIS CARD','COULD NOT BE\u00a0READ'],
+  if(R.some(r=>cardTrouble(r).scan)) return { title:['PART OF THIS CARD','COULD NOT BE\u00a0READ'],
     cls:'t-bad', ico:'err', leadKind:'bad',
     lead: R.some(r=>(r.errorList||[]).some(e=>isUnlistedFolder(e) && isSmbSignature(e.error)))
       ? KEEP+' Copy it again from another computer or\u00a0share.'
       : KEEP+' Copy it again on another\u00a0reader.' };
-  const srcFail=R.some(r=>(r.errorList||[]).some(e=>e.origin==='source'));
+  const srcFail=R.some(r=>cardTrouble(r).src);
   if(srcFail) return { title:['THIS CARD COULD NOT','BE READ IN\u00a0FULL'], cls:'t-bad', ico:'err',
     lead:KEEP+' Copy it again on another\u00a0reader.', leadKind:'bad' };
+  // Offload: a re-copy with another card in the reader: no drive had a part in it.
+  const RIGHT=KEEP+' Put in the card of the first run and re-copy\u00a0again.';
+  if(R.some(r=>(r.errorList||[]).some(e=>e.notSame==='other'))) return { title:['THIS IS NOT','THE SAME\u00a0CARD'],
+    cls:'t-bad', ico:'err', lead:RIGHT, leadKind:'bad' };
+  // Offload: the same for files that changed on the card since, or a card nothing is known of.
+  // again: the card of the first run can still be known (engine.js, UNSURE_CARD).
+  const BY_HAND=' Copy the entries left on the card by\u00a0hand.';
+  { const T=R.filter(r=>!inert(r)).map(cardTrouble), has=f=>T.some(t=>t.same.some(f));
+    if(T.some(t=>t.same.length) && T.every(t=>!t.others)) return { title:R.some(r=>r.copiedFiles>0) ? ['PART OF THIS CARD','WAS NOT\u00a0COPIED'] : ['NOTHING WAS COPIED','FROM THIS\u00a0CARD'],
+      cls:'t-bad', ico:'err', lead:(has(e=>e.again||e.nothingSeen) ? RIGHT : has(e=>e.notSame) ? KEEP+' Offload it\u00a0again.' : has(e=>e.gone) ? KEEP+' A file deleted from it may still be\u00a0recovered.' : KEEP+' Re-copy\u00a0again.')+(ctx.retryLeft || T.some(t=>t.left.length) ? BY_HAND : ''), leadKind:'bad' }; }
   // The common case: the card is intact, a drive did not keep up. Name the
   // drive, and say how many files it lost.
-  const bad=R.filter(r=>!inert(r) && (r.errors>0 || (r.failedFiles&&r.failedFiles.length)));
+  // Offload: refused entries are errors on every drive and accuse none of them.
+  const bad=R.filter(r=>!inert(r) && cardTrouble(r).others>0);
+  const LEAD=KEEP+(ctx.retryLeft || R.some(r=>cardTrouble(r).left.length) ? BY_HAND : '');
   if(!bad.length) return { title:['THIS INGEST DID NOT','FINISH CLEANLY'], cls:'t-bad', ico:'err',
-    lead:KEEP, leadKind:'bad' };
+    lead:LEAD, leadKind:'bad' };
   const drives=[...new Set(bad.map(nameOf))];
-  const n=[...new Set(bad.flatMap(r=>r.failedFiles||[]))].length || bad.reduce((a,r)=>a+(r.errors||0),0);
+  const n=new Set(bad.flatMap(r=>cardTrouble(r).failed.map(f=>(r.sourcePath||r.sourceName||'')+'\u0000'+f))).size   // Offload: the same name on two cards is two files
+    || bad.reduce((a,r)=>a+cardTrouble(r).others,0);
   return { title:[`${n} FILE${n>1?'S':''} DID NOT\u00a0SURVIVE`,
                   `THE COPY TO ${drives.length===1?drives[0]:drives.length+' DRIVES'}`],
-           cls:'t-bad', ico:'err', lead:KEEP, leadKind:'bad' };
+           cls:'t-bad', ico:'err', lead:LEAD, leadKind:'bad' };
 }
 
 // ── Failures, grouped by cause ─────────────────────────────────────────────
@@ -666,7 +757,7 @@ function unlistedReason(msg){
 }
 // One entry per CAUSE, each carrying its files. Order matters: the most serious
 // first, because the operator reads the top of the block and acts.
-function buildFailureGroups(R){
+function buildFailureGroups(R, recopy){
   const add=(map,key,what,why,code,unit)=>{
     if(!map.has(key)) map.set(key,{ what, why, code:code||'', unit:unit||'file', files:[] });
     return map.get(key);
@@ -695,7 +786,13 @@ function buildFailureGroups(R){
   // A folder of the card that could not be listed is named here, with what the
   // system answered: it is a folder (its files were never seen), not a file
   // that failed to copy.
-  if(R.some(r=>r.scanIncomplete)){
+  // Offload: refused entries (notTaken) count as scan errors too, but they were seen and are
+  // named below. This group is for what really could not be listed.
+  // Not for a re-copy whose card is not there, or whose card gave no sample back: those have
+  // their own group.
+  const unlisted=r=>{ const x=(r.errorList||[]).filter(e=>e.origin==='source' && !e.notTaken);
+    return cardTrouble(r).scan && !(x.length && x.every(e=>e.sample || (e.cardGone && r.errorList.some(y=>y.absent)))); };
+  if(R.some(unlisted)){
     const dirs=R.flatMap(r=>(r.errorList||[]).filter(isUnlistedFolder));
     // A network share that refuses its own answer is not a failing card: said
     // so, or the operator throws away a good card or a good reader.
@@ -709,6 +806,12 @@ function buildFailureGroups(R){
     if(dirs.length) x.files.push(...dirs.map(e=>{ const why=unlistedReason(e.error); return why ? `${e.file}  (${why})` : e.file; }));
     else x.files.push('(the card could not be listed completely)');
   }
+  // Offload: a file name that failed on two cards is two files, so it is named with its card.
+  // Two cards can have one name as well: then the path says which.
+  const cardsOf=new Map(), named=new Map();
+  for(const r of R) if(r.sourcePath) named.set(r.sourceName,(named.get(r.sourceName)||new Set()).add(r.sourcePath));
+  for(const r of R) if(r.sourcePath||r.sourceName) for(const f of r.failedFiles||[]) cardsOf.set(f,(cardsOf.get(f)||new Set()).add(r.sourcePath||r.sourceName));
+  const at=(r,e,f)=>{ const c=cardsOf.get(f), card=e.card||r.sourceName, name=(named.get(card)||{}).size>1 && (e.cardPath||r.sourcePath) || card; return c && c.size>1 && name ? name+': '+f : f; };
   for(const r of R) for(const e of (r.errorList||[])){
     if(e.phase==='warning' || e.notQuarantined) continue;   // remarks live elsewhere
     // A refusal that reached the summary (one refused card in a batch) has its
@@ -716,20 +819,50 @@ function buildFailureGroups(R){
     // delete it, leaving a window that announces a lost file and explains
     // nothing.
     if(e.refused || e.phase==='setup'){
-      add(g,'refused-'+(r.sourceName||''), `${r.sourceName||'This card'} was not started`,
+      add(g,'refused-'+(r.sourceName||''), recopy ? 'Not copied again' : `${r.sourceName||'This card'} was not started`,   // Offload
+       
         String(e.error||'').replace(/\s+/g,' '), '', 'card').files.push(r.sourceName||'(card)');
       continue;
     }
+    // Offload: an entry the engine refused (engine.js, scanCard): a name with a backslash or
+    // a line break, a name of the app's own files, a link that leads off the card or to a
+    // folder, or something that is no ordinary file. The engine's sentence is the reason.
+    // Before the line below: a name on the card can begin with "(" as well.
+    if(e.notTaken){
+      const t=String(e.error);
+      add(g,'not-taken:'+t,'Left on the card', t.charAt(0).toUpperCase()+t.slice(1), '', e.folder?'folder':'file').files.push(at(r,e,e.file));
+      continue;
+    }
+    if(e.phase==='retry'){   // Offload: main.js did not take the re-copy
+      const t=/already running/.test(String(e.error)) ? 'Another offload is running. Re-copy when it has ended.' : String(e.error);
+      add(g,'retry:'+t,'Not copied again', t.charAt(0).toUpperCase()+t.slice(1)).files.push(...(r.failedFiles||[]).map(f=>at(r,e,f)));
+      continue;
+    }
+    if(e.sample) continue;   // Offload: a file asked to know the card by; the files that were not copied are named below
     if(e.file && String(e.file).startsWith('(')) continue;   // sidecars have their own remark
     if(isUnlistedFolder(e)) continue;                          // named under "could not be read at all"
     // The second read of the card: the copy is there, and the file is named in
     // the group "unstable" above. The destination has nothing to do with it.
     if(e.reread) continue;
-    // Offload: a name with a backslash or a link that leads off the card
-    // (engine.js, scanCard). The engine's sentence is the reason.
-    if(e.notTaken){
+    // Offload: a retry with another card in the reader, one that nothing is known of, or a file
+    // that is not the one of the first run any more.
+    if(e.notSame){
       const t=String(e.error);
-      add(g,'not-taken:'+t,'Left on the card', t.charAt(0).toUpperCase()+t.slice(1)).files.push(e.file);
+      add(g,'same:'+t, e.notSame==='other' ? 'Not the same card' : e.notSame==='changed' ? 'Changed on the card since the first run' : 'Not known to be the same card', t.charAt(0).toUpperCase()+t.slice(1)).files.push(at(r,e,e.file));
+      continue;
+    }
+    // Offload: a file a retry was asked for and the card does not have any more, or that
+    // could not be looked for. No drive had a part in it.
+    if(e.gone || e.absent || e.notFound){
+      const t=String(e.error).replace(/\.$/,'')+'.';
+      add(g,'gone:'+t, e.absent ? 'The card is not connected' : e.notFound ? 'Could not be looked for' : e.nothingSeen ? 'Not on this card' : 'No longer on the card', t.charAt(0).toUpperCase()+t.slice(1)).files.push(at(r,e,e.file));
+      continue;
+    }
+    // Offload: a retry that found a link in its way on the drive (engine.js, linkInTheWay).
+    // The drive refused nothing, the app did not write: its sentence is the reason.
+    if(e.ownReason){
+      const t=String(e.error);
+      add(g,'own:'+t,'Not written again, something is in the way', t.charAt(0).toUpperCase()+t.slice(1)).files.push(at(r,e,e.file));
       continue;
     }
     // Order matters. A read-back that fails with EIO is a verify failure, not a
@@ -742,7 +875,7 @@ function buildFailureGroups(R){
     if(e.phase==='verify' && /mismatch/i.test(String(e.error||''))){
       add(g,'verify','Corrupt on arrival. Read back and compared, they differ',
         'The bad copies were set aside as .ingesto-failed so no wrong file wears a good name.')
-        .files.push(e.file);
+        .files.push(at(r,e,e.file));
       continue;
     }
     const h=humanErrno(e.error);
@@ -753,17 +886,17 @@ function buildFailureGroups(R){
         (onCard ? 'On the card.' : 'On the destination.')+
         (e.phase==='verify'
           ? ' The files below were copied but could not be read back and checked.'
-          : ' The files below were not copied.'), h.code).files.push(e.file);
+          : ' The files below were not copied.'), h.code).files.push(at(r,e,e.file));
       continue;
     }
     if(e.origin==='source'){
       add(g,'src-read','These files could not be read from the card',
-        'The card answered with an error. Try another reader before copying again.').files.push(e.file);
+        'The card answered with an error. Try another reader before copying again.').files.push(at(r,e,e.file));
       continue;
     }
     add(g,'dest-write','These files could not be written to the destination',
       'The drive refused or interrupted the write. Nothing was left under a real name.')
-      .files.push(e.file);
+      .files.push(at(r,e,e.file));
   }
   // Same file failing on two destinations is one file, not two.
   return [...g.values()].map(x=>({ ...x, files:[...new Set(x.files)] })).filter(x=>x.files.length);

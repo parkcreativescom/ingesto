@@ -5,7 +5,9 @@
 //
 //   finishRoll(payload, deps) -> { reports: { rollHtml, rollPdf, rollCsv, dayHtml,
 //                     dayPdf, projectReport }, historyAdded, notified, ejected,
-//                     ejectError, errors: [], notes: [] }
+//                     ejectError, verified, kind, errors: [], notes: [] }
+//                     kind: the verdict as main judged it. 'nolist' is verified too: the
+//                     copies match, and a list of theirs (ASC MHL) could not be written.
 //                     payload: what popover/bindings.js finish() sends.
 //                     deps: { userData, runDests: [{ path, name }] of the run
 //                     main.js started, mode (that run's engine mode: the
@@ -16,7 +18,8 @@
 //                     full window's "keep a history on this computer" is
 //                     off, so the roll is not recorded there), mainRoots (both
 //                     choices for the main drive, for the Day report), appVersion, fontUrl,
-//                     printPdf(htmlPath) -> Buffer, notify({ title, body }),
+//                     printPdf(htmlPath) -> Buffer, notify({ title, body }) -> false
+//                     when it was not shown, or a promise of that (waited for),
 //                     eject(cardPath) -> { ok, error }, inUse(cardPath), cardPrint
 //                     and mounted (ejectCard; the tests give their own) }
 //   finishRun(payload, deps) -> { notified, ejected, ejectError, verified }
@@ -64,7 +67,7 @@ const DAY_RE = /^\d{4}-?\d{2}-?\d{2}$/;
 const written = new Set();
 // The rolls of the offloads of several rolls, as finishRoll judged them:
 // runId -> Map(roll -> { roll, dayNo, shootDate, verified, copied, kind, title, okN,
-// own, known: the paths of its damaged files, of this roll and of earlier ones }).
+// newN: its copies, 0 when it copied nothing; own, known: the paths of its damaged files, of this roll and of earlier ones }).
 // The last few runs only.
 const runs = new Map();
 const RUNS_MAX = 20;
@@ -202,6 +205,7 @@ function copyLine(n, verified) {
   return verified ? c + ' verified.' : c + ', not verified.';
 }
 
+const LIST_STAYS_IN = 'The checksum file is missing; the card stays in.';
 function staysIn(n) { return n + (n === 1 ? ' file is' : ' files are') + ' damaged; the card stays in.'; }
 
 function writeReport(file, content) {
@@ -255,6 +259,9 @@ async function finishRoll(payload, deps) {
     // Every destination the engine started on, for the history: one whose drive went away
     // during the copy has the roll too, and its number and Shooting Day are used.
     const started = [];
+    // The engine makes no roll folder when there is nothing to copy (a card with refused
+    // entries only): then no folder is missing, and one sentence says why there is no report.
+    let nothing = false;
     R.forEach((r, i) => {
       if (r.refused || !r.destPath) return;
       const root0 = rootOf(r);
@@ -265,6 +272,7 @@ async function finishRoll(payload, deps) {
       if (di < 0) { err('Reports', root0 + ' is not a destination of this offload'); return; }
       const root = path.resolve(runDests[di].path), rollDir = path.resolve(r.destPath);
       started.push({ root, dayFolder: report.dayFolderOf(r.relFolder), name: str(runDests[di].name) || path.basename(root) });
+      if (!isDir(rollDir) && !(r.totalFiles > 0) && !(r.copiedFiles > 0) && !(r.skippedFiles > 0)) { nothing = true; return; }
       if (!isDir(rollDir) || !isDir(root)) { err('Reports', r.destPath + ' is not there'); return; }
       const dayFolder = report.dayFolderOf(r.relFolder);
       const reportsDir = dayFolder ? path.join(root, dayFolder, 'Reports') : path.join(root, 'Reports');
@@ -274,30 +282,38 @@ async function finishRoll(payload, deps) {
       }
       dests.push({ r, i, root, rollDir, dayFolder, reportsDir, role: di === 0 ? 'Main' : 'Backup', name: str(runDests[di].name) || path.basename(root) });
     });
+    if (nothing) out.notes.push((runId ? roll + ': ' : '') + 'Nothing was copied, so there is no roll report.');
     const states = R.map(r => destStateOf(r, verifies));
     const allVerified = R.length > 0 && states.every(s => s === 'Verified');
     // What the damage check found, as main holds it. Damaged files make a roll yellow whose
     // copies are all there; one that failed or was stopped keeps its own title.
     const dmg = report.damageOf(D.damage), damagedN = dmg ? dmg.n : 0;
     const complete = states.length > 0 && states.every(s => s === 'Verified' || s === 'Copied, not verified') && !(dmg && dmg.copies.length);
-    const found = kind === 'damaged' || ((kind === 'verified' || kind === 'copied') && !!dmg && (damagedN > 0 || dmg.copies.length > 0));
+    const good = kind === 'verified' || kind === 'nolist';
+    const found = kind === 'damaged' || ((good || kind === 'copied') && !!dmg && (damagedN > 0 || dmg.copies.length > 0));
     // The renderer's verdict, unless it says verified where main does not.
-    const overruled = kind === 'verified' && !allVerified;
+    const overruled = good && !allVerified;
+    // Main goes by the results, not by the panel's kind: a list that is not there is never green.
+    const missing = report.listsMissing(R);
     const verdict = found && !complete ? { kind: 'failed', title: 'Failed', lead: '' }
       : found && damagedN ? { kind: 'damaged', title: report.filesDamaged(damagedN), lead: '' }
       : overruled ? { kind: 'copied', title: 'Copied, not verified', lead: '' }
+      : good && missing ? { kind: 'nolist', title: report.NOLIST, lead: report.nolistLead(R.length, missing) }
       : { kind, title: str(summary.title), lead: str(summary.lead) };
+    out.kind = verdict.kind;
     // Main's word on this roll, for the panel's result: the panel's "verified" counts
     // only when the copies were read back (allVerified), for one roll as for several.
     // Set here, where the verdict is made: a step of the reports that throws later
     // must not turn a roll that was read back into one that was not. For an offload
     // of several rolls the same, as judged here, for finishRun, which says the whole
     // offload once. It goes by the copies alone: damaged files are copied and verified too.
-    out.verified = allVerified && (verdict.kind === 'verified' || (verdict.kind === 'damaged' && kind !== 'copied'));
+    out.verified = allVerified && (verdict.kind === 'verified' || verdict.kind === 'nolist' || (verdict.kind === 'damaged' && kind !== 'copied'));
+    // The copies that hold something new: none when every file was passed over.
+    const newN = R.every(r => r.totalFiles > 0) ? R.length : 0;
     if (runId) {
       const okN = states.filter(s => s === 'Verified' || s === 'Copied, not verified').length;
       runRecord(runId).set(roll, { roll, dayNo, shootDate, verified: out.verified,
-        copied: verdict.kind === 'copied' || verdict.kind === 'damaged' || out.verified, kind: verdict.kind, title: verdict.title || '', okN,
+        copied: verdict.kind === 'copied' || verdict.kind === 'damaged' || out.verified, kind: verdict.kind, title: verdict.title || '', okN, newN, missing,
         own: dmg ? dmg.own.map(f => f.path) : [], known: dmg ? dmg.known.map(f => f.path) : [] });
     }
     if (!started.length && R.some(r => !r.refused && r.destPath)) {
@@ -327,6 +343,7 @@ async function finishRoll(payload, deps) {
           project, roll, dayFolder: started[0].dayFolder, shootDate, dayNo, cameraLetter, media, partial, split, damaged: damagedN,
           destResults: R.map((r, i) => ({ name: i === 0 ? 'Main' : 'Backup', state: states[i] })),
         };
+        if (missing) rec.offload.listsMissing = missing;   // for the Day report; the states stay as they are
         current = { ts: endedAt, rec, dests: started.map(d => ({ name: d.name, path: d.root })) };
         if (D.historyLocal === false) {
           out.notes.push('The history on this computer is off (full window, Settings), so this roll was not added to it.'
@@ -360,14 +377,18 @@ async function finishRoll(payload, deps) {
 
       // 1. The roll report, HTML and CSV, the same bytes on every destination.
       let html = null, csv = null;
-      const hashes = report.manifestHashes(main.rollDir);
+      // From a destination whose ASC MHL this roll wrote: where it could not be written, the
+      // newest one in the folder can be one the card brought. The same for a roll that read
+      // nothing back, was stopped or got no file through: it wrote none at all.
+      const listed = dests.find(d => verifies && !d.r.canceled && (d.r.fileList || []).length > 0 && !report.lacksAscMhl(d.r));
+      const hashes = listed ? report.manifestHashes(listed.rollDir) : new Map();
       try {
         html = report.rollReportHtml(Object.assign({}, common, {
           startedAt, endedAt, source, results: R, destinations, states, verifies,
           verdict,
           partial, partialDays: partialDays.length ? partialDays : null, split,
           skipped, skippedCount, damage: D.damage, autoStarted: !!p.autoStarted, note: str(p.note, 2000),
-          manifest: isDir(path.join(main.rollDir, 'ascmhl')), hashes, csvName: nm.csv,
+          manifest: !!listed && isDir(path.join(listed.rollDir, 'ascmhl')), hashes, csvName: nm.csv,
         }));
       } catch (e) { err('Roll report', e); }
       try {
@@ -469,15 +490,16 @@ async function finishRoll(payload, deps) {
         const title = verdict.kind === 'verified' && allVerified ? roll + ' verified' : roll + ': ' + (verdict.title || 'Finished');
         const day = [dayNo ? 'Shooting Day ' + dayNo : '', shootDate].filter(Boolean).join(', ');
         const where = [project, day].filter(Boolean).join(', ') + '.';
-        const tail = verdict.kind !== 'failed' && (kind === 'verified' || kind === 'copied') ? copyLine(okN, kind === 'verified' && verifies) : 'Do not format this card.';
-        const body = (verdict.kind === 'damaged' && damagedN ? report.damagedLead(dmg, okN, out.verified) + ' ' + where : where + ' ' + tail) + (partial ? ' PARTIAL.' : '');
-        out.notified = D.notify({ title, body }) !== false;
+        const tail = verdict.kind !== 'failed' && (good || kind === 'copied') ? copyLine(okN, good && verifies) : 'Do not format this card.';
+        const body = (verdict.kind === 'damaged' && damagedN ? report.damagedLead(dmg, okN, out.verified, report.newRollLine(roll, newN, out.verified)) + ' ' + where : where + ' ' + tail) + (missing ? ' ' + missing : '') + (partial ? ' PARTIAL.' : '');
+        out.notified = (await D.notify({ title, body })) !== false;
       } catch (e) { err('Notification', e); }
     }
 
     // 7. The eject, asked for and only after every copy was read back.
     if (p.eject === true) {
       if (verdict.kind === 'damaged') out.ejectError = damagedN ? staysIn(damagedN) : (verdict.title || 'Files are damaged') + '; the card stays in.';
+      else if (verdict.kind === 'nolist') out.ejectError = LIST_STAYS_IN;
       else if (verdict.kind !== 'verified' || !allVerified) out.ejectError = 'Not every copy was verified; the card stays in.';
       else if (typeof D.eject === 'function') Object.assign(out, await ejectCard(cardIn(p.source), D));
     }
@@ -516,29 +538,34 @@ async function finishRun(payload, deps) {
     // Damaged files are the title only when every roll was copied: else what failed or did
     // not start is, and the roll says so in the list.
     const hurt = copied && damaged > 0;
+    // Lists that could not be written are the title only when every roll is verified and no
+    // file is damaged; else they are said after what weighs more.
+    const missing = report.listsMissingIn(rows.map(r => ({ roll: r.roll, text: (r.rec && r.rec.missing) || '' })));
+    const nolist = verified && !hurt && rows.some(r => r.rec.missing || r.rec.kind === 'nolist');
     if (hurt) {
       title = span(rows[0].roll, rows[n - 1].roll) + ': ' + report.filesDamaged(damaged);
-      tail = own.size ? 'Do not format this card. Damaged files in ' + rows.filter(r => r.rec.own.length + r.rec.known.length).map(r => r.roll).join(', ') + '.' : 'Do not format this card. ' + report.knownLine(damaged);
+      tail = own.size ? 'Do not format this card. Damaged files in ' + rows.filter(r => r.rec.own.length + r.rec.known.length).map(r => r.roll).join(', ') + '.' : 'Do not format this card. ' + report.knownLine(damaged) + report.newRollLine('', Math.min(...rows.map(r => r.rec.newN)), verified);
     } else if (verified || copied) {
-      title = rolls + ' on ' + days + (verified ? ', verified' : ', copied, not verified');
+      title = nolist ? span(rows[0].roll, rows[n - 1].roll) + ': ' + report.NOLIST : rolls + ' on ' + days + (verified ? ', verified' : ', copied, not verified');
       const dw = rows.map(r => dayWord(r.dayNo)).filter(Boolean);
       tail = span(rows[0].roll, rows[n - 1].roll) + (dw.length ? ', ' + span(dw[0], dw[dw.length - 1]) : '') + '. '
         + copyLine(Number.isFinite(okN) ? okN : 0, verified);
     } else {
       title = nVerified + ' of ' + rolls + ' verified';
-      tail = rows.map(r => r.roll + ' ' + (!r.rec ? 'not started' : r.rec.verified && r.rec.kind !== 'damaged' ? 'verified' : (r.rec.title || 'not verified').toLowerCase())).join(', ')
+      tail = rows.map(r => r.roll + ' ' + (!r.rec ? 'not started' : r.rec.verified && r.rec.kind !== 'damaged' && r.rec.kind !== 'nolist' ? 'verified' : (r.rec.title || 'not verified').toLowerCase())).join(', ')
         + '. Do not format this card.';
     }
     // Dates left on the card say so, as the notification of one roll does.
     const left = (Array.isArray(p.leftOnCard) ? p.leftOnCard : []).some(d => typeof d === 'string' && DAY_RE.test(d));
     const partial = left ? ' PARTIAL.' : '';
     if (typeof D.notify === 'function') {
-      try { out.notified = D.notify({ title, body: (hurt ? tail + (project ? ' ' + project + '.' : '') : (project ? project + '. ' : '') + tail) + partial }) !== false; }
+      try { out.notified = (await D.notify({ title, body: (hurt ? tail + (project ? ' ' + project + '.' : '') : (project ? project + '. ' : '') + tail) + missing.map(t => ' ' + t).join('') + partial })) !== false; }
       catch (e) { out.errors.push('Notification: ' + msg(e)); }
     }
     // The eject, asked for and only after every copy of every roll was read back.
     if (p.eject === true) {
       if (hurt) out.ejectError = staysIn(damaged);
+      else if (nolist) out.ejectError = LIST_STAYS_IN;
       else if (!verified) out.ejectError = 'Not every roll was verified; the card stays in.';
       else if (typeof D.eject === 'function') Object.assign(out, await ejectCard(cardIn(p.source), D));
     }
@@ -565,11 +592,26 @@ async function printPdfElectron(htmlPath) {
       margins: { top: 1, bottom: 1, left: 1, right: 1 } }), 60000, 'Printing the PDF');
   } finally { try { win.destroy(); } catch (_) {} }
 }
+// true only when macOS showed it. It can refuse one (event 'failed'), or say nothing at
+// all: then the answer is false after NOTIFY_MS. The object is kept until it is closed,
+// clicked or failed: one that is garbage collected sends no events.
+const notes = new Set(), NOTES_MAX = 20, NOTIFY_MS = 3000;
 function notifyElectron(o) {
   const { Notification } = require('electron');
-  if (Notification.isSupported && !Notification.isSupported()) return false;
-  new Notification({ title: o.title, body: o.body, silent: false }).show();
-  return true;
+  if (Notification.isSupported && !Notification.isSupported()) return Promise.resolve(false);
+  let n = null, t = null;
+  return new Promise((resolve) => {
+    n = new Notification({ title: o.title, body: o.body, silent: false });
+    const gone = () => notes.delete(n);
+    n.on('show', () => resolve(true));
+    n.on('failed', () => { gone(); resolve(false); });
+    n.on('close', gone);
+    n.on('click', gone);
+    notes.add(n);
+    t = setTimeout(() => resolve(false), NOTIFY_MS);
+    n.show();
+    while (notes.size > NOTES_MAX) notes.delete(notes.values().next().value);
+  }).catch((e) => { notes.delete(n); throw e; }).finally(() => clearTimeout(t));
 }
 function ejectDiskutil(cardPath) {
   const { execFile } = require('child_process');
@@ -633,4 +675,4 @@ function register(ipcMain, ctx) {
   ipcMain.handle('open-report', async (_, p) => openReport(p, (f) => require('electron').shell.openPath(f)));
 }
 
-module.exports = { finishRoll, finishRun, ejectCard, inTurn, writingLast, openReport, register, printPdfElectron, rootOf, destStateOf, skippedOf, fullWindowEntry, historyLocalOn, wasWritten: (p) => written.has(path.resolve(String(p))) };
+module.exports = { finishRoll, finishRun, ejectCard, inTurn, writingLast, notesKept: () => notes.size, openReport, register, printPdfElectron, rootOf, destStateOf, skippedOf, fullWindowEntry, historyLocalOn, wasWritten: (p) => written.has(path.resolve(String(p))) };

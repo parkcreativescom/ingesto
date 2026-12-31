@@ -17,6 +17,8 @@
 //                     date (dayFilter.nonMediaByDay, PLAN section 11): after
 //                     the scan, the files that are not media and the folders
 //                     that belong to other dates are taken out of the run
+//   noteBrought(run)  async: the lists the card brings, into .offload.json
+//                     (projects.js rememberBrought), before the first byte
 //   partialNote(run) -> the OF-1 note of a roll that left media out
 //   mediaCountRefusal(run, DF, scanErrors) -> the OF-E2 text when the card has
 //                     fewer media files of a sound roll's date than the panel
@@ -102,6 +104,22 @@ function mediaCountRefusal(run, DF, scanErrors) {
   if (now >= DF.mediaFiles) return null;
   const files = (n) => n + ' media file' + (n === 1 ? '' : 's');
   return 'The card has ' + files(now) + ' of ' + day + ' now and had ' + DF.mediaFiles + ' when its dates were read. Nothing was written. Set up the card again.';
+}
+
+// A card that brings checksum lists of its own (a delivered roll): noted in the project on
+// every drive of the run. Not on a retry, whose roll has its note. Never stops a run, but it
+// is said: without the note the setup may take those lists for ours.
+async function noteBrought(run) {
+  if (run.options.fixedDestPath) return;
+  const { rememberBrought } = require('./projects');
+  const rels = run.allFiles.map(f => f.destRel), panel = !!run.options.offload;
+  for (let i = 0; i < run.R.length; i++) {
+    const r = run.R[i]; let errors;
+    try { errors = await rememberBrought(r.destPath, rels, panel ? run.destinations[i].path : ''); } catch (e) { errors = [String((e && e.message) || e)]; }
+    if (errors.length) (r.notes || (r.notes = [])).push({ code: 'OF-5',
+      text: 'This card brought checksum lists of an earlier copy, and the project could not note them. Its files may later count as offloaded because of those lists.',
+      detail: errors.join(' ') });
+  }
 }
 
 // The rolls of one offload of a sound card split by date, from the panel:
@@ -205,4 +223,4 @@ function creatorInfo(run) {
   return out;
 }
 
-module.exports = { dayFilterOf, creatorInfo, emptyByDayReason, keepOwnDays, mediaCountRefusal, partialNote, splitOf, ALGO_LABEL };
+module.exports = { dayFilterOf, creatorInfo, emptyByDayReason, keepOwnDays, mediaCountRefusal, noteBrought, partialNote, splitOf, ALGO_LABEL };

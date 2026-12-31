@@ -7,6 +7,7 @@
 // on the other choice for the main drive, or under the name a roll had then. And what the
 // quit question says in the last roll of an offload whose first one did not end well. The
 // real page (lib/panel-page.js) over the real main, engine and finish step, on real folders.
+// Before that: which settings write an MD5, also after a restart.
 //
 //   node scripts/test-damage-return.js
 //
@@ -82,10 +83,46 @@ async function copyIt(page) {
 }
 const again = async (card, kind, days, onlyNew, api) => { const page = await insert(card, kind, api); if (days) choose(page, days, onlyNew); return copyIt(page); };
 const LEAD = 'Do not format this card. 1 file offloaded earlier is damaged and may still be recovered from it.', STAYS = '1 file is damaged; the card stays in.';
+// With the sentence about the new roll, on both drives and read back.
+const leadOf = (r, copies, how) => LEAD + ' ' + (r.rolls.length > 1 ? 'New rolls: ' : r.rolls[0] + ': ') + (copies || '2 copies') + (r.rolls.length > 1 ? ' of each' : '') + (how || ' verified.');
 const lastLine = () => { const LH = require('../src/main/local-history'); return LH.readEntries(userData).map(e => e.rec).slice(-1)[0]; };
 
+// Files with an MD5 in the manifest of each copy, and the CSV's column.
+const md5In = (r) => r.results.map(x => { const d = path.join(x.destPath, 'ascmhl'), xml = fs.readFileSync(path.join(d, fs.readdirSync(d).filter(f => f.endsWith('.mhl')).sort().pop()), 'utf8'); return (xml.match(/<md5 /g) || []).length + ' of ' + (xml.match(/<xxh64 /g) || []).length; })
+  .concat(fs.readFileSync(r.reports.at(-1).rollCsv, 'utf8').split('\n')[0].split(',').includes('MD5') ? 'column' : 'no column').join(', ');
+const prefsFile = path.join(userData, 'offload-prefs.json');
+
 (async () => {
-  await call('offload-prefs-save', { projectsRoot: rootM, backupRoot: rootB, projectsRoot2: '', rolloverHour: 4, verifyLevel: 'verify', ejectAfterVerified: true });
+  // This script again, as the app after a restart: the settings file and a card.
+  if (process.argv[2]) {
+    fs.copyFileSync(process.argv[2], prefsFile);
+    const page = await insert(process.argv[3], 'camera'); page.fire('#btn-settings', 'click'); const on = page.el('st-md5').checked; page.fire('#btn-back', 'click'); await later(50);
+    const r = await copyIt(page); await until(() => MC.running() === 0, 'the last process');
+    console.log('restarted: ' + on + ', ' + r.title + ', ' + md5In(r)); H.cleanup(); process.exit(0);
+  }
+
+  console.log('\nAlso write MD5: off until it is switched on');
+  {
+    const card = H.fresh('MD5_CARD'); put(card, IMG(1), jpg(1), D1); put(card, IMG(2), jpg(2), D1);
+    const NONE = '0 of 2, 0 of 2, no column', BOTH = '2 of 2, 2 of 2, column', held = () => JSON.parse(fs.readFileSync(prefsFile, 'utf8'));
+    const is = (r, want, what) => ok(r.title === 'Verified' && md5In(r) === want, what + ': ' + r.title + ', ' + md5In(r));
+    if (fs.existsSync(prefsFile)) throw new Error('not a fresh profile');
+    await call('offload-prefs-save', { projectsRoot: rootM, backupRoot: rootB });
+    await project('MD5_FRESH'); is(await again(card, 'camera'), NONE, 'a fresh profile');
+    for (const was of [true, false]) {
+      await project('MD5_OLD_' + was); const o = held(); delete o.writeMd5; o.alsoMd5 = was; fs.writeFileSync(prefsFile, JSON.stringify(o));
+      is(await again(card, 'camera'), NONE, 'alsoMd5: ' + was + ' from the released version');
+      await call('offload-prefs-save', { operator: 'bp' }); ok(!('alsoMd5' in held()) && held().writeMd5 === false, 'after a save the old key is gone');
+    }
+    await project('MD5_ON'); const page = await insert(card, 'camera');
+    page.fire('#btn-settings', 'click'); page.fire('#st-md5', 'change', { checked: true }); await until(() => held().writeMd5 === true, 'the setting'); page.fire('#btn-back', 'click'); await later(50);
+    is(await copyIt(page), BOTH, 'switched on in Settings');
+    await project('MD5_RESTART'); const kid = cp.spawnSync(process.execPath, [__filename, prefsFile, card], { encoding: 'utf8' });
+    ok(kid.status === 0 && kid.stdout.includes('restarted: true, Verified, ' + BOTH), 'main and page loaded anew: ' + (kid.stdout.trim().split('\n').pop() || kid.stderr.slice(-300)));
+  }
+
+  // The rest with an MD5: one test below compares by it.
+  await call('offload-prefs-save', { projectsRoot: rootM, backupRoot: rootB, projectsRoot2: '', rolloverHour: 4, verifyLevel: 'verify', ejectAfterVerified: true, writeMd5: true });
 
   for (const kind of ['camera', 'sound']) {
     const snd = kind === 'sound', first = snd ? 'S001' : 'A001', F = snd ? TAKE : IMG, make = snd ? wav : jpg;
@@ -95,10 +132,10 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     ok(one.title === '1 file damaged' && one.own.join() === '1' && drives(name).every(d => entries(d).length === 1), first + ': one file damaged, kept on both drives');
     put(card, F(3), make(3), D2);
     const is = (r, what) => {
-      ok(r.results.every(x => x.success && !x.errors) && r.title === '1 file damaged' && r.kind === 'damaged' && r.lead === LEAD, what + ': ' + r.title + '. ' + r.lead);
+      ok(r.results.every(x => x.success && !x.errors) && r.title === '1 file damaged' && r.kind === 'damaged' && r.lead === leadOf(r), what + ': ' + r.title + '. ' + r.lead);
       ok(r.lines.some(l => l.includes(path.basename(F(2)) + ': the end is missing (offloaded as ' + first + ')')), 'the file and its roll are named: ' + r.lines[0]);
       ok(r.partial.length > 0 && r.partial.every(Boolean) && r.lines.some(l => /PARTIAL/.test(l)) && / PARTIAL\.$/.test(r.note), 'the PARTIAL line and the word in the notification stay: ' + r.note);
-      ok(r.note.includes(': 1 file damaged / ' + LEAD) && r.eject === STAYS, 'the notification says it, and with the eject on: ' + r.eject);
+      ok(r.note.includes(': 1 file damaged / ' + leadOf(r) + ' ') && r.eject === STAYS, 'the notification says it, and with the eject on: ' + r.eject);
       const html = fs.readFileSync(r.reports.at(-1).rollHtml, 'utf8'), csv = fs.readFileSync(r.reports.at(-1).rollCsv, 'utf8');
       ok(/class="verdict warn">1 file damaged</.test(html) && html.includes('1 file offloaded earlier is damaged') && /PARTIAL/i.test(html), 'so does the roll report, PARTIAL too');
       ok(JSON.stringify(lastLine()).includes('"damaged":1'), 'and the history');
@@ -119,7 +156,7 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     } else {
       put(card, F(4), make(4), D3);
       const r = await again(card, kind, [D1, D2, D3], true);
-      ok(r.known.join() === '1' && r.title === '1 file damaged' && r.lead === LEAD, 'every date ticked, only what is new: counted once');
+      ok(r.known.join() === '1' && r.title === '1 file damaged' && r.lead === leadOf(r), 'every date ticked, only what is new: counted once');
       put(card, F(5), make(5), '2026-12-23'); await call('offload-prefs-save', { damageCheck: false });
       const o = await again(card, kind); await call('offload-prefs-save', { damageCheck: true });
       ok(o.known.join() === '1' && o.title === '1 file damaged' && o.eject === STAYS, 'the check switched off: said all the same');
@@ -141,7 +178,7 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
 
   console.log('\nanother roll holds the same damaged file without an entry');
   const CASES = {
-    'a roll of the app before the check, then one that finds it': [{ damageCheck: false, alsoMd5: false }, {}],
+    'a roll of the app before the check, then one that finds it': [{ damageCheck: false, writeMd5: false }, {}],
     'found, then a roll with the check switched off': [{}, { damageCheck: false }],
     'found, then a roll whose check was skipped': [{}, { skip: true }],
   };
@@ -149,11 +186,11 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
   for (const [what, two] of Object.entries(CASES)) {
     const card = camera('RET_HASH' + (++n)), name = await project('HASHES_' + n), rolls = [];
     for (const o of two) {
-      await call('offload-prefs-save', { damageCheck: o.damageCheck !== false, alsoMd5: o.alsoMd5 !== false });
+      await call('offload-prefs-save', { damageCheck: o.damageCheck !== false, writeMd5: o.writeMd5 !== false });
       if (o.skip) { MC.limits.show = 5; onFork = (k) => { k.kill('SIGSTOP'); const t = setInterval(async () => { if (await call('skip-damage-check')) clearInterval(t); }, 5); }; }
       rolls.push(await again(card, 'camera', [D1], false)); onFork = null; MC.limits.show = 1000;
     }
-    await call('offload-prefs-save', { damageCheck: true, alsoMd5: true });
+    await call('offload-prefs-save', { damageCheck: true, writeMd5: true });
     const has = (d) => entries(d).map(x => x.roll).join();
     const want = rolls[two[0].damageCheck === false ? 1 : 0].rolls[0];
     ok(rolls.every(r => r.results.every(x => x.success)) && drives(name).every(d => has(d) === want), what + ': only ' + want + ' has an entry');
@@ -161,7 +198,7 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     const page = await insert(card, 'camera'), k = P(page).su.check; choose(page, [D1], true);
     ok(k.perDay[D1].damaged === 1 && k.knownDamaged.length === 1, 'the line under the date counts it');
     const r = await copyIt(page);
-    ok(r.title === '1 file damaged' && r.lead === LEAD && r.known.join() === '1' && r.eject === STAYS && r.lines.some(l => l.includes('(offloaded as ' + want + ')')), 'only what is new: ' + r.title + ', the card stays in');
+    ok(r.title === '1 file damaged' && r.lead === leadOf(r) && r.known.join() === '1' && r.eject === STAYS && r.lines.some(l => l.includes('(offloaded as ' + want + ')')), 'only what is new: ' + r.title + ', the card stays in');
   }
 
   console.log('\nby the hash, not by the sample; and what is read for it');
@@ -252,8 +289,8 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     {
       const { card, name } = await first('ONCE'); await set({ damageCheck: true }); await again(card, 'camera', [D1], false);
       const list = CD.cardFileList(card, 4), found = await PR.damagedOnCard([{ name, paths: drives(name) }], list, card), f = list.find(x => x.rel === IMG(2));
-      eq(drives(name).map(d => entries(d).map(x => x.roll).join()), ['A001,B001', 'A001,B001'], 'two rolls and both drives have an entry');
-      eq(found.lines, [{ project: name, roll: 'A001', n: 1 }, { project: name, roll: 'B001', n: 1 }], 'a line for each roll');
+      eq(drives(name).map(d => entries(d).map(x => x.roll).join()), ['A001,A002', 'A001,A002'], 'two rolls and both drives have an entry');
+      eq(found.lines, [{ project: name, roll: 'A001', n: 1 }, { project: name, roll: 'A002', n: 1 }], 'a line for each roll');
       eq(found.files, [{ project: name, rel: f.rel, size: f.size, mtimeSec: f.mtimeSec, day: D1, kind: 'JPG', what: 'end', roll: 'A001', dayFolder: '20261219_Day01' }], 'and the file once, as the card\'s list has it');
       const r = await call('card-days', card, 4); eq([r.damagedBefore.filter(x => x.project === name), Object.keys(r).filter(k => /files/i.test(k))], [found.lines, []], 'the page gets the lines and not the files');
       const k = await call('project-card-check', name, card, 4); ok(k.knownDamaged.length === 1, 'the project names the same file');
@@ -364,7 +401,7 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     const swap = (o, k, f) => { const was = o[k]; o[k] = f; return () => { o[k] = was; }; };
     const first = async (id, kind) => { const card = (kind === 'sound' ? sound : camera)('AG_' + id), name = await project('AGAIN_' + id), r = await again(card, kind || 'camera', [D1], false); if (r.own.join() !== '1') throw new Error('day 1 found nothing'); return { card, name, was: drives(name).map(entries) }; };
     const named = (r, x, what, known) => {
-      ok(r.results.every(y => y.success) && r.title === '1 file damaged' && r.lead === LEAD && r.known.join() === (known || '1') && r.own.every(n => n === 0) && r.eject === STAYS
+      ok(r.results.every(y => y.success) && r.title === '1 file damaged' && r.lead === leadOf(r) && r.known.join() === (known || '1') && r.own.every(n => n === 0) && r.eject === STAYS
         && r.lines.filter(l => /\(offloaded as [AS]001\)/.test(l)).length === 1, what + ': ' + r.title + ', known ' + r.known + ', ' + r.eject);
       eq(drives(x.name).map(entries), x.was, 'and the entries on both drives are as before');
     };
@@ -461,6 +498,47 @@ const lastLine = () => { const LH = require('../src/main/local-history'); return
     const r = await again(card, 'sound', [D1, D2], true);
     ok(r.own.join() === '1,0' && r.known.join() === '0,1', 'S003 has one of its own, S004 passes over one');
     eq(r.note, 'S003 to S004: 2 files damaged / Do not format this card. Damaged files in S003, S004. NOTE.', 'the notification names both');
+  }
+
+  console.log('\nonly known damaged files: what is said about the copies of the new roll');
+  {
+    const report = require('../src/main/offload-report'), set = (o) => call('offload-prefs-save', o);
+    // days: new dates, a file on each. change: what is done to the engine's results of roll i.
+    const back = async (id, days, change, api) => {
+      const kind = days.length > 1 ? 'sound' : 'camera', card = (kind === 'sound' ? sound : camera)('NR_' + id); await project('NEWROLL_' + id);
+      const one = await again(card, kind, [D1], false); if (one.own.join() !== '1') throw new Error('day 1 found nothing');
+      days.forEach((d, i) => put(card, (kind === 'sound' ? TAKE : IMG)(3 + i), kind === 'sound' ? wav(3 + i) : jpg(3 + i), d));
+      let i = 0; const startCopy = async (o) => { const R = await call('start-copy', o); if (change) change(R, i++); return R; };
+      return again(card, kind, days, false, Object.assign({ startCopy }, api));
+    };
+    const same = (r, want, what) => ok(r.kind === 'damaged' && r.title === '1 file damaged' && r.own.every(n => n === 0) && r.lead === want && r.note.includes(': 1 file damaged / ' + want + ' NEWROLL_'), what + ': ' + r.lead + ' | ' + r.note);
+    const MADE = ' made, not verified.', empty = (R) => R.forEach(x => { x.totalFiles = 0; x.copiedFiles = 0; x.skippedFiles = 1; });
+    let r = await back('ONE', [D2]); same(r, LEAD + ' A002: 2 copies verified.', 'one roll');
+    r = await back('SPLIT', [D2, D3]); same(r, LEAD + ' New rolls: 2 copies of each verified.', 'two rolls');
+    r = await back('LIST', [D2], (R) => { R[0].sidecarFailed = ['ASC MHL manifest']; });
+    same(r, leadOf(r), 'a checksum file that is missing: the copies were read back'); ok(r.lines.some(l => /could not be written on Main/.test(l)) && / could not be written on Main\./.test(r.note), 'and what is missing is said too');
+    r = await back('NOTHING', [D2], empty); same(r, LEAD, 'every file was passed over: nothing about copies');
+    r = await back('NOTHING_IN_ONE', [D2, D3], (R, i) => { if (i === 0) empty(R); }); same(r, LEAD, 'the same in one roll of two');
+    r = await back('FAILED', [D2], (R) => { R[1].success = false; R[1].errors = 1; });
+    ok(r.kind === 'failed' && r.lead === 'Do not format this card.' && !/verified/i.test(r.lead + r.note), 'a copy that failed: ' + r.lead + ' | ' + r.note);
+    const no = { offloadFinish: async (p) => Object.assign(await call('offload-finish', p), { verified: false }) };
+    r = await back('MAIN_NO', [D2], null, no); ok(r.lead === leadOf(r, '', MADE), 'main says not verified: ' + r.lead);
+    r = await back('MAIN_NO_SPLIT', [D2, D3], null, no); ok(r.lead === leadOf(r, '', MADE), 'of several rolls: ' + r.lead);
+    for (const level of ['size', 'fast']) {
+      await set({ verifyLevel: level });
+      r = await back(level.toUpperCase(), [D2]); same(r, LEAD + ' B001: 2 copies made, not verified.', level);
+      r = await back(level.toUpperCase() + '_SPLIT', [D2, D3]); same(r, LEAD + ' New rolls: 2 copies of each made, not verified.', level + ', two rolls');
+    }
+    await set({ verifyLevel: 'verify', backupRoot: '' });
+    r = await back('SINGLE', [D2]); same(r, LEAD + ' A002: 1 copy verified.', 'one drive');
+    r = await back('SINGLE_SPLIT', [D2, D3]); same(r, LEAD + ' New rolls: 1 copy of each verified.', 'one drive, two rolls');
+    await set({ backupRoot: rootB });
+    const page = await PP.load({ api: {} }), bad = [];
+    for (const roll of ['S002', '']) for (const n of [0, 1, 2, 3]) for (const v of [true, false]) for (const k of [1, 2]) for (const own of roll ? [0, 1] : [0]) {
+      const a = page.get('damagedLead')(own, k, n, v, !roll, page.get('newRollLine')(roll, n, v)), b = report.damagedLead({ own: Array(own), known: Array(k) }, n, v, report.newRollLine(roll, n, v));
+      if (own ? !b.endsWith(a.slice(a.indexOf(' it.') + 4)) || /S002/.test(a + b) : a !== b) bad.push(a + ' | ' + b);
+    }
+    eq(bad, [], 'panel and notification: the same words in every case; with damaged files of its own nothing is added');
   }
 
   await until(() => MC.running() === 0, 'the last process');

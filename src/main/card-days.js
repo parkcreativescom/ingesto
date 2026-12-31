@@ -3,10 +3,10 @@
 // The recording dates on a card, for the panel's Shooting Date choice. Read
 // only: one walk of the card, nothing is ever written on it.
 //
-//   cardDays(cardPath, rolloverHour, fileList?) -> { days: [{ day, files, bytes, mediaFiles,
+//   cardDays(cardPath, rolloverHour, fileList?, unread?) -> { days: [{ day, files, bytes, mediaFiles,
 //                      side: { files, bytes } }], nonMedia: { files, bytes },
 //                      shared: { files, bytes }, total: { files, bytes },
-//                      latestDay, oldestDay }
+//                      latestDay, oldestDay, unread: { folders, files } }
 //                      Media files grouped by shooting day (days ascending);
 //                      everything else is counted apart, since it is copied
 //                      whatever days are picked. Small, for the panel's IPC.
@@ -14,7 +14,9 @@
 //                      section 11) the files that are not media are also
 //                      counted the way that split takes them: `side` with the
 //                      one date of their folder, `shared` into every roll
-//                      (days.js nonMediaDay).
+//                      (days.js nonMediaDay). `unread` is what the walk could
+//                      not read; a caller that hands in its own list hands in
+//                      the counts of that walk too (without them it reads 0).
 //   fileSample(file) -> Promise<string>   async, read only. 16 KB at one
 //                      quarter, half and three quarters of the file (all of it
 //                      under 48 KB), as a hash; an error code ('err:EIO') for
@@ -25,14 +27,17 @@
 //                      file's path, size and date and the samples of the eight
 //                      largest media files: the card in the slot against the
 //                      one a setup read (the 'card-days' IPC adds it as `print`).
-//   cardFileList(cardPath, rolloverHour) -> [{ rel, size, mtimeSec, day, media }]
+//   cardFileList(cardPath, rolloverHour, unread?) -> [{ rel, size, mtimeSec, day, media }]
 //                      Every file the copy would see, for main only (the
-//                      already-offloaded check). day is '' for non-media.
+//                      already-offloaded check). day is '' for non-media. unread:
+//                      an object { folders, files } that what could not be read
+//                      is added to (sentinel.js listAllFiles).
 //
 // Known gaps of the listAllFiles walk, fine for counts but not for picking
 // what to copy: it is synchronous (a card that stops answering blocks main),
-// it drops symlinks the engine would copy, and it skips unreadable folders
-// silently, so counts can be low on a failing card. The engine's own scan
+// it drops symlinks the engine would copy, and it leaves out what it cannot
+// read, so counts can be low on a failing card; `unread` says how much that
+// was, and the panel says it. The engine's own scan
 // errors stay the authority for failures, and a day-selected copy must keep
 // any file missing from this list (treat it as non-media, always copied).
 'use strict';
@@ -55,9 +60,9 @@ function seenByCopy(rel) {
   return !parts[parts.length - 1].startsWith('._');
 }
 
-function cardFileList(cardPath, rolloverHour) {
+function cardFileList(cardPath, rolloverHour, unread) {
   const out = [];
-  for (const f of listAllFiles(String(cardPath || ''))) {
+  for (const f of listAllFiles(String(cardPath || ''), undefined, unread)) {
     if (!seenByCopy(f.p)) continue;
     const media = isMediaFile(f.p);
     out.push({ rel: f.p, size: f.s, mtimeSec: f.m, day: media ? dayOf(f.m * 1000, rolloverHour) : '', media });
@@ -65,12 +70,13 @@ function cardFileList(cardPath, rolloverHour) {
   return out;
 }
 
-function cardDays(cardPath, rolloverHour, fileList) {
+function cardDays(cardPath, rolloverHour, fileList, unread) {
   const byDay = new Map();
   const nonMedia = { files: 0, bytes: 0 };
   const shared = { files: 0, bytes: 0 };
   const total = { files: 0, bytes: 0 };
-  const list = fileList || cardFileList(cardPath, rolloverHour);
+  const missed = unread || { folders: 0, files: 0 };
+  const list = fileList || cardFileList(cardPath, rolloverHour, missed);
   const dirDays = folderDays(list);
   const dayEntry = (day) => {
     let d = byDay.get(day);
@@ -96,6 +102,7 @@ function cardDays(cardPath, rolloverHour, fileList) {
     days, nonMedia, shared, total,
     latestDay: days.length ? days[days.length - 1].day : '',
     oldestDay: days.length ? days[0].day : '',
+    unread: missed,
   };
 }
 

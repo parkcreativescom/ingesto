@@ -193,6 +193,24 @@ for (const f of fs.readdirSync(LANG_DIR).filter(f => f.endsWith('.js'))) {
   }
 }
 
+// ── The history of the full window ─────────────────────────────────────────
+// Offload: a line is a roll. The engine itself, on what renderSessionLog writes.
+console.log('\nthe history: rolls and drives');
+{
+  const P = '/Volumes/RAID/20261205_Commercial';
+  const said = { fr: ['1 bobine · 5 GB', '38 bobines · 5 GB ·', '1 bobine · 5 GB · depuis le 02.11.2026', '38 bobines · 5 GB · depuis le 02.11.2026', 'ce Mac', "N'est plus sur un disque branché\u00a0: " + P],
+                 'zh-CN': ['1 卷 · 5 GB', '38 卷 · 5 GB ·', '1 卷 · 5 GB · 自 02.11.2026 起', '38 卷 · 5 GB · 自 02.11.2026 起', '这台 Mac', '已不在任何已连接的磁盘上：' + P] };
+  for (const [lang, want] of Object.entries(said)) {
+    const store = {}, c = vm.createContext({ Map, console, localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } }, navigator: { language: 'en', languages: ['en'] },
+      document: { readyState: 'loading', documentElement: { lang: '', setAttribute() {} }, body: null, addEventListener() {}, getElementById: () => null } });
+    c.window = c;
+    vm.runInContext(fs.readFileSync(path.join(LANG_DIR, lang + '.js'), 'utf8') + '\n' + ENGINE, c);
+    c.INGESTO_I18N.setLanguage(lang);
+    const got = ['1 roll · 5 GB', '38 rolls · 5 GB · ', '1 roll · 5 GB · since 02.11.2026', '38 rolls · 5 GB · since 02.11.2026', 'this Mac', 'Not on a connected drive any more: ' + P].map(c.INGESTO_I18N.t);
+    ok(got.join('|') === want.join('|'), lang + ': ' + got.join(' | '));
+  }
+}
+
 // ── The name of the app ────────────────────────────────────────────────────
 // "ingesto", in lowercase, like the logo (decided 2.9.1). Only file names
 // (INGESTO_report.html) and the tool name inside the MHL manifests keep the

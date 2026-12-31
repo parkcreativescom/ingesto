@@ -17,8 +17,11 @@ function queueBytes(cardBytes, plan) {
   const reads = (p.verifies ? Math.max(1, p.destinations || 1) : 0) + (p.verifies && p.reread ? 1 : 0);
   return cardBytes * (1 + reads);
 }
+function secondsLeft(done, total, speed) { return speed > 0 && total > done ? (total - done) / speed : 0; }
 // prog: a copy-progress event. state: an object kept across events of one
-// card ({ cardBytes }), filled in here. Returns { done, total, fraction }.
+// card ({ cardBytes }), filled in here. Returns { done, total, fraction }, and while it
+// copies or verifies { left }: the seconds of all that is still to come, 0 when they
+// cannot be told. The engine's own eta ends with the phase it is in.
 function overallProgress(prog, plan, state) {
   const st = state || {};
   const d = prog || {};
@@ -27,7 +30,10 @@ function overallProgress(prog, plan, state) {
     const card = st.cardBytes || 0;
     const total = queueBytes(card, plan);
     const done = Math.min(card, d.copiedBytes || 0);
-    return { done, total, fraction: total > 0 ? Math.min(1, done / total) : 0 };
+    // No eta beside a speed: either all is copied (progress 1) and the read-back is still
+    // to come, or the sizes of this card are only known once read, and no time is.
+    const known = d.eta > 0 || d.progress >= 1;
+    return { done, total, fraction: total > 0 ? Math.min(1, done / total) : 0, left: known ? secondsLeft(done, total, d.speed) : 0 };
   }
   if (d.phase === 'check' || d.phase === 'check-card') {
     const card = d.phase === 'check-card';
@@ -39,7 +45,7 @@ function overallProgress(prog, plan, state) {
   const vTotal = d.totalBytes > 1 ? d.totalBytes : Math.max(0, queueBytes(card, plan) - card);
   const total = card + vTotal;
   const done = card + Math.min(vTotal, d.copiedBytes || 0);
-  return { done, total, fraction: total > 0 ? Math.min(1, done / total) : 0 };
+  return { done, total, fraction: total > 0 ? Math.min(1, done / total) : 0, left: secondsLeft(done, total, d.speed) };
 }
 
 const api = { queueBytes, overallProgress };

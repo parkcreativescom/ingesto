@@ -46,6 +46,32 @@ function isoSec(ms){
 // Windows and most tools use composed (NFC). Without this, an accented clip
 // verified across platforms shows up as BOTH missing and extra.
 function nfc(s){ try { return String(s).normalize('NFC'); } catch(_) { return String(s); } }
+// Offload: two names with the same key are one file on most drives: capitals and the
+// two ways of storing an accent do not count. As APFS does it, character by character:
+// lower case first and upper case after it, so that both sharp s (\u00DF, \u1E9E) are ss, the
+// long s is s and every sigma is one, wherever it stands in the name. The dotless i has the
+// capital I and is a letter of its own all the same: APFS keeps it apart from the i.
+const foldChar = (c) => (c === '\u0131' ? c : c.toLowerCase().toUpperCase().toLowerCase());
+function nameKey(rel) {
+  const s = String(rel);
+  return /^[\x00-\x7f]*$/.test(s) ? s.toLowerCase() : nfc(Array.from(s.normalize('NFD'), foldChar).join(''));
+}
+// Offload: what ends a line in a checksum list, or for the pattern that reads one. The copy
+// refuses a name with one (engine.js, scanCard), the walk of the card counts it (sentinel.js).
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
+// Offload: every <tag>...</tag> of an XML text, as [{ attr, body }]. By searching forward and
+// not with one pattern: over a broken or a made-up file such a pattern starts again at each
+// opening tag and holds the app for minutes. An opening tag without its end ends the list.
+function xmlBlocks(xml, tag) {
+  const out = [], open = new RegExp('<' + tag + '\\b([^<>]*)>', 'g'), close = '</' + tag + '>';
+  for (let m; (m = open.exec(xml));) {
+    const end = xml.indexOf(close, open.lastIndex);
+    if (end < 0) break;
+    out.push({ attr: m[1], body: xml.slice(open.lastIndex, end) });
+    open.lastIndex = end + close.length;
+  }
+  return out;
+}
 // A name that does not exist yet: "X", then "X-2", "X-3"… renameSync replaces
 // its target silently, and one set-aside copy must never erase another.
 function freeName(p) {
@@ -65,4 +91,4 @@ function fmtBytes(n) {
 }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-module.exports = { execFileP, tryExecFile, xmlEsc, isoSec, nfc, freeName, fmtBytes, sleep };
+module.exports = { LINE_BREAK, execFileP, tryExecFile, xmlEsc, isoSec, nfc, nameKey, xmlBlocks, freeName, fmtBytes, sleep };

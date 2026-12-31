@@ -427,6 +427,41 @@ console.log('\na roll with damaged files, and whether it is a copy of this card'
   ok(r.totalIngested === 3 && r.knownDamaged.length === 0 && !r.skipKeysByDay[DAY1].some(k => k.startsWith(clip)), 'the card gave other data for it: the roll does not count for this file, it is new');
 }
 
+console.log('\nthe camera rolls that hold files of a card');
+{
+  const SNDT = '{shootdate}_Day{day}/Sound_Media/{roll}', two = [path.join(MAIN, 'LETTERS'), path.join(BACKUP, 'LETTERS')], c = makeCard('card-letters');
+  for (const d of two) fs.mkdirSync(d);
+  const run = async (letter, rollNo, o) => { o = o || {}; const R = await call('start-copy', { sources: [{ name: 'X', path: o.card || c, shootDate: '20261206', dayNo: 3, camLetter: letter, rollNo }], destinations: (o.on || two).map((p, i) => ({ name: 'D' + i, path: p })), options: Object.assign({}, PRO, { folderTemplate: o.tpl || CAM }) });
+    if (!R.every(r => r.success)) throw new Error('the copy: ' + JSON.stringify(R)); };
+  const rolls = async (o) => (await P.cardVsProject((o && o.on) || two, (o && o.card) || c, 4, (o && o.tpls) || [CAM, SNDT])).cameraRolls || [], said = (l) => l.map(r => r.letter + r.n + ':' + r.files).join(' ');
+  const at2 = (rel, d) => path.join(d || two[0], '20261206_Day03', 'Camera_Media', rel);
+  // Another date in the names of a roll's manifests: when it was made.
+  const madeOn = (rel, day) => { for (const d of two) { const m = path.join(at2(rel, d), 'ascmhl'); for (const n of fs.readdirSync(m)) if (/\.mhl$/.test(n)) fs.renameSync(path.join(m, n), path.join(m, n.replace(/\d{4}-\d{2}-\d{2}_\d{6}Z/, day + '_120000Z'))); } };
+  ok(said(await rolls()) === '', 'nothing offloaded: none');
+  await run('A', 1); let l = await rolls();
+  ok(said(l) === 'A1:4' && /^\d{4}-\d{2}-\d{2}_\d{6}Z$/.test(l[0].made), 'A001 on both drives: each file once (' + JSON.stringify(l) + ')');
+  ok(said(await rolls({ card: makeCard('card-letters-other', true) })) === 'A1:3', 'a file of another size does not count');
+  const alike = makeCard('card-letters-alike'), f0 = path.join(alike, 'CLIPS/A001C001.MOV'), b = fs.readFileSync(f0); b[100] ^= 0xFF; fs.writeFileSync(f0, b); at(f0, T1);
+  ok(said(await rolls({ card: alike })) === '', 'another card with the same names, sizes and dates: none');
+  await run('S', 1, { tpl: SNDT }); ok(said(await rolls()) === 'A1:4', 'a sound roll with the same files is none');
+  await run('B', 1); madeOn('A_CAM/A001', '2026-12-07'); madeOn('B_CAM/B001', '2026-12-08');
+  ok(said(await rolls()) === 'B1:4 A1:4', 'as many in two rolls: the newest first (' + said(await rolls()) + ')');
+  madeOn('A_CAM/A001', '2026-12-09'); ok(said(await rolls()) === 'A1:4 B1:4', 'by when it was made, not by its name');
+  fs.rmSync(at2('A_CAM/A001/CLIPS/A001C003.MOV')); fs.rmSync(at2('A_CAM/A001/CLIPS/A001C003.MOV', two[1]));
+  ok(said(await rolls()) === 'B1:4 A1:3', 'the most files before the newest');
+  for (const d of two) fs.rmSync(at2('B_CAM', d), { recursive: true });
+  await run('C', 4, { on: [two[1]] }); ok(said(await rolls()) === 'C4:4 A1:3', 'a roll on the backup alone counts');
+  for (const d of two) fs.rmSync(at2('A_CAM', d), { recursive: true });
+  const st = fs.statSync(path.join(c, 'CLIPS/A001C001.MOV'));
+  fs.writeFileSync(path.join(two[1], '.offload.json'), JSON.stringify({ damaged: [{ roll: 'C004', dayFolder: '20261206_Day03', path: 'CLIPS/A001C001.MOV', size: st.size, mtime: Math.floor(st.mtimeMs / 1000), kind: 'MOV', what: 'end', card: 'same', sample: 'x' }] }));
+  const r = await P.cardVsProject(two, c, 4, [CAM, SNDT]); ok(said(r.cameraRolls || []) === 'C4:4' && r.knownDamaged.length === 1, 'a damaged file still says whose card it is');
+  // Other folders, set in Settings: known as projectState knows them.
+  const own = '{shootdate}/{roll}_{cardname}', flat = [path.join(MAIN, 'FLAT')]; fs.mkdirSync(flat[0]); await run('D', 7, { on: flat, tpl: own });
+  ok(said(await rolls({ on: flat, tpls: [own, SNDT] })) === 'D7:4' && P.projectState(flat[0], '', [own, SNDT]).byLetter.D === 7, 'a template of the operator: D007 in ' + own);
+  ok(said(await rolls({ on: flat })) === '' && !P.projectState(flat[0], '', [CAM, SNDT]).byLetter.D, 'a folder the templates do not make is no roll, there and here');
+  ok(said(await rolls({ on: two, tpls: ['{roll}'] })) === '' && !P.projectState(two[0], two[1], ['{roll}']).byLetter.C, 'nor one that is deeper than they go');
+}
+
 console.log('\nmanifests: escaped paths, entries without a date');
 {
   const roll = H.fresh('mhl-roll');
@@ -483,6 +518,7 @@ console.log('\nthe IPC handlers');
 
   const chk = await call('project-card-check', 'NIGHT_MARKET', card, 4);
   ok(chk.totalMedia === 4 && chk.totalIngested === 4 && chk.skipKeysByDay[DAY2].length === 2, 'project-card-check sees the card as offloaded');
+  ok((chk.cameraRolls || []).some(r => r.letter === 'A' && r.n === 1 && r.files === 4), 'and names its camera rolls, by the templates in Settings');
   const empty = await call('project-card-check', 'NOT_THERE', card, 4);
   ok(empty.totalMedia === 4 && empty.totalIngested === 0, 'against a project not made yet: nothing offloaded');
 

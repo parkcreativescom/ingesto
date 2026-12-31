@@ -1,3 +1,63 @@
+// Offload: what is open of the run on the screen, over any number of re-copies (S._stand).
+//   by        card and drive -> { r, files, map, lists, broken }
+//             r: its result in the first run, for the paths, the mode and the algorithm
+//             files: not proven yet; one goes only when a re-copy has it copied and checked
+//             map: where Reorganize put them. lists: not written; main says when one is
+//             some, verify: of a drive without a list, what main.js says of it (lackOf)
+//             broken: refused, stopped, or without a drive: no re-copy mends that
+//   lost      card -> file -> the error of a re-copy that says no other one can bring it: it is
+//             not the file of the first run any more, or gone, or the first run left nothing to
+//             know the card by. It stays open in `files`
+//   suspect   the card was not read cleanly, in the first run or in a re-copy: for good.
+//             suspectLater: a re-copy found it. Not one that ran while the card was not
+//             connected, or another card was in its place: it read nothing of this card (the
+//             engine gives notSame no origin, so it is no trouble of the card), and its files
+//             stay open
+//   left      entries the engine never takes, still on the card
+//   missing   cards of the run that never reported back
+function openSet(R, retryOf, unaccounted){
+  const absent = r => { const src=(r.errorList||[]).filter(e=>e.origin==='source' && !e.notTaken);
+    return src.length>0 && src.every(e=>e.cardGone) && !(r.unstableFiles||[]).length; };
+  const key = r => String(r.sourcePath||r.sourceName||'')+'\u0000'+String(r.destPath||r.destName||'');
+  const trouble = r => (r.unstableFiles||[]).length>0 || cardTrouble(r).scan || cardTrouble(r).src;
+  const facts = m => m ? { some:!!m.some, verify:!!m.verify } : {};
+  const begin = (first, missing) => {
+    const o={ by:{}, lost:{}, suspect:first.some(trouble), suspectLater:false, left:first.flatMap(r=>cardTrouble(r).left), missing };
+    for(const r of first){
+      const t=cardTrouble(r), files=[...new Set(r.failedFiles||[])];
+      o.by[key(r)]={ r, files, map:Object.assign({}, r.failedMap), lists:[...(r.sidecarFailed||[])],
+        broken:!r.emptyReason && r.success!==true && (!!r.canceled || !!r.refused || (!files.length && t.others>0)) };
+      Object.assign(o.by[key(r)], facts((r.missingLists||[])[0]));
+    }
+    return o;
+  };
+  if(!retryOf){ S._lastRun=R; S._stand=begin(R, unaccounted.map(s=>s.name||s.path)); return S._stand; }
+  if(!S._stand || S._lastRun!==retryOf){ S._lastRun=retryOf; S._stand=begin(retryOf, []); }
+  const o=S._stand;
+  for(const r of R){
+    let e=o.by[key(r)]; if(!e) e=o.by[key(r)]={ r, files:[], map:{}, lists:[], broken:false };
+    // fileList: what this re-copy has copied and checked. Without one (it never ran) nothing
+    // is proven, unless it says it is a success.
+    const proven=new Set((r.fileList||[]).map(f=>f.path)), all=r.success===true && !r.fileList;
+    e.files=[...new Set((all?[]:e.files.filter(f=>!proven.has(f))).concat(r.failedFiles||[]))];
+    e.map=Object.assign({}, r.failedMap, e.map);
+    const said=r.missingLists || (r.sidecarFailed||[]).map(what=>({ what, on:r.destPath }));
+    const own=said.filter(m=>m.on===r.destPath).map(m=>m.what);
+    e.lists=[...new Set(r.fileList||all ? own : e.lists.concat(own))];
+    for(const m of said){
+      const other=m.on===r.destPath ? e : Object.values(o.by).find(x=>x.r.destPath===m.on);
+      if(other && !other.lists.includes(m.what)) other.lists.push(m.what);
+      if(other) Object.assign(other, facts('verify' in m ? m : null));
+    }
+    // A file that is gone counts only when the card was there and could be listed.
+    const card=String(r.sourcePath||r.sourceName||''), lost=o.lost[card]||(o.lost[card]=Object.create(null));   // a file can be named "constructor"
+    for(const x of (r.errorList||[])) if(x.notSame==='changed' || (x.notSame==='unknown' && !x.again) || (x.gone && !x.nothingSeen && !cardTrouble(r).scan)) lost[x.file]=x;
+    if(trouble(r) && !absent(r)) o.suspect=o.suspectLater=true;
+    for(const x of (r.stillOnCard||[])) if(!o.left.some(y=>y.file===x.file && y.error===x.error)) o.left.push(x);
+  }
+  return o;
+}
+
 // ═══════════════════════════════════════════════════════
 // Summary
 // ═══════════════════════════════════════════════════════
@@ -6,6 +66,16 @@
 // must not be built as though those files were the whole ingest: two files
 // recopied would read "ALL FILES COPIED & VERIFIED", and a card the first run
 // had called suspect would come back green.
+// Offload: the window of a good re-copy sends the operator to Start Ingest. What the window is set
+// to now can keep that from being the whole card in a new folder: said as notes, [] when nothing does.
+function beforeStart(cards){
+  const out=[];
+  if(S.fileFilter) out.push({ code:'OF-7', text:'The file filter is on.', detail:'Switch it off before you press Start Ingest. With it, not every file of the card is copied.' });
+  if(typeof buildTplStr==='function' && !buildTplStr().includes('{counter}')) out.push({ code:'OF-8', text:'The folder template has no {counter}.',
+    detail:'Add {counter} to its last level before you press Start Ingest. Without it the folder can have the name of the one that is there, and then nothing starts.' });
+  if((S.sources||[]).some(s=>s._skipIntent && cards.has(s.path))) out.push({ code:'OF-9', text:'COPY NEW is chosen in the list of cards.', detail:'Files already verified on these drives are passed over. The others go into a new folder.' });
+  return out;
+}
 function showSummary(R, opt){
   const retryOf = (opt && Array.isArray(opt.retryOf)) ? opt.retryOf : null;
   // R holds ONE ENTRY PER (source × destination). Card contents and timings are
@@ -18,14 +88,21 @@ function showSummary(R, opt){
   const G=[...bySrc.values()];
   const sum=(f)=>G.reduce((a,g)=>a+(f(g)||0),0);
   const tf=sum(g=>g[0].totalFiles);
-  const tb=sum(g=>g[0].totalBytes);
   // Clips of what was ingested. Shown only when every card has a count: a
   // total over some of the cards would read as the total of all of them.
-  const clipsKnown = G.length>0 && G.every(g=>g[0].clips!=null);
-  const tc = clipsKnown ? sum(g=>g[0].clips) : null;
   // A file only counts as copied once it made it to EVERY destination of that
   // card — the weakest destination is the honest number.
-  const cf=sum(g=>Math.min(...g.map(r=>r.copiedFiles)));
+  // Offload: a re-copy brings each drive what that drive lacks: there it is the different files
+  // of a card, over all its drives.
+  const again=g=>{ const m=new Map(); for(const r of g) for(const f of r.fileList||[]) m.set(f.path,f.size||0); return m; };
+  const copiedOf=g=>retryOf && g.every(r=>r.fileList || !r.copiedFiles) ? again(g).size : Math.min(...g.map(r=>r.copiedFiles));
+  const cf=sum(copiedOf);
+  // Offload: the engine counts the clips a re-copy was asked for. When not all of it came
+  // through on every drive, that is not the number of clips copied now, so none is given.
+  const clipsOf=g=>retryOf && g.some(r=>(r.fileList||[]).length<Math.max(r.totalFiles||0, again(g).size, 1)) ? null : g[0].clips;
+  const clipsKnown = G.length>0 && G.every(g=>clipsOf(g)!=null);
+  const tc = clipsKnown ? sum(clipsOf) : null;
+  const tb=sum(g=>retryOf && g.every(r=>r.fileList) ? [...again(g).values()].reduce((a,b)=>a+b,0) : g[0].totalBytes);
   const er=R.reduce((a,r)=>a+r.errors,0);
   const dur=sum(g=>g[0].duration);
   // The verdict is the ENGINE's, never re-derived here. A cancel is not an
@@ -51,12 +128,48 @@ function showSummary(R, opt){
   // The same three things failureVerdict blames the CARD for: a card giving
   // different data twice, a card part of which could not be read, and any
   // error the engine attributed to the source.
-  const retrySuspect = !!retryOf &&
-    retryOf.some(r=>((r.unstableFiles||[]).length>0) || r.scanIncomplete===true
-                    || (r.errorList||[]).some(e=>e.origin==='source'));
+  // Offload: an entry the engine refused (notTaken) is none of them: the card was read. It
+  // is still on the card, though, so the re-copy is not green either (retryLeft). Known from
+  // the first run, or found by the retry itself (stillOnCard).
+  // Offload: all of this is asked of what is open since the first run, over every re-copy
+  // (openSet), not of the last one alone.
+  const stand = openSet(R, retryOf, unaccounted);
+  const retrySuspect = !!retryOf && stand.suspect;
+  const leftEntries = !retryOf ? [] : stand.left;
+  const retryLeft = leftEntries.length>0;
+  // Offload: the cards that are not complete although this re-copy is good: files or a drive
+  // still open, or another card without a list. A missing list of a card that is in this
+  // re-copy has its own title (missingSidecars). can: files another re-copy can bring, again:
+  // files only another offload can, gone: neither can. touched: it was part of this re-copy.
+  // unseen: something of it is open that no line of this window names.
+  const lostOf = r => stand.lost[String(r.sourcePath||r.sourceName||'')] || Object.create(null);
+  const retryOpen = [];
+  if(retryOf){
+    for(const e of Object.values(stand.by)){
+      const touched=seenCards.has(e.r.sourcePath||e.r.sourceName);
+      if(!e.files.length && !e.broken && (touched || !e.lists.length)) continue;
+      const name=e.r.sourceName||'a card', card=e.r.sourcePath||name;
+      let x=retryOpen.find(o=>o.card===card); if(!x) retryOpen.push(x={ name, card, can:0, again:0, gone:0, broken:false, refused:null, unseen:false, touched:false });
+      const why=e.files.map(f=>lostOf(e.r)[f]), now=R.find(r=>r.sourcePath===e.r.sourcePath && r.destPath===e.r.destPath);
+      x.can+=why.filter(w=>!w).length; x.again+=why.filter(w=>w && w.notSame).length; x.gone+=why.filter(w=>w && w.gone).length;
+      x.broken=x.broken||e.broken; x.touched=x.touched||touched; if(e.r.refused) x.refused=e.r;
+      x.unseen=x.unseen||e.broken||e.files.some((f,i)=>!why[i] && !(now && (now.failedFiles||[]).includes(f)));
+    }
+    for(const name of stand.missing) retryOpen.push({ name, can:0, again:0, gone:0, unseen:true, touched:false });
+  }
+  // The lists this window speaks of: under a re-copy those still missing on any drive of its cards.
+  const listsOpen = Object.values(stand.by).filter(e=>e.lists.length && seenCards.has(e.r.sourcePath||e.r.sourceName));
   const ok=R.length>0 && !er && !canceled && R.every(r=>r.success===true)
-           && !unaccounted.length && !retrySuspect;
-  S._clearSrcOnClose = ok;      // sources are cleared only after a run that is complete on every card
+           && !unaccounted.length && !retrySuspect && !retryLeft && !retryOpen.length;
+  const missingSidecars=[...new Set(retryOf ? listsOpen.flatMap(e=>e.lists) : R.flatMap(r=>r.sidecarFailed||[]))];
+  // Offload: of the drives without a list: how many lists, whether any drive has one, and the
+  // folders Verify would not take. A result that does not say so is taken for the worse.
+  const lacking = (retryOf ? listsOpen : Object.values(stand.by).filter(e=>e.lists.length)), nLists=lacking.reduce((a,e)=>a+e.lists.length,0);
+  const someList = Object.values(stand.by).some(e=>seenCards.has(e.r.sourcePath||e.r.sourceName) && (!e.lists.length || e.some));
+  const noVerify = lacking.filter(e=>!e.verify), noVerifyOn=[...new Set(noVerify.map(e=>driveNameOf(e.r)))];
+  const oneFolder = Object.values(stand.by).filter(e=>seenCards.has(e.r.sourcePath||e.r.sourceName)).length===1;
+  const noVerifyWhat = !noVerify.length ? '' : oneFolder ? 'This folder' : (noVerify.length===1?'The folder':'The folders')+' on '+noVerifyOn.join(' and ');
+  S._clearSrcOnClose = ok && !missingSidecars.length && !retryOf;      // sources are cleared only after a run that is complete on every card
 
   const ico=document.getElementById('s-ico');
   // Set again below, once failureVerdict() has decided; this keeps the element
@@ -86,7 +199,6 @@ function showSummary(R, opt){
   // A manifest that was not written is not a detail. In a scrolling error list
   // under a green "Complete!" tick, it would go unseen and the operator would
   // eject the card. The title has to lose its promise.
-  const missingSidecars=[...new Set(R.flatMap(r=>r.sidecarFailed||[]))];
   // Two lines, broken by hand: left to wrap on its own this one would put
   // "COPIED &" alone on the first line.
   // The engine counts what was LEFT to copy: on a card whose files were passed
@@ -102,14 +214,16 @@ function showSummary(R, opt){
       ? `${cf} NEW FILE${cf===1?'':'S'} COPIED`
       : (cf<tf?`${cf} OF ${tf} FILES COPIED`:'ALL FILES COPIED');
   const okTitle = missingSidecars.length
-    ? headline+(CHECKED[runMode]||'')+'\nNO MANIFEST WRITTEN'
+    ? headline+(CHECKED[runMode]||'')+(someList ? '\nCHECKSUM FILE'+(nLists===1?'':'S')+' NOT\u00a0WRITTEN' : '\nNO MANIFEST WRITTEN')   // Offload
     : headline+(CHECKED[runMode]||'');
   const tEl=document.getElementById('s-title');
   // What failed decides what the title says. "FINISHED WITH ERRORS" tells the
   // operator nothing: it does not say whether to throw away the drive or the
   // card, and those are opposite conclusions. The title names the drive or the
   // card, never the number of errors.
-  const V = failureVerdict(R, { canceled, ok, okTitle, missingSidecars, retrySuspect });
+  const first = retryOf && ok ? beforeStart(new Set(R.map(r=>r.sourcePath))) : [];   // Offload
+  const V = failureVerdict(R, { first:first.length>0, canceled, ok, okTitle, missingSidecars, retrySuspect, retryLeft, retryOpen, noVerify:noVerifyWhat,
+    recopy:!!retryOf, readBack:runMode===MODE.SECURE || runMode===MODE.PRO });
   tEl.className='sum-h1 '+V.cls;
   tEl.innerHTML=V.title.map(esc).join('<br>');
   const lead=document.getElementById('s-lead');
@@ -211,7 +325,7 @@ function showSummary(R, opt){
   S._cardGroups  = G.map(g => ({ name: g[0].sourceName, path: g[0].sourcePath }));
   const many = G.length>1;
   const cardsHtml = G.map((g,gi)=>{
-    const cfg=Math.min(...g.map(x=>x.copiedFiles));
+    const cfg=copiedOf(g);
     const dests=g.map(x=>({ path:x.destPath||'', idx:R.indexOf(x) }))
       .map(d=>`<div class="sc-dest"><div class="sc-path">${esc(d.path)}</div>`+
                `<button class="mini-btn" data-js="reveal" data-idx="${d.idx}">REVEAL</button></div>`).join('');
@@ -220,7 +334,7 @@ function showSummary(R, opt){
         `<div class="sc-open${many?' clk':''}"${many?` data-js="toggle-card"`:''}>`+
           (many?`<span class="sc-caret" id="sc-car-${gi}">&#9656;</span>`:'')+
           `<span class="sc-name">${esc(g[0].sourceName)}</span>`+
-          `<span class="sc-count">${g[0].clips!=null ? esc(plurClips(g[0].clips))+' · ' : ''}${cfg} file${cfg===1?'':'s'}</span>`+
+          `<span class="sc-count">${clipsOf(g)!=null ? esc(plurClips(clipsOf(g)))+' · ' : ''}${cfg} file${cfg===1?'':'s'}</span>`+
         `</div>`+
         `<button class="mini-btn ej" id="sc-ej-${gi}" style="display:none">EJECT</button>`+
       `</div>`+
@@ -244,14 +358,55 @@ function showSummary(R, opt){
     S._summaryNotes = S._summaryNotes.concat([{
       code:'CV-12',
       text:'This window describes the re-copy, not the whole card.',
-      detail:'The files listed here were copied again into the folders the first run created. Everything the first run had already delivered is unchanged.' }]);
+      detail:(R.some(r=>(r.fileList ? r.fileList.length : r.copiedFiles)>0) ? 'The files copied now went into the folders the first run created. ' : '')+   // Offload
+             'Everything the first run had already delivered is unchanged.' }]);
+    S._summaryNotes = first.concat(S._summaryNotes);   // Offload: before anything else
+    // Offload: Card Tracking knows the files of the first run only when it was on then, and only
+    // from a level that read them back (sentinel.js usableKeysOnRoot).
+    if(ok && !first.some(n=>n.code==='OF-9') && S.writeSentinel && (runMode===MODE.SECURE || runMode===MODE.PRO) && G.every(g=>retryOf.some(r=>r.sourcePath===g[0].sourcePath && r.tracked)))
+      S._summaryNotes = S._summaryNotes.concat([{
+        code:'OF-6',
+        text:'With Card Tracking not every file has to be copied again.',
+        detail:'Take the card out of the list, add it again and choose COPY NEW: files already verified on these drives are passed over.' }]);
     // A successful re-copy says the drive took the file this time. It says
     // nothing about a card that gave different data twice.
-    const suspect = retryOf.some(r=>(r.unstableFiles||[]).length) || retryOf.some(r=>r.scanIncomplete);
+    const suspect = retryOf.some(r=>(r.unstableFiles||[]).length) || retryOf.some(r=>cardTrouble(r).scan);
+    if(!suspect && stand.suspectLater) S._summaryNotes = S._summaryNotes.concat([{   // Offload
+      code:'CV-13',
+      text:'A re-copy could not read this card cleanly.',
+      detail:'A file that copies on another attempt does not clear that. Do not format this card, and copy it again on another reader.' }]);
     if(suspect) S._summaryNotes = S._summaryNotes.concat([{
       code:'CV-13',
       text:'The first run could not read this card cleanly.',
       detail:'A file that copies on the second attempt does not clear that. Do not format this card, and copy it again on another reader.' }]);
+  }
+  // Offload: what is left to do for each card that is not complete. Not when the title, the
+  // groups and the button of this window have said all of it already.
+  { const todo=new Map();
+    for(const o of retryOpen){
+      if(G.length===1 && o.touched && retryOpen.length===1 && !o.unseen && !o.gone && !(o.can && o.again)) continue;
+      if(o.refused){ S._summaryNotes = S._summaryNotes.concat([{
+        code:o.refused.refusalCode||'OF-4', text:o.name+' was not started.',
+        detail:String(((o.refused.errorList||[])[0]||{}).error||'').replace(/\s+/g,' '),
+        todo:'Do not format that card. '+(o.refused.refusalCode==='PF-E9' ? 'Use another counter, or check what is already in there.' : 'Fix this first, then offload it again.') }]); continue; }
+      const k = o.can ? (o.again?'both':'copy') : o.gone && !o.again && !o.broken ? 'gone' : 'again';
+      todo.set(k, (todo.get(k)||[]).concat(o.name));
+    }
+    for(const [k,names] of todo){
+      const one=names.length===1, it=one?'it':'them';
+      S._summaryNotes = S._summaryNotes.concat([{
+        code:'OF-4',
+        text: names.join(', ')+(one?' is':' are')+' not complete.',
+        detail:'A file or a list of '+it+' is still open on a drive since the first run. Do not format '+(one?'that card':'those cards')+
+               { copy:': copy the files that are left first.', both:': copy the files that are left, then offload '+it+' again.',
+                 gone:': a file deleted from '+it+' may still be recovered.', again:': offload '+it+' again.' }[k] }]);
+    } }
+  // Offload: the title and the lead name another card then, and this one is as little cleared.
+  if(retryOpen.length && !retrySuspect && !retryLeft && R.every(r=>r.success===true)){
+    const rest=[...new Set(R.filter(r=>!retryOpen.some(o=>o.card===(r.sourcePath||r.sourceName))).map(r=>r.sourceName))];
+    if(rest.length) S._summaryNotes = S._summaryNotes.concat([{
+      code:'OF-10', text:'This re-copy does not clear '+rest.join(', ')+' either.',
+      detail:rest.length===1 ? 'Do not format that card before a whole offload of it ends green.' : 'Do not format those cards before a whole offload of each ends green.' }]);
   }
   if(unaccounted.length){
     S._summaryNotes = S._summaryNotes.concat([{
@@ -267,18 +422,32 @@ function showSummary(R, opt){
   if(missingSidecars.length){
     // Which drive. "the destination" would be anonymous, and on a two-drive
     // ingest the other folder is perfectly re-verifiable.
-    const on=[...new Set(R.filter(r=>(r.sidecarFailed||[]).length).map(driveNameOf))];
-    const list = missingSidecars.length===1 ? 'The '+missingSidecars[0]
-               : 'The '+missingSidecars.slice(0,-1).join(', the ')+' and the '+missingSidecars.slice(-1);
+    // Offload: a re-copy to one drive also says what another drive of the same card lacks:
+    // each list with its own drive, and drives that lack the same ones in one sentence.
+    const by=new Map();
+    for(const e of (retryOf ? listsOpen : R.map(r=>({ r, lists:r.sidecarFailed||[] })))) for(const what of e.lists){
+      const d=driveNameOf(e.r);
+      by.set(d, (by.get(d)||new Set()).add(what));
+    }
+    const on=[...by.keys()], same=new Map();
+    for(const [d,what] of by){ const k=[...what].sort().join('|'); if(!same.has(k)) same.set(k,{ what:[...what], on:[] }); same.get(k).on.push(d); }
+    // The names and the sentence of the panel (listsMissing).
+    const NAMES=[['ASC MHL manifest','ASC MHL'],['MHL manifest','MHL'],['checksum list','checksum list']];
+    const said=[...same.values()].map(x=>{ const n=NAMES.filter(k=>x.what.includes(k[0])).map(k=>k[1]).concat(x.what.filter(w=>!NAMES.some(k=>k[0]===w)));
+      return 'The checksum file'+(n.length>1 ? 's ('+n.slice(0,-1).join(', ')+' and ' : ' (')+n[n.length-1]+') could not be written on '+x.on.join(' and ')+'.'; });
     S._summaryNotes = S._summaryNotes.concat([{
       code:'SIDECAR',
-      text: list+' could not be written to '+(on.length===1?on[0]:on.join(' and '))+'.',
+      text: said.join(' '),
       // "Every file was copied and verified" is only true when nothing else
       // failed. On a run that also lost files, this remark would sit under a
       // red title and tell the operator the opposite of what the title says.
-      detail:(ok ? 'Every file was copied and verified. But '+(on.length>1?'those folders':'that folder')
-                 : 'On top of what failed above, '+(on.length>1?'those folders':'that folder'))+
-             ' cannot be re-verified later, and EJECT stays off: the card is the only original left.' }]);
+      // Offload: a folder Verify still takes by another list is not called lost for it.
+      detail: noVerify.length
+        ? (ok ? 'Every file was copied and verified. But ' : 'On top of what failed above, ')+
+          (noVerify.length<lacking.length ? noVerifyWhat.replace(/^T/,'t') : noVerify.length>1?'those folders':'that folder')+
+          ' cannot be re-verified later, and EJECT stays off: the card is the only original left.'
+        : (ok ? 'Every file was copied and verified.' : 'This comes on top of what failed above.')+
+          ' EJECT stays off because not every checksum file was written.' }]);
   }
   renderSummaryNotes(S._summaryNotes);
   document.getElementById('s-cards').innerHTML =
@@ -321,9 +490,11 @@ function showSummary(R, opt){
       cv.innerHTML =
         `<div class="s-note cv-note">`+
         `<b>The extra card check did not really run</b><br>`+
+        // Offload: a re-copy speaks of its own files only.
+        (retryOf ? `The files copied now were verified on the destination. The card re-read was answered by the computer's memory, not by the card itself, so it couldn't test the card's health.` :
         `Your footage is fine: every file was copied and verified on the destination.<br>`+
         `But the card re-read was answered by the computer's memory, not by the card itself, `+
-        `so it couldn't test the card's health. Consider this ingest verified at <b>SECURE</b> level.`+
+        `so it couldn't test the card's health. Consider this ingest verified at <b>SECURE</b> level.`)+
         `<div class="s-note-d">`+
         // The footnote must state what was actually measured, not an inference
         // from pass speeds: the verdict comes from a direct test, so the
@@ -363,7 +534,10 @@ function showSummary(R, opt){
   // translated with the raw code kept small and grey at the end, for the person
   // reading a bug report, not for the shooter.
   const eb=document.getElementById('s-errs');
-  const groups = buildFailureGroups(R);
+  // Offload: under a re-copy, the refused entries that are still on the card too.
+  // And the files that no re-copy can bring, also when this one was not asked for them.
+  const lostEntries = !retryOf ? [] : Object.values(stand.by).flatMap(e=>e.files.map(f=>lostOf(e.r)[f]).filter(Boolean).map(x=>({ ...x, card:e.r.sourceName, cardPath:e.r.sourcePath })));
+  const groups = buildFailureGroups(R.concat({ errorList:leftEntries.concat(lostEntries) }), !!retryOf);
   if(groups.length){
     eb.style.display='block';
     document.getElementById('s-errlist').innerHTML = groups.map((g,gi)=>
@@ -382,7 +556,8 @@ function showSummary(R, opt){
     document.getElementById('s-errlist').querySelectorAll('[data-js="fail-group"]').forEach((h, gi) => { h.onclick = function(){ toggleFailGroup(gi); }; });
   } else eb.style.display='none';
   // Sound notification (only when the copy was not cancelled)
-  if(!canceled) playIngestSound(ok);
+  // Offload: a re-copy never clears the card, so a good one has the sound of the other yellow results.
+  if(!canceled) playIngestSound(ok && !retryOf);
   // No separate "This card may be failing" panel: the title, the constant line
   // and the cause block already say it, and the advice (check the files by
   // eye, prefer another copy) lives in the cause block itself.
@@ -390,7 +565,6 @@ function showSummary(R, opt){
   // Collect files that failed copy/verify, grouped by source+destination,
   // so the user can re-copy only those (into the same folder).
   // Kept for the retry window, which has to be able to say what it is fixing.
-  if(!retryOf) S._lastRun = R;
   // Set aside copies ACCUMULATE across attempts. A first failure leaves
   // "X.MOV.ingesto-failed", a second leaves "X.MOV.ingesto-failed-2", and each
   // run only knows about its own: handing the retry just the latest list would
@@ -406,11 +580,15 @@ function showSummary(R, opt){
       const k = qKey(r);
       seen[k] = [...new Set((seen[k]||[]).concat(r.quarantinedPaths||[]))];
     } }
-  S._failedGroups = R.filter(r => Array.isArray(r.failedFiles) && r.failedFiles.length).map(r => ({
+  // Offload: every file that is open since the first run, not only what the last re-copy
+  // failed: a file it was stopped before is as unproven as one that failed. Not the ones that
+  // no re-copy can bring (lost): those stay open, and only another offload of the card helps.
+  S._failedGroups = Object.values(stand.by).map(e => ({ ...e, files:e.files.filter(f=>!lostOf(e.r)[f]) })).filter(e => e.files.length).map(({ r, files, map }) => ({
     sourcePath: r.sourcePath, sourceName: r.sourceName,
     destPath:   r.destPath,  destName: (r.destPath||'').split(/[\\/]/).pop(),
-    mode:       r.mode,      files: r.failedFiles,
-    destRelMap: r.failedMap || {},   // original destination paths (Reorganize runs)
+    mode:       r.mode,      files,
+    destRelMap: map,         // original destination paths (Reorganize runs)
+    sameCard:   r.sameCard,  // Offload: how the first run's card is known again (main.js markCards)
     // The exact *.ingesto-failed paths THIS run created. The retry deletes
     // those and nothing else: deriving them from a name pattern could erase a
     // delivered file the card itself carried under that name.
@@ -441,7 +619,7 @@ function showSummary(R, opt){
     const rs=document.getElementById('sum-resume');
     if(rs) rs.style.display = S._resumeFrom ? '' : 'none'; }
 
-  setupEjectButtons(R, G, { ok });
+  if(!missingSidecars.length && !retryOf) setupEjectButtons(R, G, { ok });
   document.getElementById('sum-ov').classList.add('open');
 }
 function closeSummary(){
@@ -475,6 +653,7 @@ async function recopyFailed(){
   { const t=document.getElementById('h-title'); if(t){ t.textContent='Re-copying failed files'; t.style.color=''; } }
   resetSpark();
   const results=[];
+  let busy=false;   // Offload: main.js refused the first one, because another offload is running
   for(const g of groups){
     // A cancel during the retry must stop the remaining groups. Each
     // recopyFailed() call clears the cancel flag in the main process, so
@@ -491,7 +670,7 @@ async function recopyFailed(){
         // nothing had ever checksummed.
         mode:g.mode, proAlgo:(g._pro&&g._pro.algo)||S.proAlgo,
         proDoubleRead:(g._pro?g._pro.dbl:S.proDoubleRead), files:g.files,
-        destRelMap:g.destRelMap||{}, quarantined:g.quarantined||[],
+        destRelMap:g.destRelMap||{}, quarantined:g.quarantined||[], sameCard:g.sameCard,
       });
       if(r) results.push(r);
     }catch(e){
@@ -499,6 +678,7 @@ async function recopyFailed(){
       // one destination failed outright would still show "Transfer Complete"
       // and the re-copy button would disappear for the destination never
       // retried.
+      if(!results.length && /already running/.test(String(e && e.message))){ busy=true; break; }   // Offload
       console.error('recopyFailed', e);
       results.push({ success:false, canceled:false, sourceName:g.sourceName, sourcePath:g.sourcePath,
         destPath:g.destPath, mode:g.mode, totalFiles:g.files.length, copiedFiles:0,
@@ -515,6 +695,14 @@ async function recopyFailed(){
   setIngestLock(false);
   tfExit();
   updateBtn();
+  // Offload: nothing was tried, so the window is the one it was, with the reason in it.
+  if(busy){
+    S._lateNotes=(S._lateNotes||[]).filter(n=>n.code!=='OF-5');
+    addSummaryNote({ code:'OF-5', text:'Another offload is running. Re-copy when it has ended.' });
+    document.getElementById('sum-ov').classList.add('open');
+    const last=document.getElementById('s-notes').lastElementChild; if(last) last.scrollIntoView({ block:'nearest' });
+    return;
+  }
   // The window of the retry, told as a retry: the first run's results are
   // handed over so it cannot present a handful of recopied files as a card.
   showSummary(results, { retryOf: S._lastRun || [] });

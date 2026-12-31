@@ -63,6 +63,27 @@ console.log('\nwhat the panel proposes');
   ok(L('rollName')(empty) === 'A001' && empty.dayNo === 1, 'a new project: A001, Day01');
 }
 
+console.log('\na card that comes back keeps its camera letter');
+{
+  const NOCAM = Object.assign({}, CARD, { camera: null }), rolls = (...l) => ({ perDay: {}, cameraRolls: l.map(([letter, n, files]) => ({ letter, n, files, made: '' })) });
+  const at = (card, check, state) => { const x = { card, days: DAYS, allDays: DAYS.days, state: state === undefined ? STATE : state, check, today: '2026-12-06' }; L('workOut')(x); return x; };
+  const says = (x) => L('rollName')(x) + ' ' + L('rollSourceText')(x), NEXT = ': next roll for this camera (M)', TODAY = ' Next roll for this camera in the project (M)', FREE = ' Camera not recognized: next free letter (M)';
+  let x = at(NOCAM, rolls(['A', 2, 3]));
+  ok(says(x) === 'A003 Same card as A002' + NEXT && x.letterSource === 'roll', 'a camera nobody knows, its files in A002: ' + says(x));
+  x = at(NOCAM, rolls(['B', 1, 9], ['A', 2, 3])); ok(says(x) === 'B002 Same card as B001' + NEXT, 'files in two rolls: the first that main names (' + says(x) + ')');
+  x = at(NOCAM, rolls(['A', 1, 3])); ok(says(x) === 'A003 Same card as A001' + NEXT, 'A002 is of another card: A003, the next one of that letter');
+  x = at(CARD, rolls(['B', 1, 4])); ok(says(x) === 'B002 Same card as B001' + NEXT, 'the second body of a model the project remembers as A: B stays (' + says(x) + ')');
+  L('stepLetter')(x, 1); ok(says(x) === 'C001' + TODAY && x.letterSource === 'manual', 'a letter set by hand: ' + says(x));
+  L('stepLetter')(x, -1); ok(says(x) === 'B002' + TODAY, 'and stepped back it is still the one set by hand');
+  x = at(NOCAM, rolls(['A', 2, 3])); L('setRoll')(x, 7); x.check = rolls(['B', 1, 9]); L('workOut')(x); ok(says(x) === 'A007' + TODAY, 'a number set by hand holds its letter, whatever the project answers later');
+  x = at(Object.assign({}, NOCAM, { label: 'B005' }), rolls(['A', 2, 3])); ok(says(x) === 'B005 From the card name B005 (A)', 'a card named B005: ' + says(x));
+  x = at(NOCAM, rolls()); ok(says(x) === 'C001' + FREE, 'not recognized, nothing in the project: ' + says(x));
+  x = at(NOCAM, null, null); ok(says(x) === 'A001' + FREE, 'nor in a new project: ' + says(x));
+  L('stepLetter')(x, 1); ok(says(x) === 'B001' + TODAY, 'its letter set by hand: the line as before');
+  x = at(NOCAM, rolls()); L('setKind')(x, 'sound'); ok(says(x) === 'S004 Next sound roll in the project (M)', 'Sound pressed: the line of sound');
+  x = at(Object.assign({}, CARD, { camera: { brand: 'DJI', model: 'Osmo' } }), rolls()); ok(says(x) === 'C001' + TODAY, 'a recognized camera that is new to the project: the line as before');
+}
+
 console.log('\nthe destination preview is the engine\'s folder');
 {
   const su = setup();
@@ -117,9 +138,9 @@ console.log('\nthe start payload');
   ok(lv('verify').mode === 'pro' && lv('verify').proDoubleRead === false && lv('verify').ascMhl === true, 'Verify copies: PRO without the re-read');
   ok(lv('size').mode === 'normal' && lv('size').ascMhl === false && lv('fast').mode === 'fast' && lv('fast').ascMhl === false, 'size check and copy only: no manifest');
   const md5 = (o) => { const x = L('startPayload')(setup(), Object.assign({}, PREFS, o), {}).options; return x.extraHash + ' ' + x.proAlgo + ' ' + x.cksumList; };
-  ok(md5({ alsoMd5: true }) === 'md5 xxh64 false' && md5({}) === 'md5 xxh64 false', 'Also write MD5: asked for beside xxHash64, which stays the one compared, and no .md5 list');
-  ok(!('extraHash' in L('startPayload')(setup(), Object.assign({}, PREFS, { alsoMd5: false }), {}).options), 'switched off: not asked for');
-  ok(/id="st-verify"[^\n]*\n\s*<\/div>\s*<div class="field">\s*<label class="check"><input id="st-md5" type="checkbox" aria-describedby="st-md5-hint"><span>Also write MD5<\/span><\/label>\s*<div id="st-md5-hint" class="hint indent">[^<]*The two levels without verification write no MD5\.<\/div>\s*<label class="check"><input id="st-damage" type="checkbox" aria-describedby="st-damage-hint"><span>Look for damaged files<\/span><\/label>\s*<div id="st-damage-hint" class="hint indent">[^<]+<\/div>\s*<\/div>/.test(html), 'in Settings a field behind Verification with two switches, MD5 and Look for damaged files, each with its hint');
+  ok(md5({ writeMd5: true }) === 'md5 xxh64 false', 'Also write MD5: asked for beside xxHash64, which stays the one compared, and no .md5 list');
+  ok([{}, { writeMd5: false }, { writeMd5: 'yes' }, { writeMd5: 1 }, { alsoMd5: true }].every(o => !('extraHash' in L('startPayload')(setup(), Object.assign({}, PREFS, o), {}).options)) && L('md5On')(null) === false, 'not asked for when it is off, missing or no real true, nor for the old key');
+  ok(/id="st-verify"[^\n]*\n\s*<\/div>\s*<div class="field">\s*<label class="check"><input id="st-md5" type="checkbox" aria-describedby="st-md5-hint"><span>Also write MD5<\/span><\/label>\s*<div id="st-md5-hint" class="hint indent">xxHash64 checks every copy\. Switch this on when a client asks for MD5: it goes into the ASC MHL and the CSV report\. Fast cards copy slower with it\. The two levels without verification use neither\.<\/div>\s*<label class="check"><input id="st-damage" type="checkbox" aria-describedby="st-damage-hint"><span>Look for damaged files<\/span><\/label>\s*<div id="st-damage-hint" class="hint indent">[^<]+<\/div>\s*<\/div>/.test(html), 'in Settings a field behind Verification with two switches, MD5 and Look for damaged files, each with its hint');
   const one = L('startPayload')(setup(), Object.assign({}, PREFS, { backupRoot: '' }), {});
   ok(one.destinations.length === 1, 'no backup set: one destination');
 }
@@ -229,6 +250,9 @@ console.log('\nauto-start (opt-in)');
   ok(!L('autoStartOk')(setup(), PREFS, today), 'off in Settings: never');
   ok(!L('autoStartOk')(setup(), on, Object.assign({}, today, { days: DAYS })), 'a card with an older date: no');
   ok(!L('autoStartOk')(setup({ letterSource: 'free' }), on, today), 'a camera the project does not know: no');
+  const FROM = { letter: 'B', letterSource: 'roll' };
+  ok(L('autoStartOk')(setup(FROM), on, today) && !L('autoStartOk')(setup(FROM), PREFS, today), 'a known camera whose letter is that of a roll with this card\'s files: counts down, and not when it is off');
+  ok(!L('autoStartOk')(setup(Object.assign({ card: Object.assign({}, CARD, { camera: null }) }, FROM)), on, today) && !L('autoStartOk')(setup(Object.assign({ card: Object.assign({}, CARD, { camera: { brand: 'DJI', model: 'Osmo' } }) }, FROM)), on, today), 'a camera nobody knows, or one new to the project, with such a roll: no');
   ok(!L('autoStartOk')(setup(), on, Object.assign({}, today, { check: { totalIngested: 2 } })), 'files already offloaded: no');
   ok(!L('autoStartOk')(setup(), on, Object.assign({}, today, { collision: { folder: 'x' } })), 'roll folder exists: no');
 }
@@ -387,7 +411,7 @@ console.log('\nrunning the rolls, one after another');
   ok(r.next === -1 && r.done.length === 3, 'a refused roll of a new offload does not end it either');
   t = stand({ throwAt: 1 });
   r = await L('runRolls')(rolls, 0, t.api);
-  ok(r.done.length === 3 && r.done[1].results[0].refused && r.done[1].results[0].errorList[0].error === 'engine gone', 'an engine that throws is a refused roll, said as such');
+  ok(r.done.length === 3 && r.done[1].results[0].threw && !r.done[1].results[0].refused && r.done[1].results[0].errorList[0].error === 'engine gone', 'an engine that throws is a failed roll, not a refused one, and the next one runs');
   // Another card in the slot
   t = stand({ same: (log) => (log.includes('finish1') ? 'other' : true) });
   r = await L('runRolls')(rolls, 0, t.api);
@@ -529,7 +553,9 @@ console.log('\nthe words of the panel (review D)');
   const stick = (css.match(/#scr-setup \.actions\{[^}]*\}/) || [''])[0];
   ok(/position:sticky/.test(stick) && /bottom:0/.test(stick) && /background:var\(--bg\)/.test(stick) && /z-index:1\b/.test(stick), 'the setup\'s buttons stick to the bottom of the window, under the lists (z-index 10)');
   ok(/\.dd-list\{[^}]*z-index:10/.test(css) && /\.cal-pop\{[^}]*z-index:10/.test(css), 'the dropdowns and the calendar are above them');
-  ok(/\.lead\{[^}]*margin-bottom:var\(--s3\)/.test(css), 'the done list sits --s3 under its lead');
+  ok(/\.dd-list\{[^}]*max-height:\d+px;overflow:hidden auto;/.test(css) && !/\.dd-list[^{}]*\{[^}]*overflow(-y)?:hidden[;}]/.test(css), 'a long list of projects scrolls inside its round corners');
+  ok(/\.dd-list li span:first-child\{overflow-wrap:anywhere;\}/.test(css), 'and a long name wraps in its row: nothing scrolls sideways, so its end would be cut off');
+  ok(/\.lead\{[^}]*margin-bottom:var\(--s4\)/.test(css), 'the done list sits --s4 under its lead');
   const lb = (css.match(/\.link-btn\{[^}]*\}/) || [''])[0];
   const theme = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'theme.css'), 'utf8');
   const tsm = Number((theme.match(/--t-sm:\s*(\d+(?:\.\d+)?)px/) || [])[1]);
@@ -617,7 +643,7 @@ console.log('\nthe setup and the wiring of the roll loop');
   ok(/P\.cards\.some\(c => c\.path === dn\.cardPath\)/.test((B.match(/bind\('#dn-resume'[\s\S]*?\}\);/) || [''])[0]), 'Resume needs a card mounted at that path (and checks it again)');
   // Review C3
   const ins = (B.match(/API\.onCardInserted\([\s\S]*?\n\}\);/) || [''])[0];
-  ok(/opensSetup\(\{ screen: P\.screen, back: P\.back, done: P\.done, shown \}\)/.test(ins) && /else if \(P\.screen === 'done'\) renderDone\(\)/.test(ins), 'a new card goes through opensSetup (which keeps a result that offers Resume), and a card arriving draws the result again');
+  ok(/opensSetup\(\{ screen: P\.screen, back: P\.back, done: P\.done, shown \}\)/.test(ins) && /else if \(P\.screen === 'done'\) renderDone\(\)/.test(ins), 'a new card goes through opensSetup (which keeps a result that is held), and a card arriving draws the result again');
   const shown = (B.match(/API\.onPopoverShown\([\s\S]*?\n\}\);/) || [''])[0];
   ok(/if \(P\.screen === 'done'\) renderDone\(\)/.test(shown), 'the look at the cards when the panel opens draws the result again');
   ok(/API\.onIngestBusy\([^\n]*P\.screen === 'done'\) renderDone\(\)/.test(B), 'another offload starting or ending draws the result again');
@@ -777,6 +803,20 @@ console.log('\nreview 3, 4, 5: the running screen between rolls');
   run.reporting = false; run.checking = true; RR(null);
   ok(els['rn-phase'].textContent === 'Checking the card', 'while the card is compared: "Checking the card", not the reports');
   ok(els['rn-bar'].style.width === '0%' && els['rn-bar'].className === 'bar-fill' && els['rn-bar-wrap'].attrs['aria-valuenow'] === '0' && ['rn-bytes', 'rn-files', 'rn-speed', 'rn-eta'].every(id => els[id].textContent === '-') && ['rn-file', 'rn-errors'].every(id => els[id].textContent === '') && els['rn-errors'].hidden === true, 'and the gauge, the counts, the file and the errors of the roll before are gone');
+  // TIME LEFT goes with DONE beside it: 2 copies read back and the card read again, 4 times the card.
+  {
+    const shown = (o, plan) => { run.checking = false; run.state = {}; run.plan = plan || { destinations: 2, verifies: true, reread: true };
+      const says = []; for (const x of [].concat(o)) { RR(Object.assign({ totalFiles: 4, remainingFiles: 0, copiedFiles: 1, errors: 0 }, x)); says.push(els['rn-eta'].textContent); } return says.join('|'); };
+    const cp = (o) => Object.assign({ phase: 'copy', copiedBytes: 2e8, totalBytes: 1e9, progress: 0.2, speed: 1e8, eta: 8 }, o);
+    const over = cp({ copiedBytes: 1e9, progress: 1, eta: 0 }), ver = (o) => Object.assign({ phase: 'verify', pass: 'dest', destIndex: 0, copiedBytes: 0, totalBytes: 3e9, progress: 0, speed: 1e8, eta: 30 }, o);
+    ok(shown(cp()) === '38 s', 'while it copies the time left counts the read-back and the second read too (' + shown(cp()) + ')');
+    ok(shown([over, ver()]) === '30 s|30 s', 'all copied: the time of the read-back, and the same when it begins (' + shown([over, ver()]) + ')');
+    ok(shown([over, ver({ copiedBytes: 1e9, eta: 20 }), ver({ pass: 'source', copiedBytes: 25e8, eta: 5 }), ver({ pass: 'source', copiedBytes: 3e9, progress: 1, eta: 0 })]) === '30 s|20 s|5 s|-', 'it runs down to the end over both passes');
+    ok(shown([cp(), over], { destinations: 2, verifies: false }) === '8 s|-', 'a mode without a read-back: the copy alone');
+    ok(shown([cp({ speed: 0, eta: 0 }), cp({ copiedBytes: 0, totalBytes: 0, progress: 1, speed: 0, eta: 0 }), over, ver({ speed: 0, eta: 0 })]) === '-|-|30 s|-', 'no speed yet: no time');
+    // What the engine sends for a card whose sizes are only known once read: a speed, eta 0, progress by files.
+    ok(shown([cp({ eta: 0, progress: 0.25 }), cp({ eta: 0, progress: 0.75, copiedBytes: 2e9 }), cp({ eta: 0, progress: 0.75, totalBytes: 0 })]) === '-|-|-', 'sizes only known once read: no time while it copies, not even past the announced size');
+  }
   run.checking = false; RR(null);
   ok(els['rn-phase'].textContent === 'Starting' && els['rn-roll'].textContent === rolls[1].roll && /^Roll 2 of 3/.test(els['rn-step'].textContent), 'a roll about to start: Starting, under its own name and step');
   const B = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'popover', 'bindings.js'), 'utf8');
@@ -997,8 +1037,8 @@ console.log('\nthe damage check: the words of a result');
 
   const kf = (path, what) => ({ path, what, kind: 'RW2', roll: 'A001', dayFolder: 'd' });
   s = say(two(dm({ known: [kf('A/P2.RW2', 'empty')] }), { skippedFiles: 1 }));
-  ok(s.kind === 'damaged' && s.title === '1 file damaged' && s.lead === 'Do not format this card. 1 file offloaded earlier is damaged and may still be recovered from it.' && s.lines[0] === 'P2.RW2: empty file (offloaded as A001)' && s.lines.includes('1 file was already offloaded: not copied again, not checked for damage.'), 'passed over with known damage: yellow, one file');
-  ok(say(two({ off: true, known: [kf('A', 'empty'), kf('B', 'end'), kf('C', 'end')] })).lead === 'Do not format this card. 3 files offloaded earlier are damaged and may still be recovered from it.', 'three, also with the check switched off');
+  ok(s.kind === 'damaged' && s.title === '1 file damaged' && s.lead === 'Do not format this card. 1 file offloaded earlier is damaged and may still be recovered from it. ' + s.roll + ': 2 copies verified.' && s.lines[0] === 'P2.RW2: empty file (offloaded as A001)' && s.lines.includes('1 file was already offloaded: not copied again, not checked for damage.'), 'passed over with known damage: yellow, one file');
+  ok(say(two({ off: true, known: [kf('A', 'empty'), kf('B', 'end'), kf('C', 'end')] })).lead === 'Do not format this card. 3 files offloaded earlier are damaged and may still be recovered from it. ' + s.roll + ': 2 copies verified.', 'three, also with the check switched off');
   s = say(two(dm({ known: [kf('A/P2.RW2', 'empty')], damaged: [f('A/P3.JPG', 'end')] })));
   ok(s.title === '2 files damaged' && /These files may still be recovered from it\. 2 copies verified, with the same damage\.$/.test(s.lead), 'both kinds: all counted, the lead of this run');
 
@@ -1030,7 +1070,7 @@ console.log('\nthe damage check: the words of a result');
   let m = run({ 0: two(dm()), 1: two(dm({ damaged: wav })), 2: two(dm()) });
   ok(m.kind === 'damaged' && m.title === '2 files damaged' && m.lead === 'Do not format this card. These files may still be recovered from it. 2 copies of each verified, with the same damage.', 'damage in the second roll: title and lead of the whole');
   ok(m.rows.map(r => r.state + '/' + r.kind).join() === 'Verified/verified,2 files damaged/damaged,Verified/verified' && m.lines.slice(0, 2).join('|') === 'S005: T1.WAV: recording not finished. The recorder may repair it.|S005: T2.WAV: the end is missing', 'the row of the roll, and its lines');
-  ok(run({ 0: two(dm({ damaged: wav })), 1: two(dm()), 2: two(dm()) }, SIZE).lead.endsWith(' 2 copies of each made, not verified.') && run({ 0: two(dm({ known: [kf('a.WAV', 'end')] })), 1: two(dm()), 2: two(dm()) }).lead === 'Do not format this card. 1 file offloaded earlier is damaged and may still be recovered from it.', 'without verification; known damage alone');
+  ok(run({ 0: two(dm({ damaged: wav })), 1: two(dm()), 2: two(dm()) }, SIZE).lead.endsWith(' 2 copies of each made, not verified.') && run({ 0: two(dm({ known: [kf('a.WAV', 'end')] })), 1: two(dm()), 2: two(dm()) }).lead === 'Do not format this card. 1 file offloaded earlier is damaged and may still be recovered from it. New rolls: 2 copies of each verified.', 'without verification; known damage alone');
   m = run({ 0: two(dm({ damaged: wav })), 1: two(null, err({ file: 'x', error: 'y' })), 2: two(dm()) });
   ok(m.kind === 'failed' && m.title === 'Failed' && m.lead === 'Do not format this card.' && m.rows.map(r => r.kind).join() === 'damaged,failed,verified' && m.lines.includes('S004: T2.WAV: the end is missing') && m.lines.includes('S005: x: y'), 'one roll failed: the words of today, the damaged roll says so in the list');
   m = run({ 0: two(dm({ damaged: wav })) });

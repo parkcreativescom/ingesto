@@ -157,8 +157,9 @@ const refused = (r) => r && r.success === false && r.copiedFiles === 0 &&
     mk(card, { 'F1.MOV': '1', 'F2.MOV': '2', 'F3.MOV': '3' });
     const first = (await ingest(card, 'A007', dst))[0];
     fs.unlinkSync(path.join(card, 'F3.MOV'));
+    for (const f of ['F1.MOV', 'F2.MOV']) fs.unlinkSync(path.join(first.destPath, f));   // Offload: a re-copy goes over no file that is there
     const rr0 = await call('recopy-failed', { sourcePath: card, sourceName: 'A007', destPath: first.destPath,
-      mode: 'slow', files: ['F1.MOV', 'F2.MOV', 'F3.MOV'], destRelMap: {}, destIndex: 0, destName: 'D' });
+      mode: 'slow', files: ['F1.MOV', 'F2.MOV', 'F3.MOV'], destRelMap: {}, sameCard: await H.sameCard(card, ['F1.MOV', 'F2.MOV']), destIndex: 0, destName: 'D' });
     const rr = Array.isArray(rr0) ? rr0[0] : rr0;
     ok(rr.success === false, 'the retry is NOT a success');
     ok(rr.failedFiles.includes('F3.MOV'), 'the file that is no longer on the card is named as failed');
@@ -316,8 +317,9 @@ const refused = (r) => r && r.success === false && r.copiedFiles === 0 &&
     mk(card, { 'OLD.MOV.ingesto-part': 'real footage', 'B.MOV': 'b', 'C.MOV': 'c' });
     const first = (await ingest(card, 'A019', dst))[0];
     ok(first.success === true && fs.existsSync(path.join(first.destPath, 'OLD.MOV.ingesto-part')), 'first run delivers the oddly named file');
+    fs.unlinkSync(path.join(first.destPath, 'C.MOV'));   // Offload
     const rr0 = await call('recopy-failed', { sourcePath: card, sourceName: 'A019', destPath: first.destPath,
-      mode: 'slow', files: ['C.MOV'], destRelMap: {}, destIndex: 0, destName: 'D' });
+      mode: 'slow', files: ['C.MOV'], destRelMap: {}, sameCard: await H.sameCard(card, ['C.MOV']), destIndex: 0, destName: 'D' });
     const rr = Array.isArray(rr0) ? rr0[0] : rr0;
     ok(rr.success === true && rr.errors === 0, 'the retry of C.MOV succeeds');
     ok(read(path.join(first.destPath, 'OLD.MOV.ingesto-part')) === 'real footage', 'and the delivered file named like residue is still there');

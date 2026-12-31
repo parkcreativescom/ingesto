@@ -26,12 +26,25 @@ macOS · Windows · Linux.
   backup. The full window described below is still there.
 - **A damage check** on offloads from the panel: it looks in the copies for
   photos, clips and sound files that are empty, cut short or never finished, and
-  the result says so. Missing pieces inside a file are not found.
-- **MD5 beside xxHash64** on offloads from the panel, in the ASC MHL and the CSV
+  the result says so. Missing pieces inside a file are not found. Some kinds have
+  no test for their end, such as R3D, AVCHD and an MXF that does not say where it
+  ends, and the result says so. TIF and CINE files are copied but not looked at,
+  and the result does not mention them.
+- **MD5 beside xxHash64** on offloads from the panel, optional and off by default
+  ("Also write MD5" in the panel's settings). It goes into the ASC MHL and the CSV
   report, at the two levels that read the copies back. In the ASC MHL the MD5
   stands as "original", because only the xxHash64 is compared.
 - **Appearance**: light, dark or as the system, for both windows. The pictures in
-  this README and the manual in `docs/manual` still show ingesto's own look.
+  this README and the manual in `docs/manual` still show ingesto's own look. The
+  font of both windows is Atkinson Hyperlegible Next (SIL Open Font License 1.1,
+  the text is in `src/renderer/fonts`).
+
+The ready-made installer and the addresses further down are ingesto's own and have
+none of this. To get these functions, build this repository from its source: in
+step 2 below, take `https://github.com/parkcreativescom/ingesto.git`.
+
+Park Creatives has changed the program since 7 December 2026, starting from
+ingesto 2.16.0.
 
 ---
 

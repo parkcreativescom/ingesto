@@ -294,7 +294,7 @@ const FAILED = (list) => OK_RESULT({ success: false, errors: list.length, errorL
       ok(asks.join() === 'true' && list(page, 'dn-after').includes(stays), what + 'main is asked for the eject and says why the card stays in');
       page.events.onCardInserted(CAM, true); await page.settle(100);
       ok(P.screen === 'done' && P.cards.length === 2 && !P.su.countdown && P.done.summary.namesDamage, what + 'the next card is only listed');
-      page.fire('#dn-done', 'click'); ok(P.screen === 'idle' && page.el('idle-cards').children.length === 2, what + 'after Done both cards are there');
+      page.fire('#dn-done', 'click'); ok(P.screen === 'setup' && P.su.card.path === CAM.path && P.cards.length === 2, what + 'after Done its setup opens, both cards are in the list'); await page.settle(100);
     }
     { const page = await withSetup({ api: { startCopy: async () => with2(D({ damaged: [BAD] })).map(r => Object.assign(r, { partial: true })), offloadFinish: async () => ANSWER() } }); one(page); await go(page);
       ok(list(page, 'dn-lines').some(t => /^PARTIAL/.test(t)) && page.el('scr-done').dataset.kind === 'damaged', 'dates left on the card as well: the damaged look wins, the PARTIAL line stays'); }

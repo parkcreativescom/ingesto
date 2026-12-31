@@ -41,7 +41,9 @@ const fs            = require('fs');
 const path          = require('path');
 const { execFile }  = require('child_process');
 
-const { RESUME_FILE } = require('./copy-io');
+const { ATOMIC_TMP_SUFFIX, RESUME_FILE, OS_LITTER_DIRS } = require('./copy-io');
+const { pathContains } = require('./source-lock');
+const { nameKey, LINE_BREAK } = require('./util');   // Offload
 
 const SENTINEL_NAME = '.ingesto.json';
 // ingesto's own bookkeeping at the ROOT of a card, never footage: it is not
@@ -53,10 +55,12 @@ const SENTINEL_NAME = '.ingesto.json';
 //   - the write-protect probe (.ingesto_wtest_<ms>), unlinked right after it
 //     is created, but a yanked card or an antivirus lock can leave one;
 //   - the marker of a stopped ingest (resume.js), when the folder it left is
-//     itself ingested as a card.
+//     itself ingested as a card. Offload: and its temporary name, left by a
+//     power cut while the marker was written.
 function isCardBookkeeping(name) {
   return name === SENTINEL_NAME || name.startsWith(SENTINEL_NAME + '.')
-      || name.startsWith('.ingesto_wtest_') || name === RESUME_FILE;
+      || name.startsWith('.ingesto_wtest_') || name === RESUME_FILE
+      || name === RESUME_FILE + ATOMIC_TMP_SUFFIX;   // Offload
 }
 // Offload: the same names as a disk that ignores capitals compares them: other
 // capitals, the long s and the st ligature are the same letters to it. (The
@@ -147,20 +151,40 @@ function sentinelIsDamaged(root) {
 // ──────────────────────────────────────────────────────────────────────────
 // Walk a directory recursively, returning a list of { p, s, m } objects.
 // Skips the sentinel file itself and any dot-files we created.
+//
+// Offload: `unread`, when given, is an object { folders, files } this adds to: what the
+// walk could not read, a folder that cannot be listed (the root too) and a file that
+// cannot be measured. Without it a card that cannot be read looks like an empty one.
+// What lies in the system's own folders (OS_LITTER_DIRS) does not count: macOS protects
+// some of them on every card, and the copy leaves them out as well.
+//
+// What the copy refuses (engine.js, scanCard, notTaken) counts too, or a card with footage
+// that was never copied comes back as fully offloaded: a link that leads off the card,
+// nowhere or to a folder, a pipe or a device, a name with a backslash or a line break, and at the root whatever a disk takes for
+// one of the app's own files (isCardNameFolded) and is not an ordinary file with exactly such
+// a name. Each counts once, whatever is in it. The list stays the same: names of the app's
+// own are not in it, a file with another of these names is, a link never is.
 // ──────────────────────────────────────────────────────────────────────────
-function listAllFiles(root, currentVersion) {
+function listAllFiles(root, currentVersion, unread) {
   const out = [];
-  function walk(dir, relBase) {
+  const missed = (what, quiet) => { if (unread && !quiet) unread[what] = (unread[what] || 0) + 1; };
+  // realpath first: pathContains says yes to a link on the card that leads nowhere.
+  const refused = (link) => { try { const to = fs.realpathSync.native(link); return !pathContains(root, to) || !fs.statSync(to).isFile(); } catch (_) { return true; } };
+  // quiet: nothing in this folder counts, it is the system's or has been counted itself.
+  function walk(dir, relBase, quiet) {
     let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
-    catch (_) { return; }
+    catch (_) { missed('folders', quiet); return; }
     for (const ent of entries) {
       const name = ent.name;
       const full = path.join(dir, name);
       const rel  = relBase ? `${relBase}/${name}` : name;
       // Our own bookkeeping at the root of the card, then the folders
       // Windows and macOS add.
-      if (!relBase && isCardBookkeeping(name)) continue;
+      if (!relBase && isCardBookkeeping(name)) {
+        if (!ent.isFile() || name.includes('\\') || LINE_BREAK.test(name)) missed(ent.isDirectory() ? 'folders' : 'files', false);
+        continue;
+      }
       if (name === 'System Volume Information') continue;
       if (name === '$RECYCLE.BIN') continue;
       if (name === '.Spotlight-V100') continue;
@@ -171,17 +195,25 @@ function listAllFiles(root, currentVersion) {
       // non-native filesystems; not media, and the copy engine skips them too,
       // so tracking them here would flag every re-inserted card as "changed".
       if (ent.isFile() && name.startsWith('._')) continue;
+      // The Finder's empty file for a folder with an icon of its own: the copy passes over it too.
+      if (ent.isFile() && name === 'Icon\r') { try { if (!fs.statSync(full).size) continue; } catch (_) {} }
+      let hush = quiet || OS_LITTER_DIRS.has(name);
+      if (unread && !hush) {
+        const badName = (path.sep === '/' && name.includes('\\')) || LINE_BREAK.test(name) || (!relBase && isCardNameFolded(name));
+        const special = !ent.isDirectory() && !ent.isFile() && !ent.isSymbolicLink();   // a pipe, a device
+        if (badName || special || (ent.isSymbolicLink() && refused(full))) { missed(ent.isDirectory() ? 'folders' : 'files', false); hush = true; }
+      }
       if (ent.isDirectory()) {
-        walk(full, rel);
+        walk(full, rel, hush);
       } else if (ent.isFile()) {
         try {
           const st = fs.statSync(full);
           out.push({ p: rel, s: st.size, m: Math.floor(st.mtimeMs / 1000) });
-        } catch (_) {}
+        } catch (_) { missed('files', hush); }
       }
     }
   }
-  walk(root, '');
+  walk(root, '', false);
   return out;
 }
 
@@ -221,8 +253,8 @@ function ingestVerified(ing, folder) {
   if (ing.verified === false) return false;
   try {
     const own = path.basename(folder);
-    return fs.readdirSync(folder).some(n =>
-      n === 'ascmhl' || new RegExp('^' + own.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.(xxh|xxh64|xxh128|xxh3|md5|mhl)$', 'i').test(n));
+    return fs.readdirSync(folder, { withFileTypes: true }).some(e =>   // Offload: a folder is no list
+      (e.name === 'ascmhl' ? e.isDirectory() : e.isFile()) && (e.name === 'ascmhl' || new RegExp('^' + own.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\.offload(-\\d+)?)?\\.(xxh|xxh64|xxh128|xxh3|md5|mhl)$', 'i').test(e.name)));
   } catch (_) { return false; }
 }
 
@@ -249,7 +281,9 @@ function usableKeysOnRoot(ing, root, manifestHas) {
     const rel = String(f.d || f.p || '');
     if (!rel || rel.includes('..')) continue;
     let st = null; try { st = fs.statSync(path.join(folder, rel)); } catch (_) { continue; }
-    if (!st.isFile() || st.size !== f.s) continue;
+    // Offload: the index of the card's ASC MHL history has grown by our generation.
+    const grown = nameKey(rel) === 'ascmhl/ascmhl_chain.xml' && st.size > f.s;
+    if (!st.isFile() || (st.size !== f.s && !grown)) continue;
     // The record says it was copied and verified; the size says something of
     // that length is there. Neither says THIS file is there: a truncated file
     // repadded to its old length, a file replaced by another of the same size,

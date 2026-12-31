@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
 //
-// Offload: the look of the full window (docs/plans/design-sync.md).
+// Offload: the look of the full window, which has the colors and marks of the panel.
 //   the colors   every literal of the window went through scripts/retint.js
 //   data-kind    how an ingest ended, on the summary, a line of the history and
 //                a chip of the queue: the page decides, window.css draws it
+//   the font, the corners   of both windows: from theme.css, nothing of upstream's
 //
 //   node scripts/test-window-look.js
 //
-const vm = require('vm'), fs = require('fs'), path = require('path');
+const vm = require('vm'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const SRC = require('./lib/source'), REND = SRC.RENDERER, fn = (n) => SRC.extractFn(REND, n);
 const { retint, files, REND: DIR, SKIP } = require('./retint');
@@ -28,6 +29,7 @@ console.log('\nevery color of the window is a token');
   ok(css('.ov{background:rgba(0,0,0,.7)}') === '.ov{background:var(--veil)}', 'black over the page is the veil');
   ok(css('.a{color:var(--orange,#f2a33e)}') === '.a{color:var(--orange)}', 'a fallback goes with its color');
   ok(css(':root{\n--bg:#0a0b0e; --new-one:4px;\n}\n.a{color:red}'.replace('red', 'white')) === ':root{\n--new-one:4px;\n}\n.a{color:var(--text)}', 'what theme.css declares leaves :root, the rest stays');
+  ok(css("@font-face{font-family:'Poppins';src:url('fonts/Poppins-Bold.ttf');font-weight:700;}\n.a{top:0}") === '.a{top:0}', 'a font of styles.css goes: the fonts are theme.css\'s');
   const u = []; css('.a{top:0}\n.b{color:#123456}\n.c{color:rebeccapurple;background:tomato}', u);
   ok(u[0] === 'styles.css:2: #123456' && u.some(x => x === 'styles.css:3: tomato'), 'a color it does not know is named with its line: ' + u.join(', '));
   const v = []; css('/* #123456 */ #fade{animation:x} .red{top:0}', v);
@@ -56,6 +58,66 @@ console.log('\nevery kind has its band');
   ok(/#vf-r-grid \.sr-val\{white-space:normal;\}/.test(css), 'a folder checked: "1202 of 1860" goes on a second line and is not cut');
 }
 
+// The sheets a window loads, without their comments, as its page names them.
+const plain = (f) => fs.readFileSync(path.join(DIR, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const sheets = (page) => [...fs.readFileSync(path.join(DIR, page), 'utf8').matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(m => m[1]);
+
+console.log('\nthe font of both windows');
+{
+  const theme = plain('theme.css'), faces = [...theme.matchAll(/@font-face\{([^}]*)\}/g)].map(m => ({ name: /font-family:'([^']+)'/.exec(m[1])[1], file: /url\('([^']+)'\)/.exec(m[1])[1], weight: (/font-weight:([^;]+)/.exec(m[1]) || [])[1] }));
+  const FONT = 'fonts/AtkinsonHyperlegibleNext.ttf', LICENSE = path.join(DIR, 'fonts', 'AtkinsonHyperlegibleNext-OFL.txt');
+  ok(faces.length === 2 && faces.every(f => f.file === FONT), 'theme.css loads one file: ' + [...new Set(faces.map(f => f.file))].join(', '));
+  // The sum of the file that was checked: one cut short or exchanged falls back to the system font without a word.
+  const sum = fs.existsSync(path.join(DIR, FONT)) ? crypto.createHash('sha256').update(fs.readFileSync(path.join(DIR, FONT))).digest('hex') : 'no file';
+  ok(sum === '5a455d1cfa099b601ab70751bb9673e8fe1854dc4500c80e1a220d0d75e31745', 'the file is there, whole, and the one that was checked: ' + sum.slice(0, 12));
+  const text = fs.existsSync(LICENSE) ? fs.readFileSync(LICENSE, 'utf8') : '';
+  ok(/^Copyright .*Atkinson Hyperlegible Next Project Authors/.test(text) && /SIL OPEN FONT LICENSE Version 1\.1/.test(text) && /PERMISSION & CONDITIONS[\s\S]*TERMINATION[\s\S]*DISCLAIMER[\s\S]*OTHER DEALINGS IN THE FONT SOFTWARE/.test(text), 'its license is beside it, whole, with the copyright line');
+  const first = (v) => (new RegExp('--' + v + ":'([^']+)'").exec(theme) || [])[1];
+  ok(first('font') && first('font-display') && first('font') !== first('font-display') && ['font', 'font-display'].every(v => faces.some(f => f.name === first(v))), 'text and titles use its two faces: ' + first('font') + ', ' + first('font-display'));
+  const weight = (v) => (faces.find(f => f.name === first(v)) || {}).weight;
+  ok(weight('font') === '200 800' && weight('font-display') === '800', 'text has every weight of the file, titles are its 800: ' + weight('font') + ', ' + weight('font-display'));
+  for (const page of ['index.html', 'popover.html']) { const all = sheets(page), bad = all.filter(f => /poppins/i.test(plain(f)) || (f !== 'theme.css' && /@font-face/.test(plain(f))));
+    ok(all.includes('theme.css') && all.length > 1 && !bad.length && !/poppins/i.test(fs.readFileSync(path.join(DIR, page), 'utf8')), page + ' loads no other font, Poppins neither' + bad.map(f => ' ' + f).join(''));
+    const csp = (/http-equiv="Content-Security-Policy"\s+content="([^"]*)"/.exec(fs.readFileSync(path.join(DIR, page), 'utf8')) || [])[1] || '';
+    ok(csp.split(';').some(d => d.trim() === "font-src 'self'"), page + ' may load it'); }
+  const yml = fs.readFileSync(path.join(__dirname, '..', 'electron-builder.yml'), 'utf8').replace(/^\s*#.*$/gm, '');
+  const packed = (/^files:\n((?:[ \t]+-.*\n|[ \t]*\n)+)/m.exec(yml) || [])[1] || '', out = [...yml.matchAll(/^\s*-\s*["']?(!.*?)["']?\s*$/gm)].map(m => m[1]);
+  ok(/^\s*- src\/\*\*\/\*\s*$/m.test(packed) && out.every(p => p.startsWith('!**/node_modules/')), 'the build takes all of src, and leaves out parts of node_modules only' + out.filter(p => !p.startsWith('!**/node_modules/')).map(p => ' ' + p).join(''));
+}
+
+console.log('\nthe corners of both windows');
+{
+  const theme = plain('theme.css'), R = 'var\\(--r-(?:area|ctl|mark|small)\\)', px = (n) => (new RegExp('--r-' + n + ':(\\d+px)').exec(theme) || [])[1];
+  ok(['area', 'ctl', 'mark', 'small'].map(px).join() === '12px,8px,6px,4px', 'theme.css has the four: area, control, mark, small');
+  // One to four of: a token, a token less the frame of 1 px (the ring inside a frame), 0.
+  const good = new RegExp(`^(?:(?:${R}|calc\\(${R} - 1px\\)|0)(?: |$))+$`), round = new Set(['input[type="radio"]', '.kp-dots span']);
+  for (const f of ['theme.css', 'window.css', 'popover/popover.css']) {
+    const all = [...plain(f).matchAll(/([^{};]+)\{([^{}]*)\}/g)].flatMap(m => [...m[2].matchAll(/(?:^|;)\s*(border(?:-\w+)*-radius|--rad):([^;]+)/g)].map(d => [m[1].trim(), d[1], d[2].trim()]));
+    const bad = all.filter(([sel, , v]) => !good.test(v) && !(v === '50%' && round.has(sel)) && v !== 'var(--rad,0) !important');
+    ok(all.length && !bad.length, f + ': ' + all.length + ' corners, none a number of its own' + bad.map(b => ' | ' + b[0].slice(-40) + ' ' + b[2]).join(''));
+  }
+  const win = plain('window.css');
+  ok(/@property --rad\{syntax:"\*";inherits:false;\}/.test(win) && /@layer shape\{\s*\*:not\(\[type="radio"\]\),\*::before,\*::after\{border-radius:var\(--rad,0\) !important;/.test(win), 'the layer decides every corner of the full window but the thumb of a scroll bar, so none of styles.css comes back');
+  ok((win.match(/border(?:-\w+)*-radius:/g) || []).length === 1, 'and window.css sets its own with --rad only: a border-radius there would do nothing');
+  // A corner that is lost is square again and breaks nothing else: the main kinds by name, each in a rule of its own sheet.
+  const corner = (f, sel) => [...plain(f).matchAll(/([^{};]+)\{([^{}]*)\}/g)].filter(m => m[1].split(',').some(s => s.trim() === sel))
+    .map(m => (/(?:^|;)\s*(?:border-radius|--rad):([^;]+)/.exec(m[2]) || [])[1]).filter(Boolean).pop() || 'none';
+  for (const [f, kinds] of Object.entries({
+    'theme.css': { ctl: ['.seg'] },
+    'window.css': {
+      area: ['.drop-zone', '.src-info-card', '.zi', '.memory-list', '.vc', '.mbtn', '.tf-card', '.mi-card', '.sum-card', '.vf-card', '.kp-card', '.kr-card', '.pf-card', '.s-note', '.nm-list', '.k-card', '.k-browse', '.k-loaded'],
+      ctl: ['.pillbtn', '#start-btn', '.sif-input', '.set-select', '.seg', '.tpl-box', '.ctx-menu', '.toast'],
+      mark: ['.mini-btn', '.vc-bar', '.tf-bar', '.tok', '.mbadge', '.tf-chip', '.sess-state', '.tip'],
+      small: ['.switch .slider.slider', '.vc-tag', '.zi-dot', '.tok-rm', '.tf-net'] },
+    'popover/popover.css': {
+      area: ['.slate', '.day', '.card-row', '#rn-errors', '.done-hd', '.lead', '.lines li.left'],
+      ctl: ['.btn', '.input', '.dd-btn', '.dd-list', '.cal-pop', '.confirm', '.stepper', '.warn.damaged'],
+      mark: ['.warn', '.reason', '.bar', '.cal-grid button', '.link-btn'], small: ['input[type="checkbox"]'] } })) {
+    const all = Object.entries(kinds).flatMap(([t, l]) => l.map(s => [s, t, corner(f, s)])), bad = all.filter(([, t, v]) => !v.split(' ').includes(`var(--r-${t})`));
+    ok(!bad.length, f + ': ' + all.length + ' kinds have the corner of their size' + bad.map(([s, t, v]) => ` | ${s} ${t}: ${v}`).join(''));
+  }
+}
+
 console.log('\nthe summary');
 {
   let els = {};
@@ -66,7 +128,7 @@ console.log('\nthe summary');
     window: { ingesto: { platform: 'darwin', isRemovable: async () => false, detectCamera: async () => null } },
     playIngestSound() {}, setupEjectButtons() {}, redoDoubleRead() {}, revealAt() {} });
   vm.runInContext(['fmtSize', 'fmtSpd', 'fmtEta', 'esc', 'tr', 'renderSummaryNotes', 'humanErrno', 'isUnlistedFolder', 'isSmbSignature',
-    'unlistedReason', 'buildFailureGroups', 'driveNameOf', 'failureVerdict', 'showSummary'].map(fn).join('\n'), c);
+    'unlistedReason', 'buildFailureGroups', 'driveNameOf', 'failureVerdict', 'cardTrouble', 'openSet', 'beforeStart', 'showSummary'].map(fn).join('\n'), c);
   const card = (o) => Object.assign({ success: true, canceled: false, errors: 0, errorList: [], failedFiles: [], unstableFiles: [],
     sourceName: 'A_CAM_01', sourcePath: '/Volumes/A_CAM_01', destPath: '/Volumes/RAID_SHOOT/001_A', totalFiles: 9, copiedFiles: 9, skippedFiles: 0,
     totalBytes: 9e9, duration: 9e3, copyMs: 5e3, verify1Ms: 4e3, verify2Ms: 0, mode: 'slow', coldVerify: true }, o);
@@ -96,7 +158,7 @@ console.log('\na line of the history');
   const els = {};
   const c = vm.createContext({ S: {}, _sessOpen: new Set(), historyKey: r => r.n, historyViewNow: () => 'drives', esc: x => String(x == null ? '' : x), fmtSize: () => '1 GB', sessDetails: () => '',
     document: { getElementById: (id) => (els[id] = els[id] || { innerHTML: '', textContent: '', querySelector: () => null, querySelectorAll: () => [] }) } });
-  vm.runInContext(fn('sessKind') + '\n' + fn('renderSessionLog'), c);
+  vm.runInContext(fn('sessKind') + '\n' + fn('historyNoList') + '\n' + fn('renderSessionLog'), c);
   const row = (modeClass, rclass) => ({ rec: { n: modeClass + rclass, card: 'A', modeClass, rclass }, drives: ['D'] });
   c.renderSessionLog([row('m-secure', 'r-ok'), row('m-pro', 'r-ok'), row('m-fast', 'r-ok'), row('m-sizecheck', 'r-ok'), row('m-verified', 'r-ok'), row('m-secure', 'r-suspect'), row('m-fast', 'r-err')]);
   const got = [...els['sess-list'].innerHTML.matchAll(/data-kind="(\w+)"[\s\S]*?class="sess-state">(\w+)</g)].map(m => m[1] + ' ' + m[2]).join(', ');

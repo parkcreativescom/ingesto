@@ -61,6 +61,12 @@ function init(c) {
   ipcMain.on('popover-run', (_, cards) => setOpen(cards));
   // The page has a card that came in, and no offload runs: the panel opens.
   ipcMain.on('popover-card', () => { if (prefs().autoOpen && !tray.isPopoverShown()) tray.showPopover('card'); });
+  // The page's word on its result: the mark stays beside the icon while it is a bad one, and
+  // a new bad one opens the panel. autoOpen is not asked: that setting is about cards.
+  ipcMain.on('popover-result', (_, bad, isNew) => {
+    tray.setMark(bad === true);
+    if (bad === true && isNew === true && !tray.isPopoverShown()) tray.showPopover('result');
+  });
   ipcMain.on('popover-hide', () => tray.hidePopover());
   ipcMain.handle('open-full-window', async () => { openFull(); return true; });
   ipcMain.handle('ingest-running', async () => !!run);
@@ -89,8 +95,8 @@ function init(c) {
     // One walk of the card, for the dates and for the print.
     const card = String(p), mine = ++asked, none = { lines: [], files: [], all: true };
     try {
-      const hour = Number(rollover) || 0, list = cardFileList(card, hour);
-      const r = cardDays(card, hour, list); r.print = await cardPrint(card, hour, list);
+      const hour = Number(rollover) || 0, unread = { folders: 0, files: 0 }, list = cardFileList(card, hour, unread);
+      const r = cardDays(card, hour, list, unread); r.print = await cardPrint(card, hour, list);
       // The page gets the lines; the files stay here, for the result (passedOver).
       // It failed, but the card is known: what was found on it before stays.
       const found = await damagedBefore(list, card).catch(() => Object.assign({}, none, { all: false }));
@@ -202,9 +208,9 @@ function init(c) {
     const where = projectPaths(name, p, d);
     const h = Number(rollover);
     const hour = Number.isInteger(h) && h >= 0 && h <= 11 ? h : p.rolloverHour;
-    if (typeof cardPath !== 'string' || !cardPath) return { perDay: {}, totalMedia: 0, totalIngested: 0, totalOnSomeDrives: 0, skipKeysByDay: {}, knownDamaged: [], cleared: [] };
+    if (typeof cardPath !== 'string' || !cardPath) return { perDay: {}, totalMedia: 0, totalIngested: 0, totalOnSomeDrives: 0, skipKeysByDay: {}, knownDamaged: [], cleared: [], cameraRolls: [], total: { files: 0 }, unread: { folders: 0, files: 0 } };
     // No answer: what an earlier card at this path had does not count for this one.
-    const r = await projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour).catch((e) => { keepKnown(cardPath, name, mine, [], []); throw e; });
+    const r = await projects.cardVsProject([where.path, where.backupPath].filter(Boolean), cardPath, hour, [p.cameraTemplate, p.soundTemplate]).catch((e) => { keepKnown(cardPath, name, mine, [], []); throw e; });
     keepKnown(cardPath, name, mine, r.knownDamaged, r.cleared);
     return r;
   });
@@ -549,12 +555,14 @@ function isLastRoll(offload) {
 }
 // The rolls of the offload that began and did not end well (errors, stopped, the engine
 // threw), for the quit question. Per roll: one that a Resume ends well is taken out again.
-let ended = { key: '', bad: new Set() };
+// noList: the rolls whose copies are good and whose checksum file could not be written.
+let ended = { key: '', bad: new Set(), noList: new Set() };
+const lacksList = (results) => results.some(r => r && (r.sidecarFailed || []).length > 0);
 const hasErrors = (results) => results.some(r => r && (r.errors || !r.success));
 function endedOf(source, offload) {
   const rolls = splitRolls(offload).map(r => r && r.roll);
   const key = JSON.stringify([source.path, offload.project, rolls.length ? rolls : [offload.roll]]);
-  if (ended.key !== key) ended = { key, bad: new Set() };
+  if (ended.key !== key) ended = { key, bad: new Set(), noList: new Set() };
   return ended.bad;
 }
 async function checkDamage(event, source, destinations, results, options) {
@@ -563,6 +571,7 @@ async function checkDamage(event, source, destinations, results, options) {
     if (!options || !options.offload) { mediaCheck.drop(); return; }
     old = passedOver(source, options);
     const others = [...endedOf(source, options.offload)].some(r => r !== options.offload.roll);
+    ended.noList[lacksList(results) ? 'add' : 'delete'](options.offload.roll);
     if (run) Object.assign(run, { checking: others ? 'errors' : 'good', results });   // the check can still add errors to them
     damage = await mediaCheck.answer({ source, destinations, results, options, known: old.known, again: old.again, tell: (d) => relay(event, 'copy-progress', d) });
   } catch (_) { try { mediaCheck.drop(); damage = mediaCheck.broken(results, old.known, old.again); } catch (e) { damage = { files: 0, left: 0, damaged: [], known: old.known.concat(old.broken), failed: true }; } }
@@ -579,7 +588,7 @@ function copyStopped() { mediaCheck.stop(); }
 // comes before that step: the copies are made, but not between two rolls of one offload.
 function quitText(what) {
   if (run && run.checking && lastRun && lastRun.lastRoll) return what === 'message' ? 'The damage check of the last offload is still running.'
-    : (run.checking === 'errors' || hasErrors(run.results) ? 'The offload has errors. Do not format this card.' : modeVerifiesContents(lastRun.mode) ? 'The copies are verified.' : 'The copies are finished.')
+    : (run.checking === 'errors' || hasErrors(run.results) ? 'The offload has errors. Do not format this card.' : modeVerifiesContents(lastRun.mode) ? (ended.noList.size ? 'The copies are verified, but a checksum file is missing.' : 'The copies are verified.') : 'The copies are finished.')
       + ' Quitting now ends the check, and the reports are not written.';
   if (run || !open.length || finish.writingLast() < open.length) return '';
   return what === 'message' ? 'The reports of the last offload are still being written.'

@@ -241,6 +241,17 @@ const HINT = 'RAID is not connected. Plug it in and the offload goes there.';
     if (counts) { await page.plug({ one: 'away' }); ok(P(page).su.countdown === 0 && !P(page).su.countdownTimer && !starts(page).length, 'the first unplugged during the countdown: it stops'); }
   }
 
+  for (const [what, camera, autoStart, counts] of [['on, a camera the project remembers', CAM.camera, true, true], ['off, the same camera', CAM.camera, false, false], ['on, a camera nobody knows', null, true, false], ['on, a camera new to the project', { brand: 'DJI', model: 'Osmo' }, true, false]]) {
+    // On one drive only: with all of it offloaded nothing would count down.
+    let t = '', page = null; const card = Object.assign({}, CAM, { camera });
+    page = await open({ one: 'here', two: 'here' }, { card, prefs: { autoStart }, api: () => ({ cardDays: async () => Object.assign({}, CARD_DAYS, { days: [D(t, 2)], latestDay: t }), projectCardCheck: async () => ({ perDay: {}, skipKeysByDay: {}, totalIngested: 0, totalOnSomeDrives: 2, cameraRolls: [{ letter: 'B', n: 1, files: 2, made: '' }] }),
+      projectState: async (name) => ({ name, exists: true, path: '/x', backupPath: '/y', days: {}, byLetter: { A: 4, B: 1 }, cameras: { 'Sony FX3': 'A' }, drive: page ? page.now() : null }) }) });
+    page.get('stopCountdown')(); t = page.get('today')(); page.fire('#su-close', 'click');
+    await page.get('openSetup')(card, true); const n = P(page).su.countdown; if (!autoStart) await pickLast(page);
+    ok((n === 10) === counts && page.el('su-roll').textContent === 'B002', 'auto-start ' + what + ', its files in B001: ' + (counts ? 'it counts down' : 'no countdown') + ', ' + page.el('su-roll').textContent);
+    page.get('stopCountdown')(); page.fire('#su-close', 'click');
+  }
+
   {
     const page = await open({ one: 'here', two: 'here' }, { card: CAM });
     page.w.one = 'away'; await page.get('startOffload')(false, true); await page.settle(300); await go(page);
@@ -280,7 +291,7 @@ const HINT = 'RAID is not connected. Plug it in and the offload goes there.';
     page.fire('#btn-settings', 'click');
     const hint = () => page.el('st-root2-hint').textContent, at = (row) => page.el('st-' + row + '-hint').textContent, pf = () => P(page).prefs;
     const choose = async (id, folder) => { pick = folder; page.fire(id, 'click'); await page.settle(20); };
-    ok(page.el('st-root2').textContent === TWO && !page.el('st-root2-rm').hidden && hint() === '', 'the second choice, with nothing to say about it');
+    ok(page.el('st-root2').children.map(c => c.textContent).join('') === TWO && !page.el('st-root2-rm').hidden && hint() === '', 'the second choice, with nothing to say about it');
     await choose('#st-root2-btn', ONE + '/'); ok(pf().projectsRoot2 === TWO && hint() === 'That is the projects folder already. Choose another folder.', '"' + hint() + '"');
     await choose('#st-root2-btn', BACK); ok(pf().projectsRoot2 === TWO && hint() === 'That is the backup folder. Choose another folder.', '"' + hint() + '"');
     await choose('#st-root-btn', TWO); ok(pf().projectsRoot === ONE && /^That is the second choice already\./.test(at('root')) && hint() === '' && at('backup') === '', 'the projects folder picked where the second is: refused in its own row, "' + at('root') + '"');
@@ -394,7 +405,7 @@ async function real() {
   const read = (page) => until(page, () => P(page).su && P(page).su.days && !P(page).su.reading, 'the setup');
   const ready = async (page) => { await read(page); if (!page.toPick) return; page.toPick = false; await pickLast(page); await read(page); };
   const done = (page) => until(page, () => P(page).screen === 'done' && P(page).done.finish, 'the result');
-  const name = async (page) => { page.el('su-new-client').value = 'ACME'; page.el('su-new-client').setSelectionRange = () => {}; page.fire('#su-new-client', 'input'); await new Promise(r => setTimeout(r, 100)); await ready(page); };
+  const name = async (page, client) => { page.el('su-new-client').value = client || 'ACME'; page.el('su-new-client').setSelectionRange = () => {}; page.fire('#su-new-client', 'input'); await new Promise(r => setTimeout(r, 100)); await ready(page); };
   const roll = (root, r, day) => { const p = fs.readdirSync(root)[0]; return !!p && fs.existsSync(path.join(root, p, '20261222_' + day, 'Camera_Media', r[0] + '_CAM', r, 'CLIP', 'C0001.MP4')); };
 
   let page = await load(); await ready(page); await name(page);
@@ -412,7 +423,7 @@ async function real() {
   // The first goes; its mount point stays behind as a plain folder, with something in it.
   mounted.delete('RAID'); was = tree(path.join(VOL, 'RAID'));
   page = await load(); await ready(page);
-  ok(page.el('su-roll').textContent === 'A002' && P(page).su.dayNo === 1 && P(page).su.letterSource === 'memory' && dest(page, 0)[0] === 'Main, second choice' && P(page).su.ticked.length === 1 && P(page).su.check.totalIngested === 0, 'RAID away, the second empty: A002, Day01, letter A, from this Mac\'s history and the backup; a copy on RAID does not count as offloaded');
+  ok(page.el('su-roll').textContent === 'A002' && P(page).su.dayNo === 1 && P(page).su.letterSource === 'roll' && dest(page, 0)[0] === 'Main, second choice' && P(page).su.ticked.length === 1 && P(page).su.check.totalIngested === 0, 'RAID away, the second empty: A002, Day01, letter A, from its roll on the backup, the number from there and this Mac\'s history; a copy on RAID does not count as offloaded');
   // A full window ingest of that day on the choice not used: the Day report has it too.
   await call('history-local-append', [{ ts: Date.now(), rec: { n: 'B009', card: 'B009', folder: '20261222_Day01/Camera_Media/B_CAM/B009', rclass: 'r-ok', modeClass: 'm-pro', result: 'OK', files: 7, bytes: 7000, cam: 'Sony VENICE', date: '22.12.2026 15:00', fileList: [] }, dests: [{ name: 'RAID', path: path.join(one, PROJ) }] }]);
   // It comes back between the press and the camera memory.
@@ -678,6 +689,25 @@ async function real() {
       ok(was === 'TOP' && P(page).prefs[second ? 'projectsRoot2' : 'projectsRoot'] === path.join(TOP, 'FOOTAGE') && now === (sd ? 'setup TOP CARD,TOP' : 'idle  CARD'), what + (second ? ', as second choice' : '') + ': after Back ' + (sd ? 'its setup is still there' : 'the first screen, and it is not listed') + ' (' + now + ')');
     }
     popover.webContents.send = send;
+  }
+
+  console.log('\na card that comes back, copied by the real engine');
+  {
+    // Not formatted since: the clips of the days before are on it still.
+    more = []; await call('offload-prefs-save', { projectsRoot: one, projectsRoot2: '', backupRoot: back, autoStart: false });
+    const FX3 = { brand: 'Sony', model: 'FX3' }, line = () => page.el('su-roll').textContent + ' ' + page.el('su-roll-src').textContent, SAME = (r) => ' Same card as ' + r + ': next roll for this camera (M)', M_LINE = ' Next roll for this camera in the project (M)';
+    const setUp = async (camera, days, client) => { cardVol.camera = FX3; shoot(...days); cardVol.camera = camera; page = await load({}, !client); await ready(page); if (client) await name(page, client); };
+    const copy = async () => { page.fire('#su-go', 'click'); await done(page); if (P(page).done.summary.kind !== 'verified') throw new Error('not verified: ' + JSON.stringify(P(page).done.summary)); };
+    const has = (r) => [one, back].every(root => fs.readdirSync(path.join(root, P(page).prefs.lastProject), { recursive: true }).some(p => p.endsWith(path.join('Camera_Media', r[0] + '_CAM', r))));
+    await setUp(null, [11], 'LETTER'); let was = line(); await copy();
+    ok(was === 'A001 Camera not recognized: next free letter (M)' && has('A001'), 'a camera nobody knows, a new project: ' + was);
+    await setUp(null, [11, 12]); was = line(); const ticked = P(page).su.ticked.join(); await copy();
+    ok(was === 'A002' + SAME('A001') && ticked === '2026-12-12' && has('A002') && !has('B001'), 'the card on its second day: ' + was + ', in A_CAM on both drives');
+    await setUp(null, [13]); was = line(); await copy(); ok(was === 'B001 Camera not recognized: next free letter (M)' && has('B001'), 'another card like it: ' + was);
+    await setUp(FX3, [14]); was = line(); await copy(); ok(was === 'C001' + M_LINE && has('C001'), 'an FX3: ' + was);
+    await setUp(FX3, [15]); was = line(); step(page, 'letter', 1); await copy(); ok(was === 'C002' + M_LINE && has('D001'), 'a second FX3, set to D by hand (proposed: ' + was + ')');
+    await setUp(FX3, [14, 16]); was = line(); await copy(); ok(was === 'C002' + SAME('C001') && has('C002'), 'the first body\'s card comes back: ' + was);
+    await setUp(FX3, [15, 17]); was = line(); await copy(); ok(was === 'D002' + SAME('D001') && has('D002'), 'and the second body\'s: ' + was);
   }
   H.cleanup();
 }

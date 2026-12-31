@@ -81,13 +81,14 @@ vm.runInContext([
   // The real failure grouping, so "thirty corrupt files are ONE line" is a fact
   // this suite can check rather than a claim in a comment.
   extractFn(REND, 'humanErrno'), extractFn(REND, 'isUnlistedFolder'), extractFn(REND, 'isSmbSignature'), extractFn(REND, 'unlistedReason'), extractFn(REND, 'buildFailureGroups'),
-  extractFn(REND, 'tr'), extractFn(REND, 'driveNameOf'), extractFn(REND, 'failureVerdict'),
+  extractFn(REND, 'tr'), extractFn(REND, 'driveNameOf'), extractFn(REND, 'failureVerdict'), extractFn(REND, 'cardTrouble'),
   // Wrapped, not stubbed: the gate inside it is what decides whether a DIT is
   // offered the button that comes just before formatting the card.
   // The flag is set where the function stops being a gate and starts offering
   // the button, so a check on it is a check on the gate.
   'async ' + extractFn(REND, 'setupEjectButtons').replace(
     'const shown=[];', 'ejectReached = true; const shown=[];'),
+  extractFn(REND, 'openSet'), extractFn(REND, 'beforeStart'),   // Offload
   extractFn(REND, 'showSummary'),
 ].join('\n'), ctx);
 
@@ -365,8 +366,8 @@ console.log('\nthe window of a re-copy says it is a re-copy');
   ok(!/^ALL/.test(t2), 'and never opens on "ALL": it knows nothing about the rest of the card');
   ok(/describes the re-copy/.test(n2), 'the re-copy remark is still there');
   ok(!/could not read this card cleanly/.test(n2), 'but the card is not accused for nothing');
-  ok(ctx.S._clearSrcOnClose === true, 'and a clean re-copy of a sound card still finishes the job');
-  ok(ctx.ejectReached === true, 'with EJECT offered again');
+  ok(ctx.S._clearSrcOnClose === false && /DOES NOT CLEAR THE CARD/.test(t2), 'and a clean re-copy of a sound card does not clear it (Offload)');
+  ok(ctx.ejectReached === false, 'and offers no EJECT');
 
   // A first run that could not READ the card is the same verdict, by another
   // name: it is the branch the changed-source check feeds, and a plain EIO on

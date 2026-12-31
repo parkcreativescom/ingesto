@@ -510,7 +510,7 @@ const reset = () => { onFork = null; Object.assign(MC.limits, LIMITS); };
     ok(s.sum.lead === 'Do not format this card. This file may still be recovered from it. 2 copies of each verified, with the same damage.' && s.end.ejectError === '1 file is damaged; the card stays in.' && !s.said.includes('EJECTED') && s.said.at(-1).title === 'S001 to S002: 1 file damaged', 'the lead, the notification and the eject of the whole offload: ' + s.said.at(-1).title + ' / ' + s.said.at(-1).body);
     M.writeCard(c, [{ name: 'DCIM/P10.JPG', data: jpg(10) }]);
     g = await go(true);
-    ok(g.one.kind === 'damaged' && g.one.lead === 'Do not format this card. 2 files offloaded earlier are damaged and may still be recovered from it.' && g.one.lines.includes('P9.JPG: empty file (offloaded as A001)'), 'and a run that passes over them ends yellow: ' + g.one.lines[0]);
+    ok(g.one.kind === 'damaged' && g.one.lead === 'Do not format this card. 2 files offloaded earlier are damaged and may still be recovered from it. ' + g.rolls[0].roll + ': 2 copies verified.' && g.said[0].body.startsWith(g.one.lead + ' ') && g.one.lines.includes('P9.JPG: empty file (offloaded as A001)'), 'and a run that passes over them ends yellow: ' + g.one.lines[0]);
   }
 
   {

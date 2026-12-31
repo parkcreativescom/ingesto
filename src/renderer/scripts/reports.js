@@ -62,8 +62,14 @@ function buildRunRecords(R, base, run){
     // `some`, not `every`: one destination stopped is a card NOT fully backed up.
     const canceled=rs.length>0 && rs.some(r=>r.canceled);
     const notOk=rs.some(r=>r.success!==true);
-    const copiedFiles=rs.reduce((a,r)=>a+(r.copiedFiles||0),0);
-    const copiedBytes=rs.reduce((a,r)=>a+(r.copiedBytes||0),0);
+    // Offload: the drives hold the same files, so their numbers are not added up. The
+    // smallest one counts, as in the summary.
+    // onDrive: what a stopped roll of the panel has whole on that drive. The full window has none:
+    // there the files that were read back, when they are all that was copied.
+    const kept=r=>r.onDrive||{ files:r.copiedFiles||0, bytes:Array.isArray(r.fileList)&&r.fileList.length===r.copiedFiles?r.fileList.reduce((a,f)=>a+(f.size||0),0):(r.copiedBytes||0) };
+    const least=rs.reduce((a,r)=>kept(r).files<kept(a).files?r:a, r0);
+    const copiedFiles=kept(least).files;
+    const copiedBytes=copiedFiles===0?0:kept(least).bytes;
     // The report is the archival record: the caveats the summary shows on
     // screen (read-back possibly answered from memory, the PRO card re-read
     // that did not really run) belong here too, or the archive says "OK"

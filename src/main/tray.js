@@ -7,6 +7,8 @@
 //   showPopover(reason) / hidePopover() / isPopoverShown()
 //   setBusy(bool)          an ingest runs: the panel stays open when it loses focus
 //   setStatusText(text)    text beside the icon (' 42%'), null to clear
+//   setMark(bool)          ' !' beside the icon, after the percentage when there is one:
+//                          a bad result waits in the panel (the page says when)
 //   setCardPresent(bool)   swaps in the filled card icon while a card is mounted
 //   popover()              the panel's BrowserWindow, or null
 //
@@ -29,6 +31,7 @@ let rendered = false;        // the panel told us its page is drawn
 let pending = null;          // a show asked for before that, replayed once drawn
 let busy = false, hold = false, run = false, cardPresent = false;
 let contentHeight = 560;
+let status = '', mark = false;   // what stands beside the icon: the percentage, and the mark
 
 function image(name) {
   const img = nativeImage.createFromPath(path.join(ICONS, name));
@@ -41,7 +44,7 @@ function image(name) {
 function createTray(o) {
   opts = o || {};
   tray = new Tray(image('trayTemplate.png'));
-  tray.setToolTip('Offload');
+  tray.setToolTip(tip());
   // No setContextMenu: on macOS it would open the menu on a LEFT click too,
   // and the left click belongs to the panel.
   tray.on('click', () => togglePopover());
@@ -121,10 +124,15 @@ function applySize() {
 function showPopover(reason) {
   const p = popover(); if (!p) return;
   if (!rendered) { pending = reason || 'show'; return; }
-  try { if (app.focus) app.focus({ steal: true }); } catch (_) {}
-  applySize();
-  p.show();
-  p.focus();
+  // A bad result opens the panel by itself: somebody may be typing elsewhere, and a
+  // Return must not press a button of the panel. It is shown, the focus stays where it is.
+  if (reason === 'result') { applySize(); p.showInactive(); }
+  else {
+    try { if (app.focus) app.focus({ steal: true }); } catch (_) {}
+    applySize();
+    p.show();
+    p.focus();
+  }
   try { p.webContents.send('popover-shown', { reason: reason || 'show' }); } catch (_) {}
 }
 function hidePopover() {
@@ -138,6 +146,7 @@ function togglePopover() { if (isPopoverShown()) hidePopover(); else showPopover
 function onRendered() {
   rendered = true;
   setRun(false);   // a page drawn again has no offload of its own running
+  setMark(false);  // and no result
   if (pending) { const r = pending; pending = null; showPopover(r); }
 }
 function onResize(h) {
@@ -162,9 +171,18 @@ function setHold(on) {
 function setRun(on) { run = !!on; if (!run && !busy) setStatusText(null); }
 
 function setBusy(on) { busy = !!on; if (!busy && !run) setStatusText(null); }
-function setStatusText(text) {
+function setStatusText(text) { status = text ? String(text) : ''; drawTitle(); }
+// The mark is the page's alone: the end of a copy or of an offload clears the
+// percentage and leaves the mark.
+function setMark(on) {
+  mark = !!on;
+  drawTitle();
+  if (tray) try { tray.setToolTip(tip()); } catch (_) {}
+}
+function tip() { return mark ? 'Offload: look at the last result before you format the card.' : 'Offload'; }
+function drawTitle() {
   if (!tray) return;
-  try { tray.setTitle(text ? String(text) : ''); } catch (_) {}
+  try { tray.setTitle(status + (mark ? ' !' : '')); } catch (_) {}
 }
 function setCardPresent(on) {
   const next = !!on;
@@ -175,6 +193,6 @@ function setCardPresent(on) {
 
 module.exports = {
   createTray, showPopover, hidePopover, isPopoverShown, togglePopover, popover,
-  setBusy, setStatusText, setCardPresent, setHold, setRun, onRendered, onResize,
+  setBusy, setStatusText, setMark, setCardPresent, setHold, setRun, onRendered, onResize,
   isBusy: () => busy, isHeld: () => hold, isRun: () => run, WIDTH,
 };

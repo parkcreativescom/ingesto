@@ -134,8 +134,12 @@ async function childMain(scenario) {
   const H = require('./lib/harness');
   const { call } = H.loadMain({ version: 'test' });
   const writers = [];
+  // Offload: the engine takes ordinary files only, and that is what a silent card or an
+  // HDE volume says its files are. So these pipes say it too.
+  const pipes = new Set(), realStat = fs.promises.stat;
+  fs.promises.stat = async (p, ...a) => { const s = await realStat.call(fs.promises, p, ...a); if (pipes.has(p)) s.isFile = () => true; return s; };
   const fifo = (p, feed) => {
-    spawnSync('mkfifo', [p]);
+    spawnSync('mkfifo', [p]); pipes.add(p);
     // `sh -c` keeps the pipe's writer alive for the whole feed: cat for a
     // file, printf + sleep for a pipe that gives one byte and goes silent.
     // Its own process group, so that the whole feed (sh and its sleep) can
@@ -158,6 +162,30 @@ async function childMain(scenario) {
       const results = await ingest(c, 'STALL', d, { mode: 'fast' });
       out = { ms: Date.now() - t0, results: results.map(r => ({ success: r.success, copiedFiles: r.copiedFiles, errorList: r.errorList, failedFiles: r.failedFiles })),
               destFiles: fs.existsSync(path.join(d, 'STALL')) ? fs.readdirSync(path.join(d, 'STALL')).sort() : [] };
+    } else if (scenario === 'sample-stall') {
+      // Only the samples of the card (engine.js, sampleCard) get no answer; the copy does.
+      const open = fs.promises.open, rename = fs.renameSync;
+      const go = async (name, silent, bad) => {
+        const c = H.card(path.join(H.fresh('sample-' + name), 'CARD'), { 'A.mov': 90000, 'B.mov': 80000 }), d = H.fresh('sample-dest-' + name); let asked = 0;
+        fs.promises.open = function (f) { if (!silent || !String(f).startsWith(c) || !new Error().stack.includes('fileSample')) return open.apply(this, arguments); asked++; return new Promise(() => {}); };
+        fs.renameSync = (a, b) => { if (bad && /B\.mov$/.test(b)) throw Object.assign(new Error('EIO'), { code: 'EIO' }); rename(a, b); };
+        const t0 = Date.now(); let r; try { r = (await ingest(c, 'CARD', d, { mode: 'slow' }))[0]; } finally { fs.promises.open = open; fs.renameSync = rename; }
+        return { asked, ms: Date.now() - t0, proven: r.sameCard && r.sameCard.proven.length, told: JSON.stringify([r.success, r.errors, r.errorList, r.notes, r.copiedFiles, r.failedFiles, r.scanIncomplete]) };
+      };
+      {
+        // A retry whose card gives no answer when it is asked for its samples, then the same card awake.
+        const c = H.card(path.join(H.fresh('sample-again'), 'CARD'), { 'A.mov': 90000, 'B.mov': 80000 }), d = H.fresh('sample-dest-again');
+        fs.renameSync = (a, b) => { if (/B\.mov$/.test(b)) throw Object.assign(new Error('EIO'), { code: 'EIO' }); rename(a, b); };
+        let r0; try { r0 = (await ingest(c, 'CARD', d, { mode: 'slow' }))[0]; } finally { fs.renameSync = rename; }
+        const again = async () => { const r = await call('recopy-failed', { sourcePath: c, sourceName: 'CARD', destPath: r0.destPath, destName: 'D1', destIndex: 0, mode: 'slow', proAlgo: r0.proAlgo, files: r0.failedFiles, destRelMap: r0.failedMap, quarantined: r0.quarantinedPaths, sameCard: r0.sameCard });
+          return [r.success, r.copiedFiles, r.failedFiles, r.errorList.filter(e => e.file === 'B.mov' && e.notSame).map(e => [e.notSame, e.again === true])]; };
+        // Silent for the first sample only: that one is answered in the end, as by a card that wakes up.
+        let wake; fs.promises.open = function (...a) { return String(a[0]).startsWith(c) && !wake && new Error().stack.includes('fileSample') ? new Promise((res, rej) => { wake = () => open.apply(fs.promises, a).then(res, rej); }) : open.apply(this, a); };
+        let mute; try { mute = await again(); } finally { fs.promises.open = open; }
+        wake(); await new Promise(res => setTimeout(res, 100));
+        out.again = [r0.failedFiles, mute, await again()];
+      }
+      for (const bad of [false, true]) out[bad ? 'bad' : 'good'] = [await go('a' + bad, false, bad), await go('b' + bad, true, bad)];
     } else if (scenario === 'hde') {
       const feed = H.fresh('hde-feed');
       fs.writeFileSync(path.join(feed, 'C001.mxf'), H.bytes('C001', 300000));
@@ -197,6 +225,7 @@ async function childMain(scenario) {
   console.log(JSON.stringify(out));
 }
 if (process.argv[2] === '--child') {
+  setInterval(() => {}, 1000);   // as the app's own loop does: the engine's deadlines are unref'd
   childMain(process.argv[3]).then(() => process.exit(0), e => { console.error(e); process.exit(1); });
   return;
 }
@@ -393,6 +422,19 @@ const keepAlive = setInterval(() => {}, 1000);
          'the file before it was copied; the two others are in the retry list');
       ok(r.destFiles.join() === 'A.txt', 'and only that one is on the drive (no partial file)');
     }
+  }
+
+  console.log('\na card that gives no answer to its samples only (Offload)');
+  {
+    const r = runChild('sample-stall');
+    if (r.skipped) { console.log('  --   ' + r.skipped); }
+    else if (r.error) { ok(false, 'the scenario did not finish (a hang is a regression): ' + r.error.split('\n')[0]); }
+    else for (const [k, [as, silent]] of Object.entries(r).filter(([k]) => k !== 'again')) {
+      ok(as.told === silent.told && /^\[(true,0|false,1)/.test(silent.told), (k === 'good' ? 'a good run' : 'a run with a failed file') + ': result, errors and notes are the same (' + silent.told + ')');
+      ok(silent.asked >= 1 && silent.asked <= 2 && silent.ms < 3000 && !silent.proven, 'one deadline at the start, one more at most at the end (' + silent.ms + ' ms)');
+    }
+    if (r.again) ok(JSON.stringify(r.again) === JSON.stringify([['B.mov'], [false, 0, ['B.mov'], [['unknown', true]]], [true, 1, [], []]]), 'silent when a retry asks for a sample: nothing copied, another try is offered, and that one copies (' + JSON.stringify(r.again) + ')');
+    else if (!r.skipped) ok(false, 'the retry with a silent card did not run');
   }
 
   console.log('\nthe engine, on a volume produced on read (real ingest through named pipes)');

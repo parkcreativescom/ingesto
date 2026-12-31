@@ -484,6 +484,21 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
     gate.release(); await page.settle(50);
     ok(started.length === 0 && page.get('P').screen === 'setup' && page.el('su-go').disabled === false, 'another project picked while the start checks the drives: nothing starts, Offload waits for a new press');
   }
+  for (const [id, key, tpl] of [['#st-cam-tpl', 'cameraTemplate', '{shootdate}/{cam}_CAM/{roll}'], ['#st-snd-tpl', 'soundTemplate', '{shootdate}/Sound/{roll}']]) {
+    // The field of a folder pattern has two lines, its value has one.
+    const page = await withSetup({}), t = page.sel(id), saved = () => page.calledWith('offloadPrefsSave').map(c => c.args[0][key]).filter(Boolean), did = [];
+    let caret = -1; t.setSelectionRange = (a) => { caret = a; };
+    page.fire('#btn-settings', 'click');
+    t.value = tpl.slice(0, 11) + '\r\n' + tpl.slice(11, 13) + '\n' + tpl.slice(13); t.selectionStart = 16; page.fire(id, 'input');
+    ok(t.value === tpl && caret === 13 && saved().length === 0, key + ': pasted line breaks go out, the caret stays behind what was pasted');
+    // Chromium sends the change when the field is left.
+    t.blur = () => { did.push('blur'); page.fire(id, 'change'); }; t.focus = () => did.push('focus');
+    const enter = (o) => { did.length = 0; page.fire(id, 'keydown', Object.assign({ key: 'Enter', preventDefault() { did.push('no break'); } }, o)); return did.join(); };
+    ok(enter() === 'no break,blur,focus' && saved().join() === tpl, 'Enter puts no line break in, saves, and stays in the field');
+    ok(enter({ isComposing: true }) === '' && enter({ key: 'a' }) === '' && enter({ key: 'Tab' }) === '' && enter({ key: 'Escape' }) === '', 'every other key, and an Enter that ends a composed letter, is left alone');
+    t.value = tpl.replace('/', '\n/'); page.fire(id, 'change'); await page.settle(20);
+    ok(saved().every(v => v === tpl) && page.get('P').prefs[key] === tpl, 'a break never reaches the settings');
+  }
   for (const what of ['another rollover hour', 'another folder', 'nothing']) {
     // Settings opened while a start still asks its questions.
     const gate = held(), started = [];
@@ -777,7 +792,7 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
       const ticks = ticksOf(m);
       const makes = snd && m.onlyNew ? ticks.filter(d => !pr.done.includes(d)) : ticks;
       const byHand = (d) => m.day[kind][d] || m.day[snd ? 'camera' : 'sound'][d];
-      const L = snd ? 'S' : m.letter || m.card.reel[0] || (m.card.fx3 && pr.state.cameras['Sony FX3']) || 'ABCD'.split('').find(x => !(x in pr.state.byLetter) && !Object.values(pr.state.cameras).includes(x));
+      const L = snd ? 'S' : m.letter || m.card.reel[0] || (m.card.same && m.card.same[m.project]) || (m.card.fx3 && pr.state.cameras['Sony FX3']) || 'ABCD'.split('').find(x => !(x in pr.state.byLetter) && !Object.values(pr.state.cameras).includes(x));
       const roll = m.roll[L] || (!snd && L === m.card.reel[0] ? Number(m.card.reel.slice(1)) : (pr.state.byLetter[L] || 0) + 1);
       const name = (i) => L + String(roll + i).padStart(3, '0');
       if (!makes.length) return { kind, none: true };
@@ -790,11 +805,12 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
       return { kind, split: false, rows: [{ d, n, roll: name(0) }], warn: days[d] !== n && Object.keys(days).some(k => k !== d && days[k] === n) };
     };
     let bad = '', presses = 0, back = 0; const seen = new Set();
-    for (let w = 0; w < 24 && !bad; w++) {
+    for (let w = 0; w < 30 && !bad; w++) {
       const card = [{ v: SND, auto: 'sound', reel: '' }, { v: CAM, auto: 'camera', reel: '', fx3: true }, { v: Object.assign({}, CAM, { name: 'A003', label: 'A003', camera: null }), auto: 'camera', reel: 'A003' },
-        { v: Object.assign({}, CAM, { name: 'R003', label: 'R003', camera: null }), auto: 'camera', reel: 'R003' }][w % 4];
+        { v: Object.assign({}, CAM, { name: 'R003', label: 'R003', camera: null }), auto: 'camera', reel: 'R003' },
+        { v: CAM, auto: 'camera', reel: '', fx3: true, same: { NIGHT_MARKET: 'A', OTHER: 'D' } }][w % 5];   // files of this card are in a roll of each project
       const page = await withSetup({ card: card.v, api: { projectsList: async () => Object.keys(PROJ).map(name => ({ name })), projectState: async (n) => PROJ[n].state,
-        projectCardCheck: async (n) => { const o = { perDay: {}, skipKeysByDay: {}, totalIngested: 0 }; for (const d of PROJ[n].done) { o.perDay[d] = { media: 2, ingested: 2 }; o.skipKeysByDay[d] = OLD[d]; } return o; } } });
+        projectCardCheck: async (n) => { const o = { perDay: {}, skipKeysByDay: {}, totalIngested: 0, cameraRolls: card.same ? [{ letter: card.same[n], n: 1, files: 2, made: '' }] : [] }; for (const d of PROJ[n].done) { o.perDay[d] = { media: 2, ingested: 2 }; o.skipKeysByDay[d] = OLD[d]; } return o; } } });
       const S = page.get('OffloadShared'), disp = S.displayDay, today = page.get('today')();
       const m = { card, project: 'NIGHT_MARKET', kind: '', ticks: {}, onlyNew: false, date: {}, day: { camera: {}, sound: {} }, letter: '', roll: {} };
       const dd = (n) => 'Day' + String(n).padStart(2, '0');
@@ -880,19 +896,20 @@ const { PP, SND, CAM, D, CARD_DAYS, PROJECT, OK_RESULT, prefsAnswer, withSetup, 
 
   console.log('\nAlso write MD5: the switch in Settings');
   {
-    // Main's answer from before the switch has no such key: on.
+    // Main's answer here has no such key: off.
     const page = await withSetup({ card: CAM, api: { startCopy: async () => [OK_RESULT(), OK_RESULT()], offloadFinish: async () => ANSWER() } });
     const P = page.get('P'), box = page.el('st-md5'), asks = () => page.calledWith('startCopy').map(c => c.args[0].options.extraHash || 'none').join();
     const press = async (on) => { page.fire('#btn-settings', 'click'); page.fire('#st-md5', 'change', { checked: on }); await page.settle(20); };
-    page.fire('#btn-settings', 'click'); ok(box.checked === true, 'on in Settings when nothing was set'); page.fire('#btn-back', 'click'); await page.settle(50);
-    await press(false);
-    ok(P.prefs.alsoMd5 === false && box.checked === false && JSON.stringify(page.calledWith('offloadPrefsSave').map(c => c.args[0])) === '[{"alsoMd5":false}]', 'switched off: kept as alsoMd5, alone');
-    page.fire('#btn-back', 'click'); await page.settle(50); page.fire('#su-go', 'click'); await page.settle(250);
+    page.fire('#btn-settings', 'click'); ok(box.checked === false, 'off in Settings when nothing was set'); page.fire('#btn-back', 'click'); await page.settle(50);
+    page.fire('#su-go', 'click'); await page.settle(250);
     ok(asks() === 'none', 'an offload now asks the engine for no MD5');
-    await press(true); page.fire('#btn-back', 'click'); await page.settle(50);
+    page.calls.length = 0; await press(true);
+    ok(P.prefs.writeMd5 === true && box.checked === true && JSON.stringify(page.calledWith('offloadPrefsSave').map(c => c.args[0])) === '[{"writeMd5":true}]', 'switched on: kept as writeMd5, alone');
+    page.fire('#btn-back', 'click'); await page.settle(50);
     page.fire('#dn-done', 'click'); page.events.onCardGone(CAM.path); page.events.onCardInserted(CAM); await page.settle(250); await pickLast(page);
     page.fire('#su-go', 'click'); await page.settle(250);
-    ok(asks() === 'none,md5', 'switched on again: the next one asks for it');
+    ok(asks() === 'md5', 'the next one asks for it');
+    await press(false); ok(P.prefs.writeMd5 === false && box.checked === false, 'and off again');
   }
 
   console.log('\nLook for damaged files: the switch in Settings');

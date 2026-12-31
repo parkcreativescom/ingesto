@@ -58,7 +58,7 @@ vm.runInContext([
   extractConst(REND, 'K_SAFE'), extractConst(REND, 'K_KEEP'), extractConst(REND, 'K_BOSS'),
   extractFn(REND, 'kioskShort'),
   extractFn(REND, 'kioskShowResult'),
-  extractFn(REND, 'kioskAfterIngest'),
+  extractFn(REND, 'kioskAfterIngest'), extractFn(REND, 'cardTrouble'),
 ].join('\n'), ctx);
 
 // The contract, written out here rather than read from the source: a test that

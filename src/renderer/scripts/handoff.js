@@ -321,7 +321,8 @@ function renderSummaryNotes(notes){
   box.style.display='block';
   box.innerHTML = all.map(n =>
     `<div class="s-note"><div class="s-note-h">${esc(n.text)}</div>`+
-    (n.detail?`<div class="s-note-d">${esc(n.detail)}</div>`:'')+`</div>`).join('');
+    (n.detail?`<div class="s-note-d">${esc(n.detail)}</div>`:'')+
+    (n.todo?`<div class="s-note-d">${esc(n.todo)}</div>`:'')+`</div>`).join('');   // Offload: todo, what to do about it
 }
 function onNtfyField(){
   S.ntfyServer=(document.getElementById('set-ntfy-server').value||'').trim()||'https://ntfy.sh';

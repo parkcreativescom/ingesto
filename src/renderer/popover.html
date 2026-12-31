@@ -105,6 +105,7 @@
 
     <div class="field">
       <div class="label">Recording dates on the card</div>
+      <div id="su-unread" class="warn damaged" hidden></div>
       <ul id="su-damaged" class="warn damaged" hidden></ul>
       <div id="su-days"></div>
       <label id="su-only-new-row" class="check" hidden>
@@ -128,7 +129,7 @@
         <div class="cell" id="su-date-cell">
           <div class="label">Shooting Date</div>
           <div class="dd" id="su-date-dd">
-            <button id="su-date-btn" class="dd-btn dd-sm" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="su-date-text"></span></button>
+            <button id="su-date-btn" class="dd-btn dd-sm" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="su-date-text"></span><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" d="m4 6 4 4 4-4"/></svg></button>
             <ul id="su-date-list" class="dd-list" role="listbox" hidden></ul>
           </div>
         </div>
@@ -246,7 +247,7 @@
     </div>
     <div class="field">
       <label class="check"><input id="st-md5" type="checkbox" aria-describedby="st-md5-hint"><span>Also write MD5</span></label>
-      <div id="st-md5-hint" class="hint indent">An MD5 of every file beside its xxHash64, in the ASC MHL and the CSV report. The two levels without verification write no MD5.</div>
+      <div id="st-md5-hint" class="hint indent">xxHash64 checks every copy. Switch this on when a client asks for MD5: it goes into the ASC MHL and the CSV report. Fast cards copy slower with it. The two levels without verification use neither.</div>
       <label class="check"><input id="st-damage" type="checkbox" aria-describedby="st-damage-hint"><span>Look for damaged files</span></label>
       <div id="st-damage-hint" class="hint indent">The check looks for files that are empty, cut short or never finished. Missing pieces inside a file are not found.</div>
     </div>
@@ -275,10 +276,10 @@
     </div>
     <div class="field">
       <div class="label">Camera roll folder</div>
-      <div class="path-row"><input id="st-cam-tpl" class="input mono" type="text" spellcheck="false" autocomplete="off" aria-label="Camera roll folder template"><button id="st-cam-reset" class="btn btn-quiet" type="button">Reset</button></div>
+      <div class="path-row"><textarea id="st-cam-tpl" class="input mono" rows="2" spellcheck="false" autocomplete="off" aria-label="Camera roll folder template"></textarea><button id="st-cam-reset" class="btn btn-quiet" type="button">Reset</button></div>
       <div id="st-cam-err" class="hint err"></div>
       <div class="label">Sound roll folder</div>
-      <div class="path-row"><input id="st-snd-tpl" class="input mono" type="text" spellcheck="false" autocomplete="off" aria-label="Sound roll folder template"><button id="st-snd-reset" class="btn btn-quiet" type="button">Reset</button></div>
+      <div class="path-row"><textarea id="st-snd-tpl" class="input mono" rows="2" spellcheck="false" autocomplete="off" aria-label="Sound roll folder template"></textarea><button id="st-snd-reset" class="btn btn-quiet" type="button">Reset</button></div>
       <div id="st-snd-err" class="hint err"></div>
     </div>
     <div class="field">

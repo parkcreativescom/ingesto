@@ -434,7 +434,7 @@ console.log('\nan ingest history line opens on its details');
     esc: (x) => String(x == null ? '' : x) });
   vm.runInContext([extractFn(REND, 'fmtReportDur'), extractFn(REND, 'fmtSize'), extractFn(REND, 'fmtSpd'),
                    extractFn(REND, 'mdEscape'), extractFn(REND, 'mdInline'), extractFn(REND, 'mdToHtml'),
-                   extractFn(REND, 'sessDetails')].join('\n'), ctx);
+                   extractFn(REND, 'historyNoList'), extractFn(REND, 'sessDetails')].join('\n'), ctx);
   const html = ctx.sessDetails({ drives:['RAID_SHOOT','NAS_BACKUP'], rec:{
     date:'24.09.2026 09:12', files:168, bytes:26.4e9, copyMs:40000, v1Ms:30000, v2Ms:0,
     mode:'Secure', operator:'NOAR', cam:'FX6', pp:'SLOG3', note:'Interviews', rclass:'r-ok' } });
@@ -682,7 +682,7 @@ console.log('\nthe history says VERIFIED only when the copy was read back (2.9.1
     Number, String, Array, Set, Math,
     document: { getElementById: (id) => (c.__els[id] = c.__els[id] || { innerHTML: '', textContent: '', disabled: false, querySelector: () => null, querySelectorAll: () => [] }) },
     __els: {} });
-  vm.runInContext(extractFn(REND, 'sessKind') + '\n' + extractFn(REND, 'renderSessionLog'), c);
+  vm.runInContext(extractFn(REND, 'sessKind') + '\n' + extractFn(REND, 'historyNoList') + '\n' + extractFn(REND, 'renderSessionLog'), c);
   const row = (n, modeClass, rclass) => ({ rec: { n, card: 'A' + n, modeClass, rclass: rclass || 'r-ok' }, drives: ['D'] });
   c.renderSessionLog([row('1', 'm-fast'), row('2', 'm-sizecheck'), row('3', 'm-secure'), row('4', 'm-pro'), row('5', 'm-fast', 'r-err')]);
   const html = c.__els['sess-list'].innerHTML;

@@ -378,7 +378,7 @@ console.log('\nhooked into camera-detect.js');
 {
   const src = fs.readFileSync(path.join(H.ROOT, 'src', 'main', 'camera-detect.js'), 'utf8');
   const marked = src.split('\n').filter(l => /\/\/ Offload:/.test(l));
-  ok(marked.length === 3, 'three lines changed in the upstream file, each marked "// Offload:" (' + marked.length + ')');
+  ok(marked.length === 9, 'nine lines or comments of ours in the upstream file, each marked "// Offload:" (' + marked.length + ')');
   const list = (src.match(/const DETECTORS = \[([\s\S]*?)\n\];/) || ['', ''])[1].split('\n').map(l => l.trim().replace(/,.*$/, '')).filter(Boolean);
   const at = (n) => list.indexOf(n);
   ok(at('recorder.detectRecorderLayout') === at('detectZoom') + 1 && at('detectZoom') > Math.max(at('detectDJIMic'), at('detectTascam'), at('detectPicoMic')), 'the layout rules come right after the four that were there');

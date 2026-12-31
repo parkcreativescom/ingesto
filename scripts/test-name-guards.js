@@ -232,7 +232,7 @@ console.log('\nthe retry deletes the copies IT set aside, and nothing else');
   // so nothing may be deleted.
   const r2 = await call('recopy-failed', {
     sourcePath: card, sourceName: 'A001', destPath: leaf, destName: 'D',
-    mode: 'slow', files: ['OTHER.MOV'], destRelMap: {}, quarantined: [] });
+    mode: 'slow', files: ['OTHER.MOV'], destRelMap: {}, quarantined: [], sameCard: await H.sameCard(card, ['OTHER.MOV']) });
   ok(!!r2, 'the retry runs');
   ok(fs.readFileSync(path.join(leaf, 'X.MOV.ingesto-failed'), 'utf8') === 'REAL FOOTAGE FROM THE CARD',
      'and the card\'s file called X.MOV.ingesto-failed is STILL THERE');
@@ -245,7 +245,7 @@ console.log('\nthe retry deletes the copies IT set aside, and nothing else');
   const r3 = await call('recopy-failed', {
     sourcePath: card, sourceName: 'A001', destPath: leaf, destName: 'D',
     mode: 'slow', files: ['OTHER.MOV'], destRelMap: {},
-    quarantined: [path.join(leaf, 'STALE.MOV.ingesto-failed')] });
+    quarantined: [path.join(leaf, 'STALE.MOV.ingesto-failed')], sameCard: await H.sameCard(card, ['OTHER.MOV']) });
   ok(!!r3, 'a retry carrying a stale set-aside path runs');
   ok(fs.existsSync(path.join(leaf, 'STALE.MOV.ingesto-failed')),
      'and does not drop it, because no good copy of STALE.MOV came back');
@@ -301,7 +301,7 @@ console.log('\na real quarantined copy is still cleaned up by the retry');
 
   const r2 = await call('recopy-failed', {
     sourcePath: card, sourceName: 'A001', destPath: leaf, destName: 'D',
-    mode: 'slow', files: ['BAD.MOV'], destRelMap: {}, quarantined: r1.quarantinedPaths });
+    mode: 'slow', files: ['BAD.MOV'], destRelMap: {}, quarantined: r1.quarantinedPaths, sameCard: r1.sameCard });
   ok(r2 && r2.success === true, 'the retry copies it again');
   ok(!fs.existsSync(r1.quarantinedPaths[0]), 'and the set-aside copy is gone');
   ok(fs.existsSync(path.join(leaf, 'BAD.MOV')), 'the good copy is in its place');

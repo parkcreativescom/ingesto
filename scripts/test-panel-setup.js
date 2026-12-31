@@ -378,6 +378,33 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     su(page).fileUnder = ''; page.get('setDay')(su(page), '', 5); ok(!('' in su(page).hand.day.camera), 'a Shooting Day without a date is not kept');
   }
 
+  console.log('\na card that comes back: what stands on the screen is what is copied');
+  {
+    const NOCAM = Object.assign({}, CAM, { camera: null }), AB = Object.assign({}, PROJECT, { byLetter: { A: 1, B: 4 } }), of = (letter, n) => ({ perDay: {}, skipKeysByDay: {}, totalIngested: 0, cameraRolls: [{ letter, n, files: 2, made: '' }] });
+    const line = (page) => page.el('su-roll').textContent + ' ' + page.el('su-roll-src').textContent, SAME = 'A002 Same card as A001: next roll for this camera (M)';
+    const sent = (page) => page.calledWith('startCopy').map(c => c.args[0].sources[0].camLetter + ' ' + c.args[0].options.offload.roll).join();
+    // check: main's answer, the later ones when gate is released.
+    const back = async (o) => { const w = Object.assign({ check: of('A', 1), gate: null }, o); w.page = await withSetup({ card: NOCAM, project: AB, api: Object.assign({}, COPY, { projectCardCheck: async () => { const c = w.check; if (w.gate) await w.gate.p; return c; }, projectEnsure: async () => { if (w.ask) await w.ask.p; return { ok: true, paths: ['/r'] }; } }, o && o.api) }); return w; };
+    let w = await back(); ok(line(w.page) === SAME && w.page.el('su-letter').textContent === 'A', 'on the page: ' + line(w.page));
+    w.page.fire('#su-go', 'click'); await w.page.settle(200); ok(sent(w.page) === 'A A002', 'and copied as that: ' + sent(w.page));
+
+    w = await back(); w.gate = held(); w.check = of('B', 4); w.page.get('loadProject')(false); await w.page.settle(20);
+    w.page.fire('#su-go', 'click'); await w.page.settle(100); ok(line(w.page) === SAME && w.page.el('su-go').disabled && !sent(w.page), 'read once more, with another answer on its way: the line stays, and a press starts nothing');
+    w.gate.release(); await w.page.settle(50); ok(line(w.page) === 'B005 Same card as B004: next roll for this camera (M)' && !sent(w.page), 'the answer is drawn first'); w.page.fire('#su-go', 'click'); await w.page.settle(200); ok(sent(w.page) === 'B B005', 'then a press copies it: ' + sent(w.page));
+
+    w = await back({ ask: held() }); w.page.fire('#su-go', 'click'); await w.page.settle(20); w.check = of('B', 4); w.page.get('loadProject')(false); await w.page.settle(20); w.ask.release(); await w.page.settle(200);
+    ok(!sent(w.page) && line(w.page).startsWith('B005 Same card'), 'an answer that comes while a press asks its questions: that press starts nothing, the new letter is on screen');
+
+    const end = held(); w = await back({ api: { startCopy: async () => { await end.p; return [OK_RESULT(), OK_RESULT()]; }, offloadFinish: async () => ANSWER() } });
+    w.page.fire('#su-go', 'click'); await w.page.until(() => sent(w.page), 'the copy'); w.check = of('B', 4); w.page.get('loadProject')(false); await w.page.settle(50); end.release();
+    await w.page.until(() => w.page.get('P').screen === 'done', 'the result'); ok(sent(w.page) === 'A A002' && w.page.get('P').done.summary.roll === 'A002', 'one that comes while it copies changes nothing: A002 to the end');
+
+    w = await back(); step(w.page, 'letter', 1); w.check = of('C', 9); w.page.get('loadProject')(false); await w.page.settle(50);
+    ok(line(w.page) === 'B005 Next roll for this camera in the project (M)', 'a letter set by hand stays when the project is read again: ' + line(w.page));
+    w = await back(); step(w.page, 'roll', 1); w.check = of('B', 4); w.page.get('loadProject')(false); await w.page.settle(50); ok(line(w.page).startsWith('A003 '), 'so does a number with its letter: ' + line(w.page));
+    w = await back({ check: { perDay: {}, skipKeysByDay: {}, totalIngested: 0, cameraRolls: [] } }); ok(line(w.page) === 'C001 Camera not recognized: next free letter (M)', 'nothing of it in the project: ' + line(w.page));
+  }
+
   console.log('\nM9: the roll folder is not asked about while the project is read');
   {
     const gate = held(); let slow = false; const asked = [];
@@ -472,7 +499,14 @@ const NEW = { exists: false, days: {}, byLetter: {}, cameras: {} };
     const page = await withSetup({}), parts = [];
     page.ctx.addPath({ appendChild: (n) => parts.push(n.textContent) }, '/Volumes/RAID/2026-12-22_NIKE_SPOT/20261222_Day01/Camera_Media/A_CAM/A003');
     ok(parts.join('') === '/Volumes/RAID/2026-12-22_NIKE_SPOT/20261222_Day01/Camera_Media/A_CAM/A003' && parts[parts.length - 1] === 'A003' && parts.includes('2026-12-22_NIKE_SPOT/'), 'whole, and a roll or a project in one piece: ' + parts.join(' '));
-    ok(/\.dest \.path \.part\{[^}]*display:inline-block;max-width:100%/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'renderer', 'popover', 'popover.css'), 'utf8')), 'a piece breaks only when it is longer than the line');
+    ok(/\n\.path \.part\{[^}]*display:inline-block;max-width:100%/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'renderer', 'popover', 'popover.css'), 'utf8')), 'a piece breaks only when it is longer than the line');
+    // The three paths of Settings, drawn twice: in the same pieces, each once.
+    const pf = page.get('P').prefs, T7 = '/Volumes/SAMSUNG_T7_SHIELD/FOOTAGE_2026/PROJECTS', pieces = (id) => page.el(id).children.map(c => (c.className === 'part' ? c.textContent : '?')).join('|');
+    Object.assign(pf, { projectsRoot: T7, projectsRoot2: T7 + '_2', backupRoot: T7 + '_3' }); page.get('renderSettings')(); page.get('renderSettings')();
+    const want = '/|Volumes/|SAMSUNG_T7_SHIELD/|FOOTAGE_2026/|PROJECTS', got = ['st-root', 'st-root2', 'st-backup'].map(pieces);
+    ok(got.join() === [want, want + '_2', want + '_3'].join(), 'Settings breaks its paths between folders too: ' + got[0]);
+    Object.assign(pf, { projectsRoot: '', projectsRoot2: '', backupRoot: '' }); page.get('renderSettings')();
+    ok(['st-root', 'st-root2', 'st-backup'].map(id => page.el(id).textContent + page.el(id).children.length).join() === 'Not set0,None0,None0', 'no folder: "Not set" and "None", as plain text');
   }
 
   console.log('\nA card with damaged files comes back');
