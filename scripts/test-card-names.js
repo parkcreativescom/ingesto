@@ -6,6 +6,8 @@
 // files are in the roll, and nothing beside the roll folder is made or changed. At every
 // level, from the panel's request and from the full window's, and by the other ways into
 // the engine: copy again, resume, a Backup, only what is new, a sound card split by date.
+// The same for an entry with the name of one of the app's own files that is not one of
+// them, and the card's log is written over an ordinary file only (sentinel.js, appendIngest).
 //
 //   node scripts/test-card-names.js
 //
@@ -13,6 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { spawnSync } = require('child_process');
 const H = require('./lib/harness');
 const SRC = require('./lib/source');
 
@@ -21,6 +24,7 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ok   ' + l); } else { fai
 process.exitCode = 1;          // a test that ends before its last line has failed
 if (path.sep !== '/') { console.log('A name cannot hold a backslash here: nothing to test.'); process.exit(0); }
 
+const S = require('../src/main/sentinel');
 const { call, userData } = H.loadMain({ version: 'test-names' });
 const F = require('../src/main/offload-finish');
 
@@ -34,7 +38,7 @@ const win = vm.createContext({});
 vm.runInContext(['humanErrno', 'isUnlistedFolder', 'isSmbSignature', 'unlistedReason', 'buildFailureGroups'].map(n => SRC.extractFn(SRC.RENDERER, n)).join('\n'), win);
 
 const DAY = '2026-12-05', NAME = 'not copied, because its name has a backslash (\\). Copy it by hand.';
-const FOLDER = 'this folder was ' + NAME, LINK = 'not copied, because it is a link to something that is not on this card.', OWN = 'not copied, because it is a link with a name this app uses for its own files.';
+const FOLDER = 'this folder was ' + NAME, LINK = 'not copied, because it is a link to something that is not on this card.', OWN = 'not copied, because this app uses that name for its own files.';
 const GOOD = { 'DCIM/100/CLIP1.MOV': 300000, 'DCIM/100/CLIP2.MOV': 5000, 'DCIM/100/CLIP1.XML': 700 };
 
 // A folder of its own per case: the card, a drive with an earlier roll, a second drive and
@@ -64,6 +68,23 @@ function plant(w, steps) {
   add('DCIM/FAR', LINK, p => link(w.at('home', 'folder'), p));
   return out;
 }
+// Entries at the root with a name of the app's own files as the disk compares it, none of
+// them such a file; and one that is, passed over without a word.
+function plantOwn(w) {
+  const c = w.card, out = [];
+  const add = (rel, make) => { make(path.join(c, rel)); out.push([rel, OWN]); };
+  add('.INGESTO-RESUME.JSON', p => file(p, 'x'));
+  add('.Ingesto_wtest_1', p => file(p, 'x'));
+  add('.INGESTO.JSON.E\u0301', p => file(p, 'x'));
+  add('.inge\uFB06o.json.x', p => file(p, 'x'));
+  add('.inge\u017Fto.json.tmp', p => link('DCIM/100/CLIP1.MOV', p));
+  add('.ingesto.json.lnk', p => link('DCIM/100/CLIP2.MOV', p));
+  add('.INGESTO.JSON.HARD', p => fs.linkSync(path.join(c, 'DCIM/100/CLIP2.MOV'), p));
+  add('.ingesto.json.d', p => file(path.join(p, 'CLIP9.MOV'), 'x'));
+  add('.ingesto.json.A\\B.MOV', p => file(p, 'x'));
+  file(path.join(c, '.ingesto.json.old'), 'x');
+  return out;
+}
 // Names, dates and bytes of all that is under W but not in a roll folder. Left out: the note
 // the app keeps in the project of a panel's offload.
 function around(w, rolls) {
@@ -83,7 +104,7 @@ const differs = (w, a, rolls) => { const b = around(w, rolls), lead = (k) => k.e
   return [...new Set(Object.keys(a).concat(Object.keys(b)))].filter(k => a[k] !== b[k] && !lead(k)); };
 // The files of the card in a roll, all of them with the right bytes, and nothing else.
 function rollIs(dir, card, rels) {
-  const have = fs.existsSync(dir) ? Object.keys(H.snapshotTree(dir)).filter(k => /^(DCIM|SOUND)\/|\\|^\.\./.test(k) && !k.endsWith('/')).sort() : [];
+  const have = fs.existsSync(dir) ? Object.keys(H.snapshotTree(dir)).filter(k => /^(DCIM|SOUND)\/|\\|^\.\.|^\.inge/i.test(k) && !k.endsWith('/')).sort() : [];
   return JSON.stringify(have) === JSON.stringify(rels.slice().sort()) && rels.every(r => H.sha(path.join(dir, r)) === H.sha(path.join(card, r)));
 }
 const told = (r, bad) => bad.every(([f, why]) => r.errorList.some(e => e.file === f && e.error === why && e.phase === 'scan' && e.origin === 'source'))
@@ -108,7 +129,20 @@ const panel = (w, prefs, o, extra) => plain(L('startPayload')(setup(w, o), prefs
 const full = (w, o) => ({ sources: [{ name: 'CARD', path: w.card, counter: '001' }], destinations: [{ name: 'PROJECT', path: w.at('drive', 'PROJECT') }],
   options: Object.assign({ mode: 'slow', proAlgo: 'xxh128', proDoubleRead: false, folderTemplate: 'cards/{counter}_{cardname}', skipKeys: [], writeSentinel: true, writeChecksum: true, cksumList: true, cksumMhl: true, ascMhl: true, fileFilter: null }, o) });
 
+// A link whose place is never told: one offload in a process of its own, where the deadline is short.
+async function silentLink() {
+  const w = place(), p = path.join(w.card, 'DCIM/100/LONG.MOV'), real = fs.promises.realpath; link(w.at('home', 'mine.txt'), p);
+  fs.promises.realpath = (f, ...a) => (f === p ? new Promise(() => {}) : real(f, ...a));
+  setInterval(() => {}, 1000);   // the deadline alone does not keep a process running
+  const before = around(w, []), [r] = await call('start-copy', panel(w));
+  const roll = fs.existsSync(r.destPath) ? Object.keys(H.snapshotTree(r.destPath)) : [];
+  const out = JSON.stringify({ r, roll, other: differs(w, before, [r.destPath]) });
+  H.cleanup();
+  fs.writeSync(1, '\n' + out); process.exit(0);
+}
+
 (async () => {
+  if (process.argv[2] === '--silent-link') return silentLink();
   let shown = null;
   for (const verifyLevel of ['reread', 'verify', 'size', 'fast']) {
     console.log('\nthe panel, level ' + verifyLevel);
@@ -145,6 +179,43 @@ const full = (w, o) => ({ sources: [{ name: 'CARD', path: w.card, counter: '001'
     ok(!fs.existsSync(path.join(w.card, '.ingesto.json')), label + ': the card is not marked as copied');
   }
 
+  const LEVELS = ['reread', 'verify', 'size', 'fast'].map(l => ['the panel, ' + l, w => panel(w, { verifyLevel: l }), false])
+    .concat([['PRO', { mode: 'pro', proDoubleRead: true }], ['SECURE', {}], ['SIZE CHECK', { mode: 'normal' }], ['FAST', { mode: 'fast' }]].map(([l, o]) => ['the full window, ' + l, w => full(w, o), true]));
+  const noted = (r) => (r.notes || []).some(n => n.code === 'CV-8' && n.text === 'This ingest was not recorded on the card.');
+  const TMP = '.ingesto.json.tmp', LOG = '.ingesto.json';
+  for (const [label, make, tracks] of LEVELS) {
+    console.log("\nthe app's own names, " + label);
+    {
+      const w = place(), bad = plantOwn(w), before = around(w, []);
+      check('not its files', w, await call('start-copy', make(w)), before, bad);
+    }
+    {
+      const w = place(); for (const n of ['.ingesto.json.old', '.ingesto-resume.json', '.ingesto_wtest_1', TMP]) file(path.join(w.card, n), 'old');
+      const before = around(w, []), [r] = await call('start-copy', make(w)), other = differs(w, before, [r.destPath]).sort();
+      ok(r.success === true && r.errorList.length === 0 && !noted(r) && rollIs(r.destPath, w.card, Object.keys(GOOD)), 'its files: passed over without a word, a success');
+      ok(JSON.stringify(other) === JSON.stringify(tracks ? ['card/' + LOG, 'card/' + TMP] : []) && (!tracks || S.readSentinel(w.card).ingests.length === 1), tracks ? 'its files: the log is written over an old .tmp' : 'its files: the card is as it was');
+    }
+    for (const [what, to] of [['a clip on the card', w => path.join(w.card, 'DCIM/100/CLIP1.MOV')], ['a file off the card', w => w.at('home', 'mine.txt')]]) {
+      const w = place(); fs.linkSync(to(w), path.join(w.card, TMP));
+      const before = around(w, []), [r] = await call('start-copy', make(w));
+      ok(r.success === true && r.errorList.length === 0 && rollIs(r.destPath, w.card, Object.keys(GOOD)), 'a hard link to ' + what + ': a success');
+      ok(differs(w, before, [r.destPath]).length === 0 && noted(r) === tracks, 'a hard link to ' + what + ': both keep their bytes, no log' + (tracks ? ', and the result says so' : ''));
+    }
+  }
+
+  console.log("\nthe card's log and what has the name of its .tmp");
+  for (const [label, make] of [['a link', (p, w) => link(w.at('home', 'mine.txt'), p)], ['a dead link', (p, w) => link(w.at('home', 'none.txt'), p)], ['a folder', p => fs.mkdirSync(p)],
+    ['a hard link', (p, w) => fs.linkSync(w.at('home', 'mine.txt'), p)],
+    ['a hard link and an unreadable log', (p, w) => { fs.linkSync(w.at('home', 'mine.txt'), p); file(path.join(w.card, LOG), '{ not json'); }],
+    ['a name that cannot be looked up', (p, w) => file(path.join(w.card, LOG), '{ not json'), 'EIO']]) {
+    const w = place(), p = path.join(w.card, TMP), real = fs.lstatSync; make(p, w);
+    const before = around(w, []);
+    if (label.includes('looked up')) fs.lstatSync = (f, ...a) => { if (f === p) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return real(f, ...a); };
+    let r; try { r = await S.appendIngest(w.card, [w.at('drive')], [], 'test', {}); } finally { fs.lstatSync = real; }
+    const other = differs(w, before, []);
+    ok(r.ok === false && !!r.reason && other.length === 0, label + ': not written, nothing is changed' + (other.length ? ': ' + other.join(', ') : ''));
+  }
+
   console.log('\na link to a file on the card');
   for (const [label, make] of [['the panel', w => panel(w)], ['the full window', w => full(w, { writeSentinel: false })]]) {
     const w = place(); link('CLIP1.MOV', path.join(w.card, 'DCIM/100/SAME.MOV'));
@@ -154,10 +225,20 @@ const full = (w, o) => ({ sources: [{ name: 'CARD', path: w.card, counter: '001'
 
   console.log('\na link that leads on, but whose place cannot be found out');
   {
-    const w = place(), p = path.join(w.card, 'DCIM/100/LONG.MOV'), real = fs.promises.realpath; link(w.at('home', 'mine.txt'), p);
-    fs.promises.realpath = (f, ...a) => (f === p ? Promise.reject(Object.assign(new Error('ENAMETOOLONG'), { code: 'ENAMETOOLONG' })) : real(f, ...a));
-    let R; try { R = await call('start-copy', panel(w)); } finally { fs.promises.realpath = real; }
-    ok(R[0].success === false && R[0].errors === 1 && R[0].errorList[0].file === 'DCIM/100/LONG.MOV' && rollIs(R[0].destPath, w.card, Object.keys(GOOD)), 'an error of that file, and it is not copied');
+    const w = place(), p = path.join(w.card, 'DCIM/100/LONG.MOV'), real = fs.promises.realpath, native = fs.realpathSync.native; link(w.at('home', 'mine.txt'), p);
+    const tooLong = () => Object.assign(new Error('ENAMETOOLONG'), { code: 'ENAMETOOLONG' });
+    fs.promises.realpath = (f, ...a) => (f === p ? Promise.reject(tooLong()) : real(f, ...a));
+    fs.realpathSync.native = (f, ...a) => { if (f === p) throw tooLong(); return native(f, ...a); };
+    let R; try { R = await call('start-copy', panel(w)); } finally { fs.promises.realpath = real; fs.realpathSync.native = native; }
+    ok(R[0].success === false && R[0].errors === 1 && R[0].errorList[0].file === 'DCIM/100/LONG.MOV' && /ENAMETOOLONG/.test(R[0].errorList[0].error) && rollIs(R[0].destPath, w.card, Object.keys(GOOD)), 'an error of that file, and it is not copied');
+  }
+
+  console.log('\na link whose place is never told');
+  {
+    const c = spawnSync(process.execPath, [__filename, '--silent-link'], { env: Object.assign({}, process.env, { INGESTO_STALL_MS: '2000' }), encoding: 'utf8', timeout: 120000 });
+    let o = null; try { o = JSON.parse(c.stdout.split('\n').pop()); } catch (_) { console.log(c.stdout + c.stderr); }
+    ok(!!o && o.r.success === false && o.r.scanIncomplete === true && o.r.errorList.some(e => e.file === 'DCIM/100/LONG.MOV' && e.stalled === true && /a link could not be followed/.test(e.error)), 'the scan stops as with a card that is silent');
+    ok(!!o && !o.roll.some(k => /LONG/.test(k)) && o.other.length === 0, 'and nothing off the card is copied');
   }
 
   console.log('\na card with nothing else on it is not called empty');

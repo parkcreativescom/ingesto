@@ -20,7 +20,7 @@ const i18n = require('./lang');
 const nocache = require('./nocache');
 const path = require('path');
 const resumeRun = require('./resume');
-const { isCardBookkeeping } = require('./sentinel');
+const { isCardBookkeeping, isCardNameFolded } = require('./sentinel');
 // Offload: the day filter and the manifest's creator info (fork files).
 const { dayOf, isMediaFile } = require('../shared/days');
 const offloadEngine = require('./offload-engine');
@@ -430,9 +430,9 @@ async function scanCard(run) {
     error: `${what} could not be read on the source: ${e && e.message ? e.message : e}`,
     phase: 'scan', origin: 'source',
   });
-  // Offload: a name with a backslash, a link that leads off the card or one with
-  // the name of the app's own files is an error of that file, under its name as
-  // it is on the card.
+  // Offload: a name with a backslash, a link that leads off the card or an entry
+  // with the name of the app's own files that is not one of them is an error of
+  // that file, under its name as it is on the card.
   const notTaken = (p, error) => scanErrors.push({ file: path.relative(source.path, p), error, phase: 'scan', origin: 'source', notTaken: true });
   // Asynchronous, with a deadline on every call: a synchronous scan freezes
   // the whole application on a card that stops answering.
@@ -452,10 +452,11 @@ async function scanCard(run) {
       if (run.sourceStalled) return;
       if (SKIP.has(e.name) || isAppleDouble(e)) continue;
       // ingesto's own bookkeeping at the root of the card is never ingested
-      // (sentinel.js, isCardBookkeeping).
+      // (sentinel.js, isCardBookkeeping). Offload: an ordinary file with exactly
+      // such a name is passed over; anything else the disk takes for one is named.
       const full = path.join(dir, e.name);
-      if (dir === source.path && isCardBookkeeping(e.name)) {
-        if (e.isSymbolicLink()) notTaken(full, 'not copied, because it is a link with a name this app uses for its own files.');   // Offload
+      if (dir === source.path && isCardNameFolded(e.name)) {   // Offload
+        if (!e.isFile() || !isCardBookkeeping(e.name) || e.name.includes('\\')) notTaken(full, 'not copied, because this app uses that name for its own files.');   // Offload
         continue;
       }
       if (path.sep === '/' && e.name.includes('\\')) { notTaken(full, `${e.isDirectory() ? 'this folder was ' : ''}not copied, because its name has a backslash (\\). Copy it by hand.`); continue; }   // Offload
