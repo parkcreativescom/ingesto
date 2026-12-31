@@ -725,6 +725,13 @@ function buildFailureGroups(R){
     // The second read of the card: the copy is there, and the file is named in
     // the group "unstable" above. The destination has nothing to do with it.
     if(e.reread) continue;
+    // Offload: a name with a backslash or a link that leads off the card
+    // (engine.js, scanCard). The engine's sentence is the reason.
+    if(e.notTaken){
+      const t=String(e.error);
+      add(g,'not-taken:'+t,'Left on the card', t.charAt(0).toUpperCase()+t.slice(1)).files.push(e.file);
+      continue;
+    }
     // Order matters. A read-back that fails with EIO is a verify failure, not a
     // file that was never copied: the copy IS on the drive, quarantined. Saying
     // "not copied" would send the operator looking for a file that is there.

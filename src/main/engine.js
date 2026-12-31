@@ -430,6 +430,10 @@ async function scanCard(run) {
     error: `${what} could not be read on the source: ${e && e.message ? e.message : e}`,
     phase: 'scan', origin: 'source',
   });
+  // Offload: a name with a backslash, a link that leads off the card or one with
+  // the name of the app's own files is an error of that file, under its name as
+  // it is on the card.
+  const notTaken = (p, error) => scanErrors.push({ file: path.relative(source.path, p), error, phase: 'scan', origin: 'source', notTaken: true });
   // Asynchronous, with a deadline on every call: a synchronous scan freezes
   // the whole application on a card that stops answering.
   const scanStalled = (p, what) => {
@@ -449,8 +453,12 @@ async function scanCard(run) {
       if (SKIP.has(e.name) || isAppleDouble(e)) continue;
       // ingesto's own bookkeeping at the root of the card is never ingested
       // (sentinel.js, isCardBookkeeping).
-      if (dir === source.path && isCardBookkeeping(e.name)) continue;
       const full = path.join(dir, e.name);
+      if (dir === source.path && isCardBookkeeping(e.name)) {
+        if (e.isSymbolicLink()) notTaken(full, 'not copied, because it is a link with a name this app uses for its own files.');   // Offload
+        continue;
+      }
+      if (path.sep === '/' && e.name.includes('\\')) { notTaken(full, `${e.isDirectory() ? 'this folder was ' : ''}not copied, because its name has a backslash (\\). Copy it by hand.`); continue; }   // Offload
       try {
         if (e.isDirectory()) { allDirs.push(full); await scan(full); }
         else {
@@ -458,6 +466,12 @@ async function scanCard(run) {
           if (sr.timeout) { scanStalled(full, 'a file could not be measured'); return; }
           if (sr.err) throw sr.err;
           const s = sr.v;
+          if (e.isSymbolicLink()) {   // Offload: where the link leads
+            const to = await settleWithin('realpath:' + full, () => fs.promises.realpath(full), SOURCE_STALL_MS);
+            if (to.timeout) { scanStalled(full, 'a link could not be followed'); return; }
+            if (to.err) throw to.err;
+            if (!pathContains(source.path, to.v)) { notTaken(full, 'not copied, because it is a link to something that is not on this card.'); continue; }
+          }
           const rel = path.relative(source.path, full).replace(/\\/g, '/');
           run.seenFiles++;
           if (run.mediaDays && isMediaFile(e.name)) run.mediaDays.push({ rel, media: true, day: dayOf(s.mtimeMs, DF.rollover) });   // Offload: every media file's date, kept or not
@@ -523,7 +537,7 @@ async function scanCard(run) {
     // also needs to know WHICH of the two ("no file on the card" and "the
     // filter excluded all of them" call for opposite instructions).
     run.nothingToCopy = !!why;
-    if (why) for (const r of R) {
+    if (why && !scanErrors.length) for (const r of R) {   // Offload: a card with scan errors is not called empty
       r.errors++;
       r.emptyReason = run.seenFiles === 0 ? 'no-files' : byDay ? 'dates-out' : 'filtered-out';   // Offload: dates-out
       r.seenFiles = run.seenFiles;
