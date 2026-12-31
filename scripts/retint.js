@@ -8,8 +8,8 @@
 //
 // Run twice, it changes nothing the second time. A color it does not know stops
 // it with file:line: give the color a line in TABLE, or in EXCEPT when it means
-// something else in one place. What a color means is in docs/BRAND.md; what a
-// token cannot say (shape, type, roles) is in window.css.
+// something else in one place. What a color means is in theme.css; what a token
+// cannot say (shape, type, roles) is in window.css.
 // The reports written to the drives are never touched: SKIP.
 'use strict';
 const fs = require('fs');
@@ -113,7 +113,7 @@ const noComments = s => s.replace(/\/\*[\s\S]*?\*\//g, blank);
 const THEME = noComments(fs.readFileSync(path.join(REND, 'theme.css'), 'utf8'));
 const DECLARED = new Set([...THEME.matchAll(/(?:^|[;{\s])(--[\w-]+)\s*:/g)].map(m => m[1]));
 
-// styles.css: what theme.css declares goes out of the :root blocks, and its @font-face.
+// styles.css: what theme.css declares goes out of the :root blocks, and every @font-face: the fonts are theme.css's.
 function css(text, file, unknown) {
   const out = (from, to) => { text = text.slice(0, from) + text.slice(to).replace(/^\n/, ''); };
   for (const m of [...noComments(text).matchAll(/:root\s*\{([^{}]*)\}/g)].reverse()) {
@@ -121,9 +121,7 @@ function css(text, file, unknown) {
     if (!left.length) out(m.index, m.index + m[0].length);
     else if (left.length < m[1].split(';').filter(d => d.trim()).length) text = text.slice(0, m.index) + ':root{\n' + left.join(';\n') + ';\n}' + text.slice(m.index + m[0].length);
   }
-  const face = s => /font-family:\s*'([^']+)'/.exec(s)[1] + (/font-weight:\s*(\w+)/.exec(s) || [])[1];
-  const mine = new Set((THEME.match(/@font-face\s*\{[^}]*\}/g) || []).map(face));
-  for (const m of [...noComments(text).matchAll(/@font-face\s*\{[^}]*\}/g)].reverse()) if (mine.has(face(m[0]))) out(m.index, m.index + m[0].length);
+  for (const m of [...noComments(text).matchAll(/@font-face\s*\{[^}]*\}/g)].reverse()) out(m.index, m.index + m[0].length);
   // Only what stands between { and } is a value; a selector like #fade is not.
   const code = noComments(text).replace(/[^{}]*\{/g, blank);
   const plain = noComments(text);

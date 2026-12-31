@@ -72,6 +72,9 @@ async function openSetup(card, auto) {
   show('su-space', false);
   P.su = newSetup(card);
   const su = P.su;
+  // The setup takes the place of a result: its mark goes with it, and an answer of main that
+  // comes later finds it gone. No card waits any more; the others are in the list.
+  P.done = null; P.waiting = []; tellResult();
   // Emptied here: renderSetup leaves the field with the cursor alone, and a hidden panel
   // keeps its cursor, so the client of the card before would stand in this setup.
   for (const id of ['su-new-client', 'su-new-title']) $(id).value = '';
@@ -143,10 +146,44 @@ function rereadList(su) { askDamaged(su); readProjects(su).then((other) => { if 
 // card's dates. The project drive is often plugged in after the card, so it is asked once more
 // when the project list is read again; of that answer only this is taken. The answer to
 // the question asked last counts, whenever it comes.
+// And what could not be read this time.
 async function askDamaged(su) {
-  const mine = ++su.damageAsked;
+  const mine = ++su.damageAsked, walk = ++su.walks;
   const days = await API.cardDays(su.card.path, su.rolloverRead).catch(() => null);
-  if (days && takeDamaged(su, days, mine) && P.su === su && P.screen === 'setup' && !P.run) renderSetup();
+  if (!days) return;
+  const hurt = takeDamaged(su, days, mine), here = P.su === su && setupOpen();
+  const before = P.unread[su.card.path], again = here && takeUnread(su, days, walk);
+  if (again) { await againCard(su); return; }
+  if (here && P.screen === 'setup' && (hurt || before !== P.unread[su.card.path])) renderSetup();
+}
+// ── What could not be read of a card ────────────────────────────────────────
+// Kept for the card list too, until the card goes, a later reading finds nothing wrong, or
+// its offload is verified (takeFinish). An offload that is not over yet is told that this is
+// newer than its copy.
+function keepUnread(cardPath, text) {
+  if (text) P.unread[cardPath] = text; else delete P.unread[cardPath];
+  for (const r of P.open) if (r.su.card.path === cardPath) r.cardNewer = true;
+}
+// Another walk of the whole card, for the setup that is open: main's answer to card-days or
+// to the check against the project. walk: which question it answers; one asked before the
+// last answer says nothing any more. Returns true when the card has to be read again: this
+// walk found nothing wrong, but the dates on screen are from one that did, so some can be
+// missing. Once only: of a card that answers now so, now so, the text stays.
+function takeUnread(su, answer, walk) {
+  if (!answer.unread || walk < su.walkTaken) return false;
+  su.walkTaken = walk;
+  const text = unreadText(answer);
+  if (!text && su.cardRead && unreadText(su.days, su.facts)) return !su.readAgain && !su.starting;
+  keepUnread(su.card.path, text);
+  return false;
+}
+// The dates ticked by hand stay: nobody asked for this reading.
+function againCard(su) {
+  const ticks = su.hand.ticks;
+  su.readAgain = true;
+  forgetDates(su); su.hand.ticks = ticks;
+  awaitProject(su);
+  return readCard(su, false);
 }
 function takeDamaged(su, days, asked) {
   // Another card under the same name has an announcement of its own.
@@ -229,7 +266,9 @@ async function askDrive() {
 async function readCard(su, first) {
   const hour = P.prefs.rolloverHour;
   su.rolloverRead = hour;
-  const asked = ++su.damageAsked;
+  const asked = ++su.damageAsked, walk = ++su.walks;
+  // Facts of a card that could not be read are asked for again: this reading may go better.
+  if (P.unread[su.card.path]) su.facts = null;
   const [facts, days] = await Promise.all([
     // The facts once: the first reading, or when an earlier one was dropped before they came.
     first || !su.facts ? API.cardFacts(su.card.path).catch(() => null) : Promise.resolve(su.facts),
@@ -240,6 +279,9 @@ async function readCard(su, first) {
   // Date field empty, bp 2026-12-07).
   if (P.su !== su || su.rolloverRead !== hour || (P.run && P.run.setup === su)) return false;
   su.facts = facts; su.days = days; su.allDays = (days && days.days) || []; su.cardRead = true;
+  // Whatever was asked since: these are the dates on screen.
+  su.walkTaken = Math.max(su.walkTaken, walk);
+  keepUnread(su.card.path, unreadText(days, facts));
   if (days) takeDamaged(su, days, asked);
   // A new project's date is suggested from the card's latest recording date,
   // unless one was picked meanwhile.
@@ -288,7 +330,7 @@ async function loadProject(fresh) {
   if (fresh) su.fresh = true;
   awaitProject(su, fresh);
   const seq = su.seq, mounts = mountChanges;
-  let state = null, check = null, drive, missing = [];
+  let state = null, check = null, walk = 0, drive, missing = [];
   // A project without a name yet still shows where it would go.
   if (!su.projectName && P.prefs.projectsRoot2) { try { drive = await API.mainDrive(); } catch (_) {} }
   if (drive) takeDrive(su, drive);
@@ -297,12 +339,15 @@ async function loadProject(fresh) {
   if (su.projectName) {
     try { state = await API.projectState(su.projectName); } catch (_) { state = null; }
     if (state && P.prefs.projectsRoot2) takeDrive(su, state.drive || null);
-    if (state && state.exists) {
+    // Not for a setup that is out of date already: a newer reading asks by itself.
+    if (state && state.exists && P.su === su && seq === su.seq) {
+      walk = ++su.walks;
       try { check = await API.projectCardCheck(su.projectName, su.card.path, su.rolloverRead); } catch (_) { check = null; }
     }
   }
   // A run works on what it was started with; its setup is not changed under it.
   if (P.su !== su || seq !== su.seq || (P.run && P.run.setup === su)) return;
+  const again = !!check && takeUnread(su, check, walk);
   su.projectExists = !!(state && state.exists);
   // A press was refused for a folder that was not there, and now none is missing.
   if (state && !(state.missing || []).length && ((su.state && su.state.missing) || []).length && su.refused.startsWith(NOT_MADE)) su.refused = '';
@@ -312,6 +357,7 @@ async function loadProject(fresh) {
   if (su.fresh) dropNumbers(su);
   su.fresh = false;
   workOut(su);
+  if (again) { await againCard(su); return; }
   // The card is still read: another answer follows, with its dates.
   su.loaded = su.cardRead; su.reading = !su.cardRead;
   if (!su.reading) su.slow = false;
@@ -612,6 +658,7 @@ async function tryStart(su, spaceConfirmed, autoStarted) {
 // main holds the quit guard and the power block by the same list.
 function tellOpen() { API.popoverRun(P.open.map(r => r.su.card.path)); }
 async function runFrom(run, from, firstPayload, resume, prior) {
+  run.cardNewer = false;   // whether its card went, or was read again, since the copy began (keepUnread)
   P.open.push(run); tellOpen();
   // Whatever goes wrong in the panel, the running screen is never the end of it.
   try { await runRollsFrom(run, from, firstPayload, resume, prior); }
@@ -624,15 +671,28 @@ function showBroken(run, e) {
   // Its result was closed, or another card is on screen meanwhile: that stays.
   if (P.run !== run && !ownResult(run)) return;
   P.run = null;
-  P.done = { results: run.outcome[0] || [], summary: plainResult(run.rolls, run.outcome, String((e && e.message) || e)), finish: {}, cardPath: run.su.card.path, run, resume: null };
+  P.done = { told: ownResult(run) && P.done.told, broke: true, results: run.outcome[0] || [], summary: plainResult(run.rolls, run.outcome, String((e && e.message) || e)), finish: {}, cardPath: run.su.card.path, run, resume: null };
+  tellResult();
   show('rn-stop', false);
   showScreen('done');
   renderDone();
 }
 // Whether the result held now is this run's (another card can have come since).
 function ownResult(run) { return !!P.done && P.done.run === run; }
+// Main's mark beside the icon follows the result on hand, and the panel opens for a new bad
+// one (logic.js badResult). Called wherever P.done changes; only what differs from the last
+// word is sent. told: this result was called bad once, so it is not new again: one that comes
+// back because its Resume did not run takes it along.
+let toldBad = false;
+function tellResult() {
+  const dn = P.done, bad = badResult(dn), isNew = bad && !dn.told;
+  if (isNew) dn.told = true;
+  if (bad === toldBad && !isNew) return;
+  toldBad = bad;
+  API.popoverResult(bad, isNew);
+}
 async function runRollsFrom(run, from, firstPayload, resume, prior) {
-  run.i = from; run.stopRequested = false; run.halt = null;
+  run.i = from; run.stopRequested = false; run.halt = null; run.prior = prior;
   // A Resume may begin with a roll that never started.
   run.ended = resume && !firstPayload.sources[0].resume ? 'waiting' : '';
   run.reporting = false; run.checking = false;
@@ -678,7 +738,7 @@ async function runRollsFrom(run, from, firstPayload, resume, prior) {
     if (prior) { P.done = prior; showScreen('done'); }
     else { showScreen(P.su ? 'setup' : 'idle'); if (P.su) loadProject(false); }
   }
-  if (ownResult(run)) { P.done.halt = res.halt ? res.halt.text : ''; if (P.screen === 'done') renderDone(); }
+  if (ownResult(run)) { P.done.halt = res.halt ? res.halt.text : ''; if (res.halt && res.halt.kind === 'finish') P.done.broke = true; tellResult(); if (P.screen === 'done') renderDone(); }
 }
 
 // ── Running ─────────────────────────────────────────────────────────────────
@@ -735,12 +795,17 @@ async function finishRoll(run, i, results) {
   // The level this roll was started with, not the setting as it is now.
   const pf = startedWith(r.payload, P.prefs);
   const summary = Object.assign(summarize(R, su, pf), { roll: r.roll });
+  // Its card was copied once more: put back for a Resume, it waits for no setup.
+  if (reports) P.waiting = P.waiting.filter(p => p !== su.card.path);
   if (!multi) {
     const resume = R.some(x => x && x.canceled) ? resumePlan(run.rolls, run.outcome, i) : null;
     P.run = null;
     // finish: null until main has answered; empty when main is not asked (nothing
     // was written). A refused Resume keeps the roll's own (its Report button).
-    P.done = { results: R, summary, finish: reports ? null : R !== fresh ? (run.finishes[i] || null) : {}, cardPath: su.card.path, run, resume, asked: reports || R !== fresh };
+    // How the roll was stopped stays as it was when its Resume is refused.
+    const was = R !== fresh ? run.prior : null;
+    P.done = { byHand: was ? was.byHand : run.stopRequested, told: !!was && was.told, broke: !!was && !!was.broke, results: R, summary, finish: reports ? null : R !== fresh ? (run.finishes[i] || null) : {}, cardPath: su.card.path, run, resume, asked: reports || R !== fresh };
+    tellResult();
     show('rn-stop', false);
     showScreen('done');
     renderDone();
@@ -775,15 +840,17 @@ async function finishRoll(run, i, results) {
   // What main decided about the verification overrules the panel's word.
   if (!multi) takeFinish(mine, fin);
 }
-// With damaged files too: main then keeps the card in, and says why.
-function asksEject(summary) { return !!P.prefs.ejectAfterVerified && (summary.kind === 'verified' || summary.kind === 'damaged'); }
+// With damaged files or without a checksum file too: main then keeps the card in, and says why.
+function asksEject(summary) { return !!P.prefs.ejectAfterVerified && ['verified', 'nolist', 'damaged'].includes(summary.kind); }
 // The card for main's finish steps: its print too, so that only this card is ejected.
 function cardOf(su) { return { path: su.card.path, name: su.card.label || su.card.name, print: (su.days && su.days.print) || '' }; }
 // Main has answered for this result: the answer goes into what it holds already.
 function takeFinish(dn, fin) {
   if (dn.multi) dn.runFinish = mergeFinish(dn.runFinish, fin);
   else { dn.finish = mergeFinish(dn.finish, fin); dn.summary = withMainVerdict(dn.summary, fin); }
-  if (P.done === dn) renderDone();
+  // Verified as a whole: the engine's own scan has read every folder of this card.
+  if (fin && fin.verified === true && !dn.run.cardNewer) { delete P.unread[dn.cardPath]; if (P.screen === 'idle') renderIdle(); }
+  if (P.done === dn) { tellResult(); renderDone(); }
 }
 // After the last roll of several (or a stop): the done screen with every roll,
 // then the one notification and the eject.
@@ -793,10 +860,14 @@ async function finishRun(run, res) {
   // Said once, after a pass in which a roll really ran. runFinish: null until main
   // has answered; empty when it is not asked.
   const ran = res.done.some(d => (d.results || []).some(x => x && !x.refused));
-  const result = { multi: true, run, summary, finishes: run.finishes, runFinish: ran ? null : {}, cardPath: su.card.path,
+  // Nothing of a Resume ran: the result is the one before, and how it was stopped too. An end
+  // that is not a Stop (halt) counts as that, Stop pressed or not.
+  const was = ran ? null : run.prior;
+  const result = { byHand: was ? was.byHand : run.stopRequested && !res.halt, told: !!was && was.told, broke: !!(res.halt && res.halt.kind === 'finish') || !!(was && was.broke), multi: true, run, summary, finishes: run.finishes, runFinish: ran ? null : {}, cardPath: su.card.path,
     resume: run.next >= 0 ? resumePlan(run.rolls, run.outcome, run.next) : null };
   if (P.run === run) P.run = null;
   P.done = result;
+  tellResult();
   show('rn-stop', false);
   showScreen('done');
   renderDone();
@@ -840,6 +911,7 @@ bind('#dn-resume', 'click', async () => {
   if (why) { renderDone(); return; }
   const run = dn.run;
   P.done = null; P.run = run;
+  tellResult();   // the mark goes: the Resume has a result of its own
   showScreen('running');
   await runFrom(run, dn.resume.from, dn.resume.payload, true, dn);
 });
@@ -854,7 +926,15 @@ bind('#dn-eject', 'click', async () => {
   dn[k] = mergeFinish(dn[k], r ? { ejected: r.ejected, ejectError: r.ejectError } : { ejectError: 'The card could not be ejected.' });
   if (P.done === dn) renderDone();
 });
-bind('#dn-done', 'click', () => { P.done = null; P.su = null; showScreen('idle'); });
+// The first card that came in while the result was held gets its setup now, as if it had just
+// come in; so not while the full window copies. The result's own card, out and in again, gets
+// no countdown: a Stop must not turn into a second offload that nobody pressed.
+bind('#dn-done', 'click', () => {
+  const own = P.done && P.done.cardPath, next = P.busy ? null : P.waiting.map(p => P.cards.find(c => c.path === p)).find(Boolean);
+  P.done = null; P.su = null; P.waiting = [];
+  tellResult();
+  if (next) openSetup(next, next.path !== own); else showScreen('idle');
+});
 
 // ── Settings ────────────────────────────────────────────────────────────────
 const FOLDERS = ['projectsRoot', 'projectsRoot2', 'backupRoot'];
@@ -898,7 +978,7 @@ bind('#st-backup-rm', 'click', () => { P.pickRefused = ''; savePrefs({ backupRoo
 bind('#st-verify', 'change', (e) => { if (e.target && e.target.name === 'verify') savePrefs({ verifyLevel: e.target.value }); });
 bind('#st-auto-open', 'change', function () { savePrefs({ autoOpen: this.checked }); });
 bind('#st-auto-start', 'change', function () { savePrefs({ autoStart: this.checked }); });
-bind('#st-md5', 'change', function () { savePrefs({ alsoMd5: this.checked }); });
+bind('#st-md5', 'change', function () { savePrefs({ writeMd5: this.checked }); });
 bind('#st-damage', 'change', function () { savePrefs({ damageCheck: this.checked }); });
 bind('#st-eject', 'change', function () { savePrefs({ ejectAfterVerified: this.checked }); });
 bind('#st-login', 'change', async function () { P.loginItem = await API.setLoginItem(this.checked).catch(() => P.loginItem); renderSettings(); });
@@ -915,8 +995,18 @@ function templateError(t) {
   return '';
 }
 function bindTemplate(inputId, errId, key, resetId, def) {
-  bind(inputId, 'input', function () { setText(errId, templateError(this.value)); });
-  bind(inputId, 'change', function () { if (!templateError(this.value)) savePrefs({ [key]: this.value.trim() }); });
+  // The field wraps, but its value is one line: a pasted line break goes out, the caret stays.
+  const oneLine = (t) => t.replace(/[\r\n]+/g, '');
+  bind(inputId, 'input', function () {
+    if (oneLine(this.value) !== this.value) {
+      const at = oneLine(this.value.slice(0, this.selectionStart)).length;
+      this.value = oneLine(this.value); this.setSelectionRange(at, at);
+    }
+    setText(errId, templateError(this.value));
+  });
+  bind(inputId, 'change', function () { const t = oneLine(this.value).trim(); if (!templateError(t)) savePrefs({ [key]: t }); });
+  // Enter commits and stays in the field, as in a field of one line: leaving it is what sends the change.
+  bind(inputId, 'keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); this.blur(); this.focus(); } });
   bind(resetId, 'click', () => { setText(errId, ''); savePrefs({ [key]: def }); });
 }
 bindTemplate('#st-cam-tpl', 'st-cam-err', 'cameraTemplate', '#st-cam-reset', '{shootdate}_Day{day}/Camera_Media/{cam}_CAM/{roll}');
@@ -944,7 +1034,7 @@ bind('#st-look', 'keydown', (e) => {
   const b = all[(i + d + all.length) % all.length];
   b.focus(); chooseLook(b);
 });
-// A stand-in for main (docs/qa) may not know these calls.
+// A stand-in for main, as a test has it, may not know these calls.
 if (API.onAppearance) { API.onAppearance(drawLook); API.appearance().then(v => { if (v) drawLook(v); }).catch(() => {}); }
 
 // ── Cards ───────────────────────────────────────────────────────────────────
@@ -962,13 +1052,17 @@ API.onCardInserted((v, shown) => {
   // Whether the card was listed before this announcement decides, not its path.
   const known = !!v && P.cards.some(c => c.path === v.path);
   upsertCard(v);
+  // Another card may have the same path: what was said of the one before is not about it.
+  if (v && !known) keepUnread(v.path, '');
   if (v && !known && P.done && P.done.cardPath === v.path) cardBack(P.done);
   // The panel opens for every new card, whatever was left on it. While an offload runs,
   // here or in the full window, the card is only listed.
   const comes = !!v && isNewCard({ known, running: !!P.run || P.busy }, v.path);
   if (comes) API.popoverCard();
   if (comes && opensSetup({ screen: P.screen, back: P.back, done: P.done, shown })) openSetup(v, true);
-  else if (P.screen === 'idle') renderIdle();
+  // Its setup opens after Done.
+  else if (comes && holdsResult(P.done)) P.waiting = P.waiting.filter(p => p !== v.path).concat(v.path);
+  if (P.screen === 'idle') renderIdle();
   // A stopped card put back: its Resume comes back.
   else if (P.screen === 'done') renderDone();
 });
@@ -977,6 +1071,8 @@ API.onCardInserted((v, shown) => {
 // behind Settings came back with Back and stayed for good (BRAVO, bp 2026-12-08).
 function cardGone(p) {
   P.cards = P.cards.filter(c => c.path !== p);
+  P.waiting = P.waiting.filter(x => x !== p);
+  keepUnread(p, '');
   const r = afterCardGone({ screen: P.screen, back: P.back, su: P.su, done: P.done }, p);
   if (r.dropSetup) { stopCountdown(); P.su = null; show('su-space', false); }
   P.back = r.back;
@@ -990,7 +1086,9 @@ API.onCardGone(cardGone);
 // changed as usual; the panel also drops whatever it still holds that is not
 // in the answer, in case it missed an announcement.
 let cardsChecking = false;
-API.onPopoverShown(async () => {
+API.onPopoverShown(async (d) => {
+  // Main opened the panel for a bad result: not on the Settings left open over it.
+  if (d && d.reason === 'result' && P.done && P.screen === 'settings') { showScreen('done'); renderDone(); }
   if (cardsChecking) return;
   cardsChecking = true;
   let now = null;

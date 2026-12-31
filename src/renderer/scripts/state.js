@@ -72,7 +72,7 @@ const S = {
   handoffEnabled:false,
   handoffCommand:'',
   mode:MODE.SECURE,
-  proAlgo:'xxh128',
+  proAlgo:'xxh64',
   proDoubleRead:false,
   proWarnDismissed:false,
   historyHidden:[], historyClearedAt:"",
@@ -124,6 +124,7 @@ const S = {
   _spark:[],                // the last speeds, drawn as the sparkline in the header
   // The summary of the last ingest
   _lastRun:null,            // its results, for the phone notification and the retry
+  _stand:null,              // Offload: what of it is still open, over every re-copy (openSet)
   _cardGroups:null,         // its cards, for the eject buttons
   _revealPaths:null,        // the destination folder of each result, for "show in Finder"
   _failedGroups:null,       // its failed files, by card, for the retry

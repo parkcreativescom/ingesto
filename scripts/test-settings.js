@@ -67,6 +67,18 @@ console.log('\na value of the wrong kind is never taken');
   }
 }
 
+console.log('\nPRO: xxHash64 until another one is chosen');
+{
+  const T = freshWindow();
+  ok(T.S.proAlgo === 'xxh64', 'a fresh profile');
+  for (const [saved, want] of [['sha1', 'xxh64'], [null, 'xxh64'], ['xxh128', 'xxh128'], ['md5', 'md5'], ['xxh64', 'xxh64']]) {
+    T.applySettings({ proAlgo: saved }, { from: 'prefs' });
+    ok(T.S.proAlgo === want, `${JSON.stringify(saved)} in the file: ${want}`);
+  }
+  const html = fs.readFileSync(path.join(DIR, '..', 'index.html'), 'utf8');
+  ok([...html.matchAll(/<div class="pa-item on"><label[^>]*><input [^>]*data-algo="(\w+)" checked>/g)].map(m => m[1]).join() === 'xxh64' && (html.match(/data-algo="\w+" checked/g) || []).length === 1, 'the page marks the same one before the settings are read');
+}
+
 console.log('\na good value is taken as it is');
 {
   const T = freshWindow();
@@ -187,9 +199,9 @@ console.log('\nexport: only the categories switched on, and they come back the s
   ok(B.S.mode === 'fast' && B.S.counterWidth === 2, 'imported elsewhere, they give the same settings');
 }
 
-console.log('\nthe panel\'s own file (offload-prefs.json): Also write MD5, Look for damaged files');
-for (const key of ['alsoMd5', 'damageCheck'])
+console.log('\nthe panel\'s own file (offload-prefs.json): Look for damaged files');
 {
+  const key = 'damageCheck';
   const os = require('os'), prefs = require('../src/main/offload-prefs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'offload-prefs-')), file = path.join(dir, 'offload-prefs.json');
   const put = (o) => { fs.writeFileSync(file, JSON.stringify(o)); return prefs.load(dir)[key]; };
@@ -199,6 +211,22 @@ for (const key of ['alsoMd5', 'damageCheck'])
   ok(put({ [key]: false }) === false, key + ': switched off: off');
   ok(prefs.save(dir, { operator: 'bp' })[key] === false && JSON.parse(fs.readFileSync(file, 'utf8'))[key] === false, key + ': another setting saved: it stays off');
   ok(prefs.save(dir, { [key]: true })[key] === true && prefs.load(dir)[key] === true, key + ': and on again');
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+console.log('\nthe panel\'s own file: Also write MD5');
+{
+  const os = require('os'), prefs = require('../src/main/offload-prefs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'offload-prefs-')), file = path.join(dir, 'offload-prefs.json');
+  const put = (o) => { fs.writeFileSync(file, JSON.stringify(o)); return prefs.load(dir).writeMd5; }, held = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  ok(prefs.load(dir).writeMd5 === false, 'no file yet: off');
+  ok(put({ alsoMd5: true, operator: 'bp' }) === false && put({ alsoMd5: false }) === false && !('alsoMd5' in prefs.load(dir)), 'the old key, true or false: off, and not handed on');
+  ok(['yes', 'true', 1, null, {}].every(v => put({ writeMd5: v }) === false), 'a value of another kind: off');
+  put({ alsoMd5: true, operator: 'bp', verifyLevel: 'verify' }); prefs.save(dir, { role: 'AC' });
+  ok(!('alsoMd5' in held()) && held().writeMd5 === false && held().operator === 'bp' && held().verifyLevel === 'verify' && held().role === 'AC', 'the next save takes the old key away and keeps the rest');
+  ok(prefs.save(dir, { writeMd5: true }).writeMd5 === true && prefs.load(dir).writeMd5 === true, 'switched on: on');
+  ok(prefs.save(dir, { operator: 'x' }).writeMd5 === true && held().writeMd5 === true, 'another setting saved: it stays on');
+  ok(prefs.save(dir, { writeMd5: false }).writeMd5 === false && prefs.load(dir).writeMd5 === false, 'and off again');
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

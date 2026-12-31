@@ -2,8 +2,8 @@
 // Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE.
 //
 // Draws Offload's app icon: a card and its copy behind it, the check on the
-// card, in the colors of the panel (sand, white, park-blue; flat, square
-// corners). Drawn here rather than in an image editor, and nothing is
+// card, flat and with square corners, in the brand's sand, white and
+// park-blue. Drawn here rather than in an image editor, and nothing is
 // downloaded. macOS only (iconutil).
 //
 //   ./node_modules/.bin/electron scripts/make-app-icon.js    writes build-resources/icon.icns

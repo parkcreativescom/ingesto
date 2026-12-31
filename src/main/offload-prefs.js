@@ -32,7 +32,7 @@ const DEFAULTS = Object.freeze({
   backupRoot: '',
   autoOpen: true,
   verifyLevel: 'reread',
-  alsoMd5: true,          // an MD5 beside xxHash64, at the levels that read every copy back
+  writeMd5: false,        // an MD5 beside xxHash64, at the levels that read every copy back. Not alsoMd5: that was saved as true without anybody choosing it
   damageCheck: true,      // look for files that are already damaged on the card (media-check.js)
   ejectAfterVerified: false,
   rolloverHour: 4,
@@ -58,7 +58,7 @@ function clean(raw, base) {
     const v = str(r[k], 4096);
     if (v !== null && (v === '' || path.isAbsolute(v))) out[k] = v;
   }
-  for (const k of ['autoOpen', 'alsoMd5', 'damageCheck', 'ejectAfterVerified', 'autoStart']) if (typeof r[k] === 'boolean') out[k] = r[k];
+  for (const k of ['autoOpen', 'writeMd5', 'damageCheck', 'ejectAfterVerified', 'autoStart']) if (typeof r[k] === 'boolean') out[k] = r[k];
   if (typeof r.verifyLevel === 'string' && VERIFY_LEVELS[r.verifyLevel]) out.verifyLevel = r.verifyLevel;
   const h = Number(r.rolloverHour);
   if (Number.isInteger(h) && h >= 0 && h <= 11) out.rolloverHour = h;

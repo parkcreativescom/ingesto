@@ -30,20 +30,34 @@
 const fs   = require('fs');
 const path = require('path');
 const recorder = require('./recorder-detect');   // Offload: which sound recorder (PLAN section 11)
+const { pathContains } = require('./source-lock');   // Offload: whether a link stays on the card
 
 // Utility: safe existsSync
 function has(root, sub) {
   try { return fs.existsSync(path.join(root, sub)); } catch (_) { return false; }
 }
 // Utility: list files (non-recursive), filter by predicate
+// Offload: without the "._" twins macOS leaves on ExFAT. They come first in the list
+// and say nothing about the camera (detectBlackmagic opens its own by name).
 function listFiles(dir, pred) {
   try {
-    return fs.readdirSync(dir).filter(n => pred ? pred(n) : true);
+    return fs.readdirSync(dir).filter(n => !n.startsWith('._') && (pred ? pred(n) : true));
   } catch (_) { return []; }
+}
+// Offload: the card detectCamera is looking at, set each time it starts (it is
+// synchronous, so there is never a second one). What a file is, is asked before it is
+// opened: opening a pipe never returns and would hold the whole app, and what a link
+// off the card leads to says nothing about the camera. Answers the file's stat, or null
+// for anything but an ordinary file on the card. A link that stays on the card is read.
+let cardRoot = null;
+function fileOnCard(filePath) {
+  const stat = fs.statSync(filePath);
+  return stat.isFile() && cardRoot && pathContains(cardRoot, filePath) ? stat : null;
 }
 // Utility: read first N bytes of a file as buffer
 function readHead(filePath, nBytes) {
   try {
+    if (!fileOnCard(filePath)) return null;   // Offload: before the open
     const fd = fs.openSync(filePath, 'r');
     const buf = Buffer.alloc(nBytes);
     const read = fs.readSync(fd, buf, 0, nBytes, 0);
@@ -54,7 +68,8 @@ function readHead(filePath, nBytes) {
 // Utility: read entire file as text (safe)
 function readText(filePath, maxBytes = 1024 * 1024) {
   try {
-    const stat = fs.statSync(filePath);
+    const stat = fileOnCard(filePath);   // Offload: before the open
+    if (!stat) return '';
     if (stat.size > maxBytes) return readHead(filePath, maxBytes)?.toString('utf8') || '';
     return fs.readFileSync(filePath, 'utf8');
   } catch (_) { return ''; }
@@ -802,6 +817,7 @@ function detectCamera(rootPath) {
     const stat = fs.statSync(rootPath);
     if (!stat.isDirectory()) return null;
   } catch (_) { return null; }
+  cardRoot = rootPath;   // Offload: for fileOnCard
   for (const fn of DETECTORS) {
     try {
       const res = fn(rootPath);

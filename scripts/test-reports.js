@@ -412,7 +412,7 @@ console.log('\nMD5 beside xxHash64');
 
 console.log('\ndamaged files on the card');
 {
-  // The answer of the check as main holds it (docs/plans/damage-step1-build.md), made here.
+  // The answer of the check as main holds it, made here.
   const check = (o) => Object.assign({ files: 3, checked: 3, whole: { MOV: 2 }, start: {}, noend: {}, unknown: {}, unknownFiles: [], damaged: [], known: [], sameContent: [], readAgain: [], models: [], left: 0, skipped: false, failed: false }, o);
   const C1 = 'CLIPS/A001C001.MOV', C2 = 'CLIPS/A001C002.MOV', C3 = 'CLIPS/A001C003.MOV';
   const bad = (p, what, o) => Object.assign({ path: p, size: 1, mtime: 1, kind: 'MOV', what, card: 'same', copy: 'Main' }, o || {});
@@ -461,7 +461,7 @@ console.log('\ndamaged files on the card');
   const st = fs.statSync(path.join(card, C2)), skipKeys = [C2 + '|' + st.size + '|' + Math.floor(st.mtimeMs / 1000)], known = [{ path: C2, kind: 'MOV', what: 'empty', roll: 'A001', dayFolder: DAYF }];
   const Rk = await start(13, { skipKeys });
   x = await go(Rk, 'A013', check({ files: 2, known }), null, { skipKeys });
-  ok(verdict(x.html) === 'warn 1 file damaged' && x.note.title === 'A013: 1 file damaged' && x.note.body.startsWith('Do not format this card. 1 file offloaded earlier is damaged and may still be recovered from it. ' + PROJECT) && x.o.ejectError === '1 file is damaged; the card stays in.' && x.hist.offload.damaged === 1, 'passed over: yellow, counted, its own lead: ' + x.note.body);
+  ok(verdict(x.html) === 'warn 1 file damaged' && x.note.title === 'A013: 1 file damaged' && x.note.body.startsWith('Do not format this card. 1 file offloaded earlier is damaged and may still be recovered from it. A013: 2 copies verified. ' + PROJECT) && x.o.ejectError === '1 file is damaged; the card stays in.' && x.hist.offload.damaged === 1, 'passed over: yellow, counted, its own lead: ' + x.note.body);
   ok(x.html.includes('empty file (offloaded as A001)') && text(x.html).includes('1 file offloaded earlier is damaged and may still be recovered from it.') && !x.html.includes('copies match'), 'in the table with its roll');
   ok(column(x)[C2] === 'damaged: empty file' && column(x)[C1] === 'only partly checked' && lines(x.html).includes('1 file was already offloaded: not copied again, not checked for damage.'), 'and in the CSV');
   x = await go(Rk, 'A013', check({ files: 2, damaged: [bad(C1, 'end')], known }), null, { skipKeys });
@@ -565,7 +565,7 @@ console.log('\ndamaged files on the card');
   ok(verdict(x.html) === 'ok Verified' && !/failed; listed below|Do not format/.test(x.html) && !x.html.includes('<h2>Failures</h2>') && x.html.includes('<h2>Warnings</h2>') && x.html.includes(W.error), 'a warning alone: no failed file, and it is still in the report');
   const both = { file: C3, error: 'stand-in failure', phase: 'copy' };
   x = await go(R.map(r => Object.assign({}, r, { success: false, errors: 1, errorList: [W, both] })), 'A017', null, { summary: { kind: 'failed', title: 'Failed' } });
-  ok(text(x.html).includes('Do not format this card. 1 file failed; listed below.') && (x.html.match(/stand-in failure/g) || []).length === 2, 'one file that failed on both drives is one file, listed for each');
+  ok(text(x.html).includes('Do not format this card. 1 file failed; listed below.') && (x.html.match(/stand-in failure/g) || []).length === 1 && x.html.includes('<td>Main and Backup</td>'), 'one file that failed on both drives is one file, one row that names both');
 }
 
 console.log('\nthe CSV when the second read, a drive or an accent gets in the way');

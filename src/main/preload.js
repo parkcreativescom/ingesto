@@ -121,6 +121,7 @@ Object.assign(ingestoAPI, {
   popoverHold:          (on)            => ipcRenderer.send('popover-hold', !!on),
   popoverRun:           (cards)         => ipcRenderer.send('popover-run', cards),
   popoverCard:          ()              => ipcRenderer.send('popover-card'),
+  popoverResult:        (bad, isNew)    => ipcRenderer.send('popover-result', !!bad, !!isNew),
   popoverHide:          ()              => ipcRenderer.send('popover-hide'),
   openFullWindow:       ()              => ipcRenderer.invoke('open-full-window'),
   ingestRunning:        ()              => ipcRenderer.invoke('ingest-running'),

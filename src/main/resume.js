@@ -24,7 +24,8 @@
 //     of them is still growing (another computer writing to this drive): the
 //     engine watches them before it removes anything (stillBeingWritten);
 //   - the note, the checksum lists, the ASC MHL history a stop during the
-//     verification left behind: kept, the resume writes its own.
+//     verification left behind: kept, the resume writes its own. Offload: an ASC
+//     MHL history that came with the card is copied again, and then continued.
 'use strict';
 const crypto = require('crypto');
 const fs = require('fs');
@@ -32,6 +33,7 @@ const path = require('path');
 const { OS_LITTER_DIRS, RESUME_FILE, cardFolderFileKind } = require('./copy-io');
 const { isIngestoSidecar, writeFileAtomic } = require('./manifests');
 const { safeUnlink } = require('./source-lock');
+const { nameKey } = require('./util');   // Offload
 const { makeCounterMatcher, structuralLevelPatterns, templateDepth, templateSegments } = require('../shared/folder-names');
 
 const nfc = s => String(s).normalize('NFC');
@@ -102,7 +104,7 @@ function planResume(cardDir, files) {
   const base = path.basename(cardDir);
   const have = new Set(), clear = [];
   let bad = null;
-  (function walk(dir, rel) {
+  (function walk(dir, rel, history) {
     if (bad) return;
     let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
@@ -111,13 +113,16 @@ function planResume(cardDir, files) {
       if (bad) return;
       const r = rel ? rel + '/' + e.name : e.name, abs = path.join(dir, e.name);
       if (e.isDirectory()) {
-        // The ASC MHL history of the folder: ours, never walked into.
-        if (OS_LITTER_DIRS.has(e.name) || (!rel && e.name === 'ascmhl')) continue;
-        walk(abs, r); continue;
+        if (OS_LITTER_DIRS.has(e.name)) continue;
+        // The ASC MHL history of the folder. Offload: the card may have brought it, and its
+        // index may have grown since. Nothing in it is taken for whole or for foreign; it
+        // is looked through for links and for files half written.
+        walk(abs, r, history || (!rel && nameKey(e.name) === 'ascmhl')); continue;
       }
       if (!e.isFile()) { bad = { why: 'foreign', file: r }; return; }
       // The card's own files first: a card may hold a file named like residue.
       const f = cardFile(r);
+      if (f && history) continue;   // Offload: copied again
       if (f) {
         let st = null; try { st = fs.statSync(abs); } catch (_) {}
         if (!st || st.size !== f.size) { bad = { why: 'size', file: r }; return; }
@@ -126,6 +131,7 @@ function planResume(cardDir, files) {
       const kind = cardFolderFileKind(e.name, !rel);
       if (kind === 'litter' || kind === 'marker') continue;
       if (kind === 'part' || kind === 'failed' || kind === 'temp') { clear.push(abs); continue; }
+      if (history) continue;   // Offload
       if (isIngestoSidecar(r, base, abs)) continue;
       bad = { why: 'foreign', file: r }; return;
     }

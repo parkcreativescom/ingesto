@@ -19,6 +19,8 @@ function setText(id, t) { const e = $(id); if (e) e.textContent = t == null ? ''
 function addPath(e, path, tag) {
   for (const part of String(path || '').match(/[^/]*\/|[^/]+$/g) || []) e.appendChild(el(tag || 'span', 'part', part));
 }
+// The same in a row of Settings, drawn again and again; none: what stands there without a folder.
+function setPath(id, path, none) { setText(id, path ? '' : none); if (path) addPath($(id), path); }
 function show(id, on) { const e = $(id); if (e) e.hidden = !on; }
 
 // The settings with the folder main decided on (logic.js withDrive). P.prefs stays what
@@ -56,6 +58,7 @@ function renderIdle() {
     const facts = el('div', 'facts');
     for (const f of [protocolLabel(v), fmtBytes(v.usedSize || v.totalSize), cameraLabel(v.camera)].filter(Boolean)) facts.appendChild(el('span', null, f));
     main.appendChild(facts);
+    if (P.unread[v.path]) main.appendChild(el('div', 'warn', P.unread[v.path]));
     row.appendChild(main);
     row.appendChild(el('span', 'card-go', 'Set up'));
     list.appendChild(row);
@@ -108,10 +111,13 @@ function renderSetup() {
   const S = Object.assign({}, window.IngestoShared, window.OffloadShared);
   setText('su-card-name', su.card.label || su.card.name);
   const facts = $('su-card-facts'); facts.textContent = '';
-  const f = su.facts;
+  // Nothing of the card could be listed: "0 files" would say that it is empty. Its size
+  // is then the drive's own, as before the card is read.
+  const unread = P.unread[su.card.path] || '', f = unread && !(su.facts && su.facts.files) ? null : su.facts;
+  const size = f ? f.bytes : (su.card.usedSize || su.card.totalSize);
   const items = [protocolLabel(su.card),
     f ? f.files + (f.files === 1 ? ' file' : ' files') : '',
-    fmtBytes(f ? f.bytes : (su.card.usedSize || su.card.totalSize)),
+    unread && !size ? '' : fmtBytes(size),
     clipsWord(f, su.media),
     cameraLabel(su.card.camera)];
   for (const t of items.filter(Boolean)) facts.appendChild(el('span', null, t));
@@ -140,6 +146,8 @@ function renderSetup() {
   if (!existing && su.projectExists) hint = 'A project with this name already exists; the roll goes into it.';
   setText('su-project-hint', hint);
 
+  setText('su-unread', unread);
+  show('su-unread', !!unread);
   // What earlier offloads found on this card: said as soon as the card is read.
   const hurt = $('su-damaged'); hurt.textContent = '';
   for (const parts of damagedBeforeLines(su.damagedBefore)) {
@@ -159,7 +167,10 @@ function renderSetup() {
   // offloaded already, and every number. A press would set what is only a placeholder.
   const known = su.loaded, days = known ? su.allDays : [];
   const check = (su.check && su.check.perDay) || {};
-  if (days.length === 0) box.appendChild(el('div', 'hint', known && su.days ? 'No picture or sound files on this card.' : 'Reading the card...'));
+  // Of a card that could not be read nobody knows what is on it. Its dates that were found
+  // come with the project's answer; until then nothing is said of them.
+  const none = unread ? (su.allDays.length ? '' : 'No recording dates found.') : known && su.days ? 'No picture or sound files on this card.' : 'Reading the card...';
+  if (days.length === 0 && none) box.appendChild(el('div', 'hint', none));
   for (const d of days) {
     const row = el('label', 'day');
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.dataset.day = d.day;
@@ -350,7 +361,7 @@ function renderRunning(d) {
   setText('rn-bytes', fmtBytes(g.done) + ' of ' + fmtBytes(g.total));
   setText('rn-files', d.phase === 'copy' ? (d.totalFiles - d.remainingFiles) + ' of ' + d.totalFiles : (d.copiedFiles || 0) + ' of ' + (d.totalFiles || 0) + ' checks');
   setText('rn-speed', fmtRate(d.speed));
-  setText('rn-eta', fmtLeft(d.eta));
+  setText('rn-eta', fmtLeft(g.left));
   setText('rn-file', d.currentFile || '');
   const errs = d.errors || 0;
   setText('rn-errors', errs ? errs + (errs === 1 ? ' error so far.' : ' errors so far.') + ' Do not format this card.' : '');
@@ -395,7 +406,7 @@ function drawButton(id, b) { show(id, b.shown); $(id).disabled = b.disabled; $(i
 function drawVerdict(s) {
   // "damaged" wins over dates left on the card; their line stays.
   const v = $('dn-verdict'); v.textContent = s.title; v.className = 'verdict ' + s.kind;
-  const left = (s.kind === 'verified' || s.kind === 'copied') && s.lines.some(t => /^PARTIAL/.test(t));
+  const left = ['verified', 'nolist', 'copied'].includes(s.kind) && s.lines.some(t => /^PARTIAL/.test(t));
   $('scr-done').dataset.kind = left ? 'partial' : s.kind;
 }
 // The lines of a result: the damaged files and what to do with the card in the color of
@@ -515,12 +526,12 @@ function renderSettings() {
   const p = P.prefs; if (!p) return;
   // Each row says why the folder picked for it was not taken.
   const refused = (key) => (P.pickRow === key ? P.pickRefused : '');
-  setText('st-root', p.projectsRoot || 'Not set');
+  setPath('st-root', p.projectsRoot, 'Not set');
   setText('st-root-hint', refused('projectsRoot'));
-  setText('st-root2', p.projectsRoot2 || 'None');
+  setPath('st-root2', p.projectsRoot2, 'None');
   show('st-root2-rm', !!p.projectsRoot2);
   setText('st-root2-hint', secondHint(p, P.drive, refused('projectsRoot2')));
-  setText('st-backup', p.backupRoot || 'None');
+  setPath('st-backup', p.backupRoot, 'None');
   show('st-backup-rm', !!p.backupRoot);
   setText('st-backup-hint', refused('backupRoot'));
   const box = $('st-verify'); box.textContent = '';

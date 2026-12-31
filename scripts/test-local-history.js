@@ -133,11 +133,11 @@ const file = path.join(userData, LH.FILE_NAME);
       historyKey: r => r.n, esc: x => String(x == null ? '' : x).replace(/[&<>"]/g, ''), fmtSize: () => '1 GB', sessDetails: () => '',
       Number, String, Array, Set, Math, Date, isNaN,
       document: { getElementById: (id) => (els[id] = els[id] || { innerHTML: '', textContent: '', disabled: false, querySelector: () => null, querySelectorAll: () => [] }) } });
-    vm.runInContext(['historyViewNow', 'fmtDay', 'sessKind', 'renderSessionLog'].map(n => extractFn(REND, n)).join('\n'), c);
+    vm.runInContext(['historyViewNow', 'fmtDay', 'sessKind', 'historyNoList', 'renderSessionLog'].map(n => extractFn(REND, n)).join('\n'), c);
     const t0 = new Date(2026, 10, 2, 9, 0).getTime();
     c.renderSessionLog([
-      { rec: rec('002'), ts: t0 + DAY, local: true, drives: ['RAID'], gone: false, destPath: '/R' },
-      { rec: rec('001'), ts: t0, local: true, drives: ['SHUTTLE'], gone: true, destPath: '' }]);
+      { rec: rec('002'), ts: t0 + DAY, local: true, drives: ['RAID'], paths: ['/Volumes/RAID'], gone: false, destPath: '/Volumes/RAID' },
+      { rec: rec('001'), ts: t0, local: true, drives: ['SHUTTLE'], paths: ['/Volumes/SHUTTLE'], gone: true, destPath: '' }]);
     const html = els['sess-list'].innerHTML, sum = els['sess-sum'].innerHTML;
     ok((html.match(/class="sess-item/g) || []).length === 2, 'one line per ingest');
     ok((html.match(/<button class="sess-rev"/g) || []).length === 1 && (html.match(/class="sess-rev-off"/g) || []).length === 1,
@@ -145,8 +145,10 @@ const file = path.join(userData, LH.FILE_NAME);
     ok(/class="sess-drives gone"[^>]*><span data-i18n-skip>SHUTTLE</.test(html) && /class="sess-drives"[^>]*><span data-i18n-skip>RAID</.test(html), 'the drive that is gone is marked as such');
     // The drive's name is never translated, the hint on the box is (2.15.2:
     // "Not on a connected drive any more" stayed in English).
-    ok(/<span class="sess-drives gone" title="Not on a connected drive any more">/.test(html), 'and the box around its name carries a hint the translation reaches');
-    ok(/^2 cards · 1 GB · since 02\.11\.2026$/.test(sum), 'the summary says how far back the history goes, and offers nothing hidden to show: ' + sum);
+    ok(/<span class="sess-drives gone" title="Not on a connected drive any more: \/Volumes\/SHUTTLE">/.test(html), 'and the box around its name carries a hint the translation reaches, with the path');
+    ok(/^2 rolls · 1 GB · since 02\.11\.2026$/.test(sum), 'the summary says how far back the history goes, and offers nothing hidden to show: ' + sum);
+    c.renderSessionLog([{ rec: rec('001'), ts: t0, drives: ['RAID'], paths: ['/Volumes/RAID'] }]);
+    ok(/^1 roll · 1 GB · since /.test(els['sess-sum'].innerHTML), 'one line is one roll: ' + els['sess-sum'].innerHTML);
     c.renderSessionLog([]);
     ok(/Nothing has been ingested on this computer yet\./.test(els['sess-list'].innerHTML), 'an empty history says so');
     c.S.historyLocal = false; c.renderSessionLog([]);
@@ -184,7 +186,7 @@ const file = path.join(userData, LH.FILE_NAME);
       buildReportHtml: async (a, b, l, r) => { exported.push(r); return ''; }, buildReportCsv: (r) => { exported.push(r); return ''; }, buildReportJson: (a, b, l, r) => { exported.push(r); return ''; },
       window: { ingesto: { historyLocalRead: async () => entries, historyExport: async () => ({ ok: true, dir: 'x' }) } },
       document: { getElementById: (id) => (els[id] = els[id] || { innerHTML: '', textContent: '', querySelector: () => null, querySelectorAll: () => [] }) } });
-    vm.runInContext((REND.match(/const isoDay = [^\n]*/) || [''])[0] + '\n' + ['historyViewNow', 'historyShownRec', 'localHistoryRows', 'fmtDay', 'sessKind', 'sessDetails', 'renderSessionLog', 'historyPeriod', 'exportLocalHistory'].map(n => extractFn(REND, n)).join('\n'), c);
+    vm.runInContext((REND.match(/const isoDay = [^\n]*/) || [''])[0] + '\n' + ['historyViewNow', 'historyShownRec', 'localHistoryRows', 'fmtDay', 'sessKind', 'historyNoList', 'sessDetails', 'renderSessionLog', 'historyPeriod', 'exportLocalHistory'].map(n => extractFn(REND, n)).join('\n'), c);
     const lines = (rows) => { c.renderSessionLog(rows); return els['sess-list'].innerHTML.split('<div class="sess-item').slice(1).map(h => [/sess-n">([^<]*)/.exec(h)[1], /data-kind="([^"]*)/.exec(h)[1], /sess-state">([^<]*)/.exec(h)[1],
       (/>RESULT<\/div><div class="sd-v">([^<]*)/.exec(h) || ['', '-'])[1]].join(' | ')).sort(); };
     const computer = lines(c.localHistoryRows(entries)), drives = lines(drive.map(r => ({ rec: r, drives: [project], destPath: root })));
@@ -206,11 +208,11 @@ const file = path.join(userData, LH.FILE_NAME);
     const at = (min, o) => rec('A001', Object.assign({ card: 'LUMIX', date: '05.12.2026 10:' + min }, o));
     const BAD = { rclass: 'r-suspect', result: '1 file damaged' };
     const read = async (reports) => {
-      const els = {}, S = { dests: Object.keys(reports).map(name => ({ name, path: '/' + name })), historyHidden: [], historyLocal: true, historyView: 'drives' };
+      const els = {}, S = { dests: Object.keys(reports).map(name => ({ name, path: '/Volumes/' + name })), historyHidden: [], historyLocal: true, historyView: 'drives' };
       const c = vm.createContext({ S, _sessOpen: new Set(), Date, Number, esc: x => String(x == null ? '' : x), fmtSize: () => '1 GB', sessDetails: () => '', renderHistoryChoice: () => {},
-        window: { ingesto: { reportRead: async (p) => ({ records: reports[p.slice(1)] }) } },
+        window: { ingesto: { reportRead: async (p) => ({ records: reports[p.slice('/Volumes/'.length)] }) } },
         document: { getElementById: (id) => (els[id] = els[id] || { innerHTML: '', textContent: '', style: {}, querySelector: () => null, querySelectorAll: () => [] }) } });
-      vm.runInContext('let _sessBusy=false,_sessAgain=false,_sessRows=[];\n' + ['historyKey', 'historyViewNow', 'fmtDay', 'sessKind', 'renderSessionLog', 'refreshSessionLog'].map(n => extractFn(REND, n)).join('\n'), c);
+      vm.runInContext('let _sessBusy=false,_sessAgain=false,_sessRows=[];\n' + ['historyKey', 'historyViewNow', 'fmtDay', 'sessKind', 'historyNoList', 'renderSessionLog', 'refreshSessionLog'].map(n => extractFn(REND, n)).join('\n'), c);
       await c.refreshSessionLog();
       return els['sess-list'].innerHTML.split('<div class="sess-item').slice(1).map(h => [/sess-n">([^<]*)/.exec(h)[1], /sess-state">([^<]*)/.exec(h)[1], /sess-drives[^>]*>(?:<span[^>]*>)?([^<]*)/.exec(h)[1]].join(' | '));
     };
@@ -222,6 +224,35 @@ const file = path.join(userData, LH.FILE_NAME);
     ok(year.join() === 'A001 | SUSPECT | MAIN,A001 | VERIFIED | MAIN', 'over New Year too: ' + year.join(' / '));
     const two = await read({ MAIN: [at('00')], BACKUP: [at('00')] });
     ok(two.join() === 'A001 | VERIFIED | 2 drives', 'the same record on two drives stays one line: ' + two.join(' / '));
+  }
+
+  console.log('\nthe window: the drive a roll is on, and the whole path');
+  {
+    // The rows of both views, drawn: [what the column says, its hint, "ours" when it is translated].
+    const PROJ = '20261205_Commercial', at = (p) => '/Volumes/' + p + '/FOOTAGE/' + PROJ, els = {};
+    const S = { historyHidden: [], historyLocal: true, historyView: 'drives', dests: [] };
+    const c = vm.createContext({ S, _sessOpen: new Set(), Date, Number, fmtSize: () => '1 GB', sessDetails: () => '', renderHistoryChoice: () => {}, window: { ingesto: {} },
+      document: { getElementById: (id) => (els[id] = els[id] || { innerHTML: '', textContent: '', style: {}, querySelector: () => null, querySelectorAll: () => [] }) } });
+    vm.runInContext('let _sessBusy=false,_sessAgain=false,_sessRows=[];\n' + ['esc', 'historyKey', 'historyViewNow', 'historyShownRec', 'localHistoryRows', 'fmtDay', 'sessKind', 'historyNoList', 'renderSessionLog', 'refreshSessionLog'].map(n => extractFn(REND, n)).join('\n'), c);
+    const cell = () => { const m = /<span class="sess-drives[^"]*"(?: title="([^"]*)")?>(?:<span data-i18n-skip>([^<]*)<\/span>|([^<]*))<\/span>/.exec(els['sess-list'].innerHTML) || [];
+      return [m[2] !== undefined ? m[2] : m[3] + ' (ours)', m[1] || '-'].join(' | '); };
+    const drives = async (...dests) => { S.historyView = 'drives'; S.dests = dests.map(([name, path]) => ({ name, path })); c.window.ingesto.reportRead = async () => ({ records: [rec('A001')] }); await c.refreshSessionLog(); return cell(); };
+    const computer = async (...dests) => { S.historyView = 'computer'; c.window.ingesto.historyLocalRead = async () => [{ ts: 1, rec: rec('A001'), dests: dests.map(([name, path, present]) => ({ name, path, present: !!present })) }]; await c.refreshSessionLog(); return cell(); };
+    const is = (got, want, l) => ok(got === want, l + ': ' + got);
+    for (const [view, show] of [['drives', drives], ['this computer', (...d) => computer(...d.map(x => [...x, true]))]]) {
+      is(await show([PROJ, at('RAID')]), 'RAID | ' + at('RAID'), view + ', the project on a drive: the drive');
+      is(await show([PROJ, '/Users/x/Movies/' + PROJ]), 'this Mac (ours) | /Users/x/Movies/' + PROJ, view + ', a folder on no volume');
+      is(await show(['SHUTTLE', '/Volumes/SHUTTLE']), 'SHUTTLE | /Volumes/SHUTTLE', view + ', the drive itself: its name as before');
+      is(await show([PROJ, at('A "B" & C')]), 'A &quot;B&quot; &amp; C | ' + at('A &quot;B&quot; &amp; C'), view + ', quotes in a name');
+      is(await show([PROJ, at('RAID')], [PROJ, at('SHUTTLE')]), '2 drives (ours) | ' + at('RAID') + ', ' + at('SHUTTLE'), view + ', two drives: the count, both paths');
+      is(await show([PROJ, 'd:\\FOOTAGE\\' + PROJ]), 'D: | d:\\FOOTAGE\\' + PROJ, view + ', Windows: the letter');
+      is(await show(['LUMIX (D:)', 'D:\\']), 'LUMIX (D:) | D:\\', view + ', the top of a Windows drive: its name as before');
+      is(await show([PROJ, '\\\\nas\\media\\' + PROJ]), 'media | \\\\nas\\media\\' + PROJ, view + ', a Windows share');
+    }
+    is(await computer([PROJ, at('RAID')]), 'RAID | Not on a connected drive any more: ' + at('RAID'), 'a drive that is gone: said, with the path');
+    is(await computer(), ' | Not on a connected drive any more', 'a record without a destination: as before');
+    c.renderSessionLog([{ rec: rec('A001'), ts: 1, drives: ['OLD'] }]);
+    is(cell(), 'OLD | -', 'a row without a path keeps its name');
   }
 
   console.log('\nthe window: the settings');

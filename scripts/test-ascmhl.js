@@ -65,6 +65,8 @@ vm.runInContext(
   extractFn('nfc') + '\n' +
   extractFn('c4Id') + '\n' +
   extractFn('ascIso') + '\n' +
+  extractConst('foldChar') + '\n' + extractConst('CHAIN_MAX_BYTES') + '\n' + extractConst('MANIFEST_MAX_BYTES') + '\n' + extractConst('ASC_GENERATION') + '\n' +   // Offload
+  ['freeName', 'isThere', 'freeTmp', 'nameKey', 'inHistory', 'withoutComments', 'readChain', 'addToChain'].map(extractFn).join('\n') + '\n' +         // Offload
   extractFn('ascNextSeq') + '\n' +
   extractFn('ascAuthor') + '\n' +
   extractFn('ascSideMd5') + '\n' +

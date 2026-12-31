@@ -24,11 +24,25 @@
 //   stop()         the offload was stopped
 //   endAll()       the app quits
 //
-// The answer: { files, checked, whole, start, noend, unknown (counts per kind),
-//   unknownFiles, notChecked, damaged: [{ path, size, mtime, kind, what, card, copy }],
-//   known, sameContent, readAgain, models, left, skipped, failed }. left: files without an
-//   answer, one its process died on among them. Every field is
-//   explained in docs/plans/damage-step1-build.md, "Contract between the packages".
+// The answer, the same object on each result as `damage`. Paths count from the roll.
+//   files, checked   media files of the roll, and how many of them got an answer
+//   whole, start, noend, unknown   how many per kind, as { RW2: 12 }; what each of the
+//                  four means is in media-check-child.js
+//   unknownFiles   the paths of all `unknown`
+//   notChecked     for the CSV: the paths of all without the answer whole or damaged, and
+//                  of those the card gave other data for
+//   damaged        [{ path, size, mtime, kind, what, card, copy }]. mtime in seconds; kind
+//                  and what: media-check-child.js; copy: which one was read, 'Main' or
+//                  'Backup'. card: what the card gave when it was asked once more:
+//                  '' not asked, 'same', 'other' (other data), 'whole' (only the copy is
+//                  damaged), 'gone', 'skipped', 'unread' (it could not be read, gave no
+//                  answer, or the data came from the computer's memory)
+//   known          [{ path, kind, what, roll, dayFolder }], see above
+//   sameContent    [[path, path]], two files with the same bytes
+//   readAgain      the paths the card gave other data for when it was asked once more
+//   models         the cameras that the photos name
+//   left           files without an answer, one its process died on among them
+//   skipped, failed   Skip was pressed; the check broke off
 //
 // Nothing in here may harm a finished copy: whatever goes wrong ends in
 // `failed` or `left`, never in an error of the offload.

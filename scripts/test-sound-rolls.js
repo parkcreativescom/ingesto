@@ -567,7 +567,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     ok(!notCard.ejected && /^Not a card: /.test(notCard.ejectError), 'a path that is no volume is never ejected');
   }
 
-  // Damaged files on the card (docs/plans/damage-check.md): the number is kept per roll, and
+  // Damaged files on the card: the number is kept per roll, and
   // the notification and the eject look at all rolls. The answer of the check is made here.
   console.log('\ndamaged files on a sound card with several dates');
   {
@@ -607,7 +607,7 @@ const comment = xml => ((/<comment>([^<]*)<\/comment>/.exec(xml) || [])[1] || ''
     is(r, 'S001 to S003: 2 files damaged', 'Do not format this card. Damaged files in S001, S002. SOUND_DAMAGE.', '2 files are damaged; the card stays in.', 'two rolls, copies not read back');
     ok(r.fin.verified === false, 'and not verified');
     r = await whole([null, old(A), old(B)]);
-    is(r, 'S001 to S003: 2 files damaged', 'Do not format this card. 2 files offloaded earlier are damaged and may still be recovered from it. SOUND_DAMAGE.', '2 files are damaged; the card stays in.', 'only files of an earlier offload');
+    is(r, 'S001 to S003: 2 files damaged', 'Do not format this card. 2 files offloaded earlier are damaged and may still be recovered from it. New rolls: 2 copies of each verified. SOUND_DAMAGE.', '2 files are damaged; the card stays in.', 'only files of an earlier offload');
     r = await whole([bad(A), old(B), null]);
     is(r, 'S001 to S003: 2 files damaged', 'Do not format this card. Damaged files in S001, S002. SOUND_DAMAGE.', '2 files are damaged; the card stays in.', 'both kinds: all are counted, and every roll that has some is named');
     const FAILED = { summary: { kind: 'failed', title: 'Failed', lead: '' }, results: run.outcome[1].map(x => Object.assign({}, x, { success: false, errors: 1 })) };

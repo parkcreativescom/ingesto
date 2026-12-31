@@ -1,21 +1,25 @@
 /* Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE. */
-/* The menu bar panel, in the colors of the Park Creatives design system and the
-   fonts of ingesto (bp 2026-12-29), square corners, no shadows, no gradients.
-   Colors, fonts, sizes, spacing and glyphs are in ../theme.css, which is loaded
-   first and serves the full window too.
+/* The menu bar panel, in the colors of the Park Creatives design system, rounded
+   corners (bp 2026-12-30), no shadows, no gradients.
+   Colors, fonts, sizes, spacing, corners and glyphs are in ../theme.css, which is
+   loaded first and serves the full window too.
      the band of a result   green: verified. yellow: not safe to format yet
                             (PARTIAL, not verified). signal: do not format.
                             Green is the one color the brand does not have.
-   Poppins Bold sets titles, section labels, roll names and verdicts; the system
-   font sets the rest. Only section labels are uppercase: a name from a card, a
-   drive or a project keeps the letters it has on disk.
-   One bold element per screen: the roll name, and the band of the result. */
+   The title face sets titles, section labels, the names of cards and rolls, and
+   verdicts. Its word space is wide, so it is set tighter there. Only section labels
+   are uppercase: a name from a card, a drive or a project keeps the letters it has
+   on disk. One bold element per screen: the roll name, and the band of the result.
+     an area (a band, a chosen row): 8 px off the window's edge, so that its corners
+     show, and 16 px inside at the sides, so that its text stays on the edge of 24.
+     a label 8 over its field, an option 2 over its explanation,
+     a group 16, line, 16 */
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 html,body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:var(--t-md);line-height:1.4;
   user-select:none;-webkit-user-select:none;overflow-x:hidden;height:100%;overflow-y:auto;}
 body::-webkit-scrollbar{width:4px;} body::-webkit-scrollbar-thumb{background:var(--text2);}
 #panel{display:flex;flex-direction:column;}
-button,input{font-family:inherit;font-size:inherit;color:inherit;border-radius:0;}
+button,input,textarea{font-family:inherit;font-size:inherit;color:inherit;border-radius:0;}
 [hidden]{display:none !important;}
 /* Text that needs a second line never leaves one word alone on it. */
 .hint,.lead,.lines li,.confirm p,.empty p{text-wrap:pretty;}
@@ -26,7 +30,7 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;border-radius:0
 .hd-actions{display:flex;gap:var(--s1);margin-right:calc(-1 * var(--s2));}
 #btn-back{margin-left:calc(-1 * var(--s2));}
 .icon-btn{width:var(--ctl);height:var(--ctl);display:inline-flex;align-items:center;justify-content:center;
-  border:1px solid transparent;background:transparent;color:var(--text2);cursor:pointer;}
+  border:1px solid transparent;border-radius:var(--r-ctl);background:transparent;color:var(--text2);cursor:pointer;}
 .icon-btn:hover{color:var(--text);background:var(--hover);}
 
 /* focus: always visible from the keyboard */
@@ -38,19 +42,22 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;border-radius:0
 .field{padding:var(--s4) 0;border-top:1px solid var(--line);}
 .field:first-child,.card-hd + .field,.slate + .field{border-top:none;}
 .screen > .field:first-child{padding-top:0;}
-.label{font-family:var(--font-display);font-weight:700;font-size:var(--t-sm);line-height:20px;letter-spacing:.06em;text-transform:uppercase;color:var(--cap);margin-bottom:var(--s1);}
+.field:last-child{padding-bottom:0;}
+.label{font-family:var(--font-display);font-weight:700;font-size:var(--t-sm);line-height:20px;letter-spacing:.06em;text-transform:uppercase;color:var(--cap);margin-bottom:var(--s2);word-spacing:-.1em;font-variant-numeric:tabular-nums;}
 .hint{font-size:var(--t-sm);color:var(--text2);margin-top:var(--s1);line-height:1.45;}
 .hint:empty{display:none;}
 .hint.err{color:var(--warn-t);}
-.hint.indent{margin-left:24px;margin-top:0;margin-bottom:var(--s2);}
-.warn{width:fit-content;padding:var(--s1) var(--s2);font-size:var(--t-sm);font-weight:700;background:var(--warn);color:var(--night);margin-top:var(--s3);line-height:1.45;}
+/* The explanation of an option: 2 px under it, 4 of the 6 px that .check has for the pointer are taken back. */
+.hint.indent{margin-left:24px;margin-top:-4px;margin-bottom:6px;}
+.field > .hint.indent:last-child{margin-bottom:0;}
+.warn{width:fit-content;padding:var(--s1) var(--s2);border-radius:var(--r-mark);font-size:var(--t-sm);font-weight:700;background:var(--warn);color:var(--night);margin-top:var(--s3);line-height:1.45;}
 .path{font-family:var(--mono);font-size:var(--t-xs);color:var(--text2);overflow-wrap:anywhere;line-height:1.5;}
 /* The running screen's file line keeps one line of room when empty: the window does not shrink between two rolls. */
 #rn-file{min-height:1.5em;}
 .mono{font-family:var(--mono);font-size:var(--t-sm);}
 
 /* buttons */
-.btn{height:var(--ctl);padding:0 var(--s3);border:1px solid var(--text);background:transparent;color:var(--text);
+.btn{height:var(--ctl);padding:0 var(--s3);border:1px solid var(--text);border-radius:var(--r-ctl);background:transparent;color:var(--text);
   font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;}
 .btn:hover:not(:disabled){background:var(--pick);}
 .btn:disabled{opacity:.65;cursor:default;}
@@ -68,13 +75,13 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;border-radius:0
 .btn-wrap{flex-wrap:wrap;}
 /* Done and Resume wrap together: Resume never sits alone on a line of its own. */
 .btn-pair{display:flex;gap:var(--s2);}
+.actions{padding-top:var(--s4);border-top:1px solid var(--line);margin-top:var(--s4);}
 /* The buttons stay at the bottom of the window while the dates scroll (several dates push them below the fold). */
-/* The footer reaches the window's edges, as the date rows and the slate do. */
-#scr-setup .actions{position:sticky;bottom:0;z-index:1;background:var(--bg);padding-bottom:var(--edge);margin-bottom:calc(-1 * var(--edge));margin-left:calc(-1 * var(--edge));margin-right:calc(-1 * var(--edge));padding-left:var(--edge);padding-right:var(--edge);}
-.actions{padding-top:var(--s4);border-top:1px solid var(--line);margin-top:var(--s2);}
-.reason{width:fit-content;margin-left:auto;padding:var(--s1) var(--s2);font-size:var(--t-sm);font-weight:700;background:var(--warn);color:var(--night);margin-bottom:var(--s2);overflow-wrap:anywhere;}
+/* The footer reaches the window's edges, so that nothing shows beside it. */
+#scr-setup .actions{margin-top:var(--s2);position:sticky;bottom:0;z-index:1;background:var(--bg);padding-bottom:var(--edge);margin-bottom:calc(-1 * var(--edge));margin-left:calc(-1 * var(--edge));margin-right:calc(-1 * var(--edge));padding-left:var(--edge);padding-right:var(--edge);}
+.reason{width:fit-content;margin-left:auto;padding:var(--s1) var(--s2);border-radius:var(--r-mark);font-size:var(--t-sm);font-weight:700;background:var(--warn);color:var(--night);margin-bottom:var(--s2);overflow-wrap:anywhere;}
 .reason:empty{display:none;}
-.confirm{margin-top:var(--s4);padding:var(--s4);background:var(--band);border:1px solid var(--text);}
+.confirm{margin-top:var(--s4);padding:var(--s4);background:var(--band);border:1px solid var(--text);border-radius:var(--r-ctl);}
 .confirm p{color:var(--text);margin-bottom:var(--s3);line-height:1.45;}
 
 /* idle */
@@ -83,36 +90,42 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;border-radius:0
 .empty p{color:var(--text2);}
 .notice{padding-bottom:var(--s4);margin-bottom:var(--s3);border-bottom:1px solid var(--line);}
 .notice p{color:var(--text);margin-bottom:var(--s3);}
-.card-row{width:calc(100% + 2 * var(--edge));margin:0 calc(-1 * var(--edge));display:flex;align-items:center;gap:var(--s3);padding:var(--s3) var(--edge);text-align:left;
-  background:transparent;border:none;border-bottom:1px solid var(--line);cursor:pointer;}
-.card-row:last-child{border-bottom:none;}
+.card-row{position:relative;width:calc(100% + 2 * (var(--edge) - var(--inset)));margin:0 calc(var(--inset) - var(--edge));display:flex;align-items:center;gap:var(--s3);padding:var(--s3) var(--s4);text-align:left;
+  background:transparent;border:none;border-radius:var(--r-area);cursor:pointer;}
+/* the line between two rows: drawn, because a border would bend with the corners */
+.card-row:not(:last-child)::after{content:"";position:absolute;left:var(--s4);right:var(--s4);bottom:0;height:1px;background:var(--line);}
+.card-row:focus-visible::after{display:none;}
 .card-row:hover{background:var(--hover);}
 .card-row:focus-visible{outline-offset:-2px;}
 .card-main{flex:1;min-width:0;}
-.card-name{font-weight:700;font-size:var(--t-lg);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.card-name{font-family:var(--font-display);font-weight:700;font-size:var(--t-lg);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .card-go{font-weight:600;color:var(--text);text-decoration:underline;text-underline-offset:3px;}
+/* a card that could not be read: under its facts */
+.card-row .warn{margin-top:var(--s1);text-wrap:balance;}
 .facts{font-size:var(--t-sm);color:var(--text2);display:flex;flex-wrap:wrap;gap:0 var(--s3);margin-top:2px;font-variant-numeric:tabular-nums;}
 
 /* setup: the card */
 .card-hd{display:flex;align-items:flex-start;gap:var(--s3);padding-bottom:var(--s2);}
 .card-hd-main{flex:1;min-width:0;}
-.card-title{font-weight:700;font-size:var(--t-lg);line-height:1.2;overflow-wrap:anywhere;}
+.card-title{font-family:var(--font-display);font-weight:700;font-size:var(--t-lg);line-height:1.2;word-spacing:-.1em;overflow-wrap:anywhere;}
 
 /* inputs and the custom dropdown (never a native select: its menu takes the
    focus and the panel would hide) */
-.input{width:100%;height:var(--ctl);padding:0 var(--s3);border:1px solid var(--text);background:var(--field);
+.input{width:100%;height:var(--ctl);padding:0 var(--s3);border:1px solid var(--text);border-radius:var(--r-ctl);background:var(--field);
   user-select:text;-webkit-user-select:text;}
 .input::placeholder{color:var(--text2);opacity:1;}
 .input:focus{border-color:var(--text);outline:1px solid var(--text);outline-offset:0;}
 .field .input{margin-top:var(--s2);}
 .dd{position:relative;}
 .dd-btn{width:100%;height:var(--ctl);display:flex;align-items:center;justify-content:space-between;gap:var(--s2);padding:0 var(--s3);
-  border:1px solid var(--text);background:var(--field);cursor:pointer;text-align:left;}
+  border:1px solid var(--text);border-radius:var(--r-ctl);background:var(--field);cursor:pointer;text-align:left;}
 .dd-btn:hover:not(:disabled){border-color:var(--text);}
 .dd-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dd-list{position:absolute;z-index:10;left:0;right:0;top:calc(100% + 4px);max-height:220px;overflow-y:auto;list-style:none;
-  background:var(--field);border:1px solid var(--text);}
+/* cut at its corners, but a long list of projects has to scroll */
+.dd-list{position:absolute;z-index:10;left:0;right:0;top:calc(100% + 4px);max-height:220px;overflow:hidden auto;list-style:none;
+  background:var(--field);border:1px solid var(--text);border-radius:var(--r-ctl);}
 .dd-list li{padding:var(--s2) var(--s3);cursor:pointer;display:flex;justify-content:space-between;gap:var(--s2);}
+.dd-list li span:first-child{overflow-wrap:anywhere;}   /* nothing scrolls sideways: two long names may differ only at the end */
 .dd-list li:hover,.dd-list li.active{background:var(--hover);}
 .dd-list li[aria-selected="true"]{background:var(--pick);color:var(--text);font-weight:700;}
 .dd-list li[aria-selected="true"].active,.dd-list li[aria-selected="true"]:hover{outline:1px solid var(--text);outline-offset:-1px;}
@@ -131,12 +144,12 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;border-radius:0
 .date-btn svg{flex:none;color:var(--text2);}
 /* the date's calendar: suggestions on the left, the month on the right */
 .cal-pop{position:absolute;z-index:10;left:0;right:0;top:calc(100% + 4px);display:grid;grid-template-columns:102px 1fr;gap:var(--s3);
-  padding:var(--s3);background:var(--field);border:1px solid var(--text);}
+  padding:var(--s3);background:var(--field);border:1px solid var(--text);border-radius:var(--r-ctl);}
 .cal-pop[hidden]{display:none;}
 .cal-side{display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--line);padding-right:var(--s3);}
 .cal-side .label{height:var(--ctl);display:flex;align-items:center;margin-bottom:0;}
 .cal-sugg{list-style:none;display:flex;flex-direction:column;max-height:196px;overflow-y:auto;overflow-x:hidden;}
-.cal-sugg button{width:100%;text-align:left;padding:6px var(--s2);border:none;background:transparent;cursor:pointer;
+.cal-sugg button{width:100%;text-align:left;padding:6px var(--s2);border:none;border-radius:var(--r-mark);background:transparent;cursor:pointer;
   display:flex;flex-direction:column;}
 .cal-sugg button:focus-visible{outline-offset:-2px;}
 .cal-sugg button:hover{background:var(--hover);}
@@ -150,10 +163,10 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;border-radius:0
 .cal-dot{width:4px;height:4px;background:var(--text);flex:none;}
 .cal-main{min-width:0;}
 .cal-hd{display:flex;align-items:center;gap:var(--s1);}
-.cal-month{flex:1;font-family:var(--font-display);font-weight:700;font-size:var(--t-md);}
+.cal-month{flex:1;font-family:var(--font-display);font-weight:700;font-size:var(--t-md);word-spacing:-.1em;}
 .cal-wd,.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;}
 .cal-wd span{font-size:var(--t-xs);color:var(--text2);padding:2px 0;}
-.cal-grid button{position:relative;height:28px;border:1px solid transparent;background:transparent;
+.cal-grid button{position:relative;height:28px;border:1px solid transparent;border-radius:var(--r-mark);background:transparent;
   font-variant-numeric:tabular-nums;cursor:pointer;}
 .cal-grid button:hover{background:var(--hover);}
 .cal-grid button.out:not(:hover):not([aria-selected="true"]){color:var(--text2);}
@@ -162,25 +175,29 @@ button,input{font-family:inherit;font-size:inherit;color:inherit;border-radius:0
 .cal-grid button[aria-selected="true"]{background:var(--pick);border-color:var(--text);color:var(--text);font-weight:700;}
 .cal-grid button[aria-selected="true"].rec::after{background:var(--text);}
 
-/* boxes and radio buttons: square, as everything else; a radio stays round, because that says "one of these" */
+/* boxes and radio buttons: a radio is a circle, because that says "one of these" */
 input[type="checkbox"],input[type="radio"]{appearance:none;-webkit-appearance:none;flex:none;width:16px;height:16px;border:1px solid var(--text);background:var(--field);cursor:pointer;position:relative;}
+input[type="checkbox"]{border-radius:var(--r-small);}
 input[type="radio"]{border-radius:50%;}
 input[type="checkbox"]:checked{background:var(--act);}
 input[type="checkbox"]:checked::after{content:"";position:absolute;inset:1px;background:var(--on-act);-webkit-mask:var(--g-check) center/contain no-repeat;mask:var(--g-check) center/contain no-repeat;}
 input[type="radio"]:checked{border-width:5px;}
 input[type="checkbox"]:disabled{cursor:default;}
 
-/* what earlier offloads found on this card: above the dates, one line per roll, and under a date */
-.warn.damaged{width:auto;margin:var(--s1) 0 var(--s2);padding:var(--s2) var(--s3);list-style:none;overflow-wrap:anywhere;}
+/* what could not be read of this card, and what earlier offloads found on it: above the dates, one line per roll, and under a date */
+.warn.damaged{width:auto;margin:var(--s1) 0 var(--s2);padding:var(--s2) var(--s3);border-radius:var(--r-ctl);list-style:none;overflow-wrap:anywhere;}
 .warn.damaged li + li{margin-top:var(--s2);}
 /* The date a project's name begins with is not cut at its hyphens. */
 .warn.damaged .whole{white-space:nowrap;}
 .day-damaged{margin-top:var(--s1);}
 
 /* dates on the card */
-#su-days{display:flex;flex-direction:column;gap:1px;}
-/* a row reaches the window's edges so the box and text stay on the column's edge */
-.day{display:flex;align-items:flex-start;gap:var(--s2);padding:10px var(--edge);margin:0 calc(-1 * var(--edge));cursor:pointer;}
+#su-days{display:flex;flex-direction:column;gap:var(--s1);}
+/* the rows keep one distance: to each other, to the box above them and to the roll below */
+#su-only-new-row{margin-top:var(--s1);}
+.field:has(> #su-days > .day):has(> #su-only-new-row[hidden]){padding-bottom:var(--s2);}
+/* a row is an area, so the box and text stay on the column's edge */
+.day{display:flex;align-items:flex-start;gap:var(--s2);padding:var(--s2) var(--s4);margin:0 calc(var(--inset) - var(--edge));border-radius:var(--r-area);cursor:pointer;}
 .day:hover{background:var(--hover);}
 .day.on,.day.on:hover{background:var(--pick);}
 .day.on .day-facts{color:var(--text);}
@@ -190,32 +207,41 @@ input[type="checkbox"]:disabled{cursor:default;}
 .day-facts{font-size:var(--t-sm);color:var(--text2);font-variant-numeric:tabular-nums;}
 .day-done{font-size:var(--t-sm);letter-spacing:-.01em;color:var(--text);font-weight:600;}
 .check{display:flex;align-items:center;gap:var(--s2);padding:6px 0;letter-spacing:-.016em;cursor:pointer;}
+/* The 6 px a row has for the pointer do not count as distance (.radios: settings, below). */
+.field > .check:first-child{margin-top:-6px;}
+.field > .check:last-child{margin-bottom:-6px;}
 
-/* the slate: roll name and the fields that make it. A band from edge to edge,
-   so that what is in it keeps the panel's one left edge. */
-.slate{margin:0 calc(-1 * var(--edge));padding:var(--s4) var(--edge) var(--s5);background:var(--band);}
-.slate-roll{margin-bottom:var(--s3);}
-.roll-name{font-family:var(--font-display);font-weight:700;font-size:var(--t-roll);line-height:1.2;overflow-wrap:anywhere;}
-.slate-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--s3) var(--s4);}
-.cell .label{margin-bottom:var(--s1);}
+/* the slate: roll name and the fields that make it. An area, so what
+   is in it keeps the panel's one left edge. */
+.slate{margin:0 calc(var(--inset) - var(--edge));padding:var(--s4);border-radius:var(--r-area);background:var(--band);}
+.slate-roll{margin-bottom:var(--s4);}
+.slate-roll .label{margin-bottom:0;}
+.slate-roll .hint{margin-top:0;}
+.slate .warn{margin-top:var(--s4);}
+.roll-name{font-family:var(--font-display);font-weight:700;font-size:var(--t-roll);line-height:1.2;word-spacing:-.1em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.slate-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--s4);}
 .slate .roll-row{border-color:var(--text2);}
-.stepper{display:inline-flex;align-items:center;height:var(--ctl);border:1px solid var(--text);background:var(--field);}
+.stepper{display:inline-flex;align-items:center;height:var(--ctl);border:1px solid var(--text);border-radius:var(--r-ctl);overflow:hidden;background:var(--field);}
 .step{width:30px;height:30px;border:none;background:transparent;color:var(--text);cursor:pointer;font-size:var(--t-lg);line-height:1;}
 .step:hover:not(:disabled){background:var(--hover);}
 .step:disabled{color:var(--text2);}
 .step:disabled,.dd-btn:disabled{cursor:default;}
+/* The ring of a button in a rounded frame follows the frame's inner corner. */
+.step:focus-visible,.seg-btn:focus-visible{outline-offset:-3px;}
+.step:first-child:focus-visible,.seg-btn:first-child:focus-visible{border-radius:calc(var(--r-ctl) - 1px) 0 0 calc(var(--r-ctl) - 1px);}
+.step:last-child:focus-visible,.seg-btn:last-child:focus-visible{border-radius:0 calc(var(--r-ctl) - 1px) calc(var(--r-ctl) - 1px) 0;}
 .step-val{min-width:44px;text-align:center;font-weight:700;font-variant-numeric:tabular-nums;}
 
 /* a sound card with several dates ticked: one roll per date, in the order of
    the folders it makes (date, Shooting Day, roll). The roll names are the
    slate's markings here, set in the display face. */
-.rolls{margin-bottom:var(--s3);}
+.rolls{margin-bottom:var(--s4);}
 .roll-list{list-style:none;}
 .roll-row{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(64px,auto);align-items:center;gap:var(--s3);
   padding:var(--s2) 0;border-top:1px solid var(--line);}
 .roll-row:first-child{border-top:none;padding-top:var(--s1);}
 .rr-date{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.rr-roll{font-family:var(--font-display);font-weight:700;font-size:var(--t-lg);line-height:var(--ctl);text-align:right;}
+.rr-roll{font-family:var(--font-display);font-weight:700;font-size:var(--t-lg);line-height:var(--ctl);font-variant-numeric:tabular-nums;text-align:right;}
 .roll-row.conflict .step-val{background:var(--warn);color:var(--night);line-height:30px;}
 .go-sub{font-size:var(--t-sm);color:var(--text2);text-align:right;margin-top:var(--s2);}
 .go-sub:empty{display:none;}
@@ -223,28 +249,30 @@ input[type="checkbox"]:disabled{cursor:default;}
 /* destination preview */
 .dest{padding:0 0 var(--s2);}
 .dest-role{font-weight:700;}
-.dest .path .part{display:inline-block;max-width:100%;vertical-align:top;}
+.path .part{display:inline-block;max-width:100%;vertical-align:top;}
 .dest .path b{color:var(--text);font-weight:700;}
 
 /* running. Which pass it is: the word, and the bar's color. */
 .run-hd{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s3);margin-bottom:var(--s3);}
-.phase{font-family:var(--font-display);font-weight:700;font-size:var(--t-cap);line-height:1.2;color:var(--text);}
-.bar{height:10px;border:1px solid var(--text);background:var(--field);overflow:hidden;margin-bottom:var(--s3);}
+.phase{font-family:var(--font-display);font-weight:700;font-size:var(--t-cap);line-height:1.2;font-variant-numeric:tabular-nums;color:var(--text);}
+.bar{height:10px;border:1px solid var(--text);border-radius:var(--r-mark);background:var(--field);overflow:hidden;margin-bottom:var(--s3);}
 .bar-fill{height:100%;width:0;background:var(--act);transition:width .25s linear;}
 .bar-fill.verify{background:var(--text2);} .bar-fill.reread{background:var(--third);}
 @media (prefers-reduced-motion:reduce){.bar-fill{transition:none;}}
-.run-grid{display:grid;grid-template-columns:1.6fr 1fr 1fr .8fr;gap:var(--s2);margin-bottom:var(--s2);}
+/* Every label on one line: the last column is as wide as its text, a long value takes the second line kept for it. */
+.run-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr) max-content;gap:var(--s2) var(--s3);margin-bottom:var(--s2);}
+.run-grid .label{white-space:nowrap;margin-bottom:0;}
 .val{font-weight:700;font-variant-numeric:tabular-nums;}
 /* The four values of the running screen have the room of two lines: "-" is one line, "2.3 GB of 16.4 GB" two, and the window must not move by one line between two rolls. */
 #scr-running .val{min-height:2lh;}
 /* Errors while it runs say "Do not format this card.": the same fill as a failed result. */
-#rn-errors{width:auto;margin:var(--s3) calc(-1 * var(--edge));padding:var(--s3) var(--edge);background:var(--bad);color:var(--night);font-size:var(--t-md);font-weight:700;}
+#rn-errors{width:auto;margin:var(--s4) calc(var(--inset) - var(--edge));padding:var(--s4);border-radius:var(--r-area);background:var(--bad);color:var(--night);font-size:var(--t-md);font-weight:700;}
 
 /* running: which roll of several */
 .run-step{color:var(--text2);margin:calc(-1 * var(--s1)) 0 var(--s3);font-variant-numeric:tabular-nums;}
 .run-step:empty{display:none;}
 
-/* done: how it ended is a band from edge to edge. Fill, glyph and word say it
+/* done: how it ended is an area at the top, in two parts. Fill, glyph and word say it
    three times; screens.js puts the kind on the section (data-kind). */
 #scr-done{--fill:var(--band);--on-fill:var(--text);--glyph:var(--g-none);}
 #scr-done[data-kind="verified"]{--fill:var(--ok);--on-fill:var(--night);--glyph:var(--g-check);}
@@ -252,14 +280,16 @@ input[type="checkbox"]:disabled{cursor:default;}
 #scr-done[data-kind="copied"]{--fill:var(--warn);--on-fill:var(--night);--glyph:var(--g-open);}
 /* The copies are complete, files on the card are damaged: yellow, with an exclamation mark. */
 #scr-done[data-kind="damaged"]{--fill:var(--warn);--on-fill:var(--night);--glyph:var(--g-bang);}
+/* The copies match the card, their checksum file could not be written: yellow too. */
+#scr-done[data-kind="nolist"]{--fill:var(--warn);--on-fill:var(--night);--glyph:var(--g-bang);}
 #scr-done[data-kind="failed"]{--fill:var(--bad);--on-fill:var(--night);--glyph:var(--g-cross);}
 #scr-done[data-kind="cancelled"]{--fill:var(--bad);--on-fill:var(--night);--glyph:var(--g-stop);}
-.done-hd,.lead{margin-left:calc(-1 * var(--edge));margin-right:calc(-1 * var(--edge));padding-left:var(--edge);padding-right:var(--edge);background:var(--fill);color:var(--on-fill);}
+.done-hd,.lead{margin-left:calc(var(--inset) - var(--edge));margin-right:calc(var(--inset) - var(--edge));padding-left:var(--s4);padding-right:var(--s4);background:var(--fill);color:var(--on-fill);}
 /* A verdict too long to stand beside the rolls goes under them, whole. */
-.done-hd{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s1) var(--s3);margin-top:calc(-1 * var(--edge));padding-top:20px;padding-bottom:var(--s2);}
-.lead{font-size:var(--t-md);font-weight:700;padding-bottom:20px;margin-bottom:var(--s3);}
+.done-hd{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s1) var(--s3);margin-top:calc(var(--inset) - var(--edge));padding-top:var(--s4);padding-bottom:var(--s2);border-radius:var(--r-area) var(--r-area) 0 0;}
+.lead{font-size:var(--t-md);font-weight:700;word-spacing:-.08em;padding-bottom:var(--s4);margin-bottom:var(--s4);border-radius:0 0 var(--r-area) var(--r-area);}
 #scr-done[data-kind="failed"] .lead,#scr-done[data-kind="cancelled"] .lead{font-size:var(--t-cap);}
-.verdict{display:flex;align-items:center;gap:var(--s2);font-family:var(--font-display);font-weight:700;font-size:var(--t-lg);line-height:1.2;white-space:nowrap;}
+.verdict{display:flex;align-items:center;gap:var(--s2);font-family:var(--font-display);font-weight:700;font-size:var(--t-lg);line-height:1.2;word-spacing:-.1em;font-variant-numeric:tabular-nums;white-space:nowrap;}
 .verdict::before{content:"";flex:none;width:20px;height:20px;background:currentColor;-webkit-mask:var(--glyph) center/contain no-repeat;mask:var(--glyph) center/contain no-repeat;}
 .roll-name.range{font-size:var(--t-lg);}
 /* every roll of an offload of several, one row each */
@@ -269,26 +299,26 @@ input[type="checkbox"]:disabled{cursor:default;}
 .dr-top,.dr-sub{display:flex;align-items:baseline;gap:var(--s2);}
 .dr-roll{font-weight:700;font-variant-numeric:tabular-nums;min-width:40px;}
 .dr-when{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.dr-state{--glyph:var(--g-none);font-weight:700;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;padding:1px 0;}
-.dr-state::before{content:"";flex:none;width:11px;height:11px;background:currentColor;-webkit-mask:var(--glyph) center/contain no-repeat;mask:var(--glyph) center/contain no-repeat;}
-.dr-state.verified{color:var(--ok-t);--glyph:var(--g-check);} .dr-state.copied,.dr-state.damaged{background:var(--warn);color:var(--night);padding:1px 6px;--glyph:var(--g-open);}
+.dr-state{--glyph:var(--g-none);font-weight:700;white-space:nowrap;display:inline-flex;align-items:baseline;gap:6px;padding:1px 0;border-radius:var(--r-mark);}
+.dr-state::before{content:"";flex:none;align-self:center;width:11px;height:11px;background:currentColor;-webkit-mask:var(--glyph) center/contain no-repeat;mask:var(--glyph) center/contain no-repeat;}
+.dr-state.verified{color:var(--ok-t);--glyph:var(--g-check);} .dr-state.copied,.dr-state.damaged,.dr-state.nolist{background:var(--warn);color:var(--night);padding:1px 6px;--glyph:var(--g-open);}
 .dr-state.failed,.dr-state.cancelled{background:var(--bad);color:var(--night);padding:1px 6px;}
 .dr-state.failed{--glyph:var(--g-cross);} .dr-state.cancelled{--glyph:var(--g-stop);}
-.dr-state.damaged{--glyph:var(--g-bang);}
+.dr-state.damaged,.dr-state.nolist{--glyph:var(--g-bang);}
 .dr-state.none,.dr-state.refused{color:var(--text2);}
 .dr-sub{font-size:var(--t-sm);color:var(--text2);padding-left:calc(40px + var(--s2));font-variant-numeric:tabular-nums;}
 .dr-facts{flex:1;min-width:0;}
 /* A target of at least 24 px high; the negative margin keeps the text where it was. */
-.link-btn{border:none;background:transparent;color:var(--text);font-size:var(--t-sm);font-weight:700;text-decoration:underline;text-underline-offset:2px;cursor:pointer;padding:var(--s2) var(--s1);margin:calc(-1 * var(--s2)) calc(-1 * var(--s1));}
+.link-btn{border:none;border-radius:var(--r-mark);background:transparent;color:var(--text);font-size:var(--t-sm);font-weight:700;text-decoration:underline;text-underline-offset:2px;cursor:pointer;padding:var(--s2) var(--s1);margin:calc(-1 * var(--s2)) calc(-1 * var(--s1));}
 .link-btn:hover{background:var(--pick);}
 .lines{list-style:none;font-size:var(--t-sm);color:var(--text2);}
 .lines li{padding:3px 0;overflow-wrap:anywhere;}
 .lines li.partial{color:var(--warn-t);font-weight:700;}
 /* The damaged files, and what to do with the card: to be read before the grey lines. */
 .lines li.file{color:var(--text);}
-.lines li.hint-card{font-weight:700;margin-bottom:var(--s2);}
+.lines li.hint-card{font-weight:700;margin-top:var(--s2);margin-bottom:var(--s2);}
 /* Media stayed on the card: never a line among others. */
-.lines li.left{margin:var(--s2) calc(-1 * var(--edge)) var(--s3);padding:var(--s3) var(--edge);background:var(--warn);color:var(--night);font-size:var(--t-md);font-weight:700;}
+.lines li.left{margin:var(--s2) calc(var(--inset) - var(--edge)) var(--s3);padding:var(--s4);border-radius:var(--r-area);background:var(--warn);color:var(--night);font-size:var(--t-md);font-weight:700;}
 /* What main adds to the result: under the buttons, so that none of them moves. */
 #dn-after:not(:empty){margin-top:var(--s3);}
 
@@ -296,8 +326,11 @@ input[type="checkbox"]:disabled{cursor:default;}
 .path-row{display:flex;align-items:center;gap:var(--s2);}
 .path-row .path{flex:1;min-width:0;}
 .path-row .input{margin-top:0;flex:1;padding:0 var(--s2);}
-.path-row + .hint + .label{margin-top:var(--s3);}
-.radios{display:flex;flex-direction:column;}
+/* A folder pattern is read whole: two lines, more when it is longer. */
+.path-row textarea.input{height:auto;min-height:calc(2lh + 2 * var(--s1) + 2px);padding:var(--s1) var(--s2);line-height:1.5;resize:none;overflow:hidden;field-sizing:content;}
+.path-row + .hint + .label{margin-top:var(--s4);}
+.radios{display:flex;flex-direction:column;margin-bottom:-6px;}
+.field > .label + .radios{margin-top:-6px;}
 .radio{display:flex;align-items:flex-start;gap:var(--s2);padding:6px 0;cursor:pointer;}
 .radio input{margin-top:1px;}
 .radio .cost{display:block;text-wrap:balance;font-size:var(--t-sm);color:var(--text2);}

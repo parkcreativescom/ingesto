@@ -14,7 +14,9 @@
 //                      roll's newest ASC MHL generation
 //   damageOf(damage) -> the answer of the damage check (media-check.js) with every
 //                      field there, null without one; it never throws
-//   filesDamaged(n), damagedLead(dmg, copies, verified)   words shared with offload-finish.js
+//   filesDamaged(n), damagedLead(dmg, copies, verified, line), newRollLine(roll, copies, verified)   words shared with offload-finish.js
+//   listsMissing(results), listsMissingIn(parts), nolistLead(copies, missing), NOLIST
+//                      the words for an ASC MHL or a list the engine could not write
 //   names(roll, when) / dayNames(dayFolder)
 //   dayFolderOf(relFolder) -> '20261206_Day03' | ''
 //
@@ -25,7 +27,7 @@
 const fs = require('fs');
 const path = require('path');
 const { driveName, samePath } = require('./main-drive');
-const { nfc } = require('./util');
+const { nfc, xmlBlocks } = require('./util');
 const { isMediaFile, extOf, AUDIO_EXT } = require('../shared/days');
 
 const ALGO = { xxh64: 'xxHash64BE', xxh128: 'xxHash128', md5: 'MD5' };
@@ -69,21 +71,22 @@ function dayNames(dayFolder) { return { html: `${dayFolder}_report.html`, pdf: `
 // are read by name: hash is the one the copies were compared with, md5 the one written
 // beside it ('' when there is none).
 const COMPARED = ['xxh64', 'xxh128', 'xxh3', 'md5'];
+const manifestNames = (files) => files.filter(n => /^\d{4}_.*\.mhl$/.test(n)).sort();   // the newest last
 function manifestHashes(rollFolder) {
   const out = new Map();
   const dir = path.join(rollFolder, 'ascmhl');
   let files;
-  try { files = fs.readdirSync(dir).filter(n => /^\d{4}_.*\.mhl$/.test(n)).sort(); } catch (_) { return out; }
+  try { files = manifestNames(fs.readdirSync(dir)); } catch (_) { return out; }
   if (!files.length) return out;
   let xml;
   try { const fp = path.join(dir, files[files.length - 1]); if (fs.statSync(fp).size > 256 * 1024 * 1024) return out; xml = fs.readFileSync(fp, 'utf8'); } catch (_) { return out; }
   const un = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
-  const re = /<hash>\s*<path\b([^>]*)>([\s\S]*?)<\/path>([\s\S]*?)<\/hash>/g;
-  let m;
-  while ((m = re.exec(xml))) {
+  for (const b of xmlBlocks(xml, 'hash')) {
+    const m = /^\s*<path\b([^<>]*)>([^<]*)<\/path>([\s\S]*)$/.exec(b.body);
+    if (!m) continue;
     const size = (/size="(\d+)"/.exec(m[1]) || [])[1];
     const by = {};
-    for (const x of m[3].matchAll(/<(xxh64|xxh128|md5|xxh3)\b[^>]*>([^<]*)<\/\1>/g)) by[x[1]] = x[2].trim();
+    for (const x of m[3].matchAll(/<(xxh64|xxh128|md5|xxh3)\b[^<>]*>([^<]*)<\/\1>/g)) by[x[1]] = x[2].trim();
     const algo = COMPARED.find(k => by[k]);
     if (algo) out.set(un(m[2].trim()), { hash: by[algo], algo, md5: algo === 'md5' ? '' : by.md5 || '', size: size ? Number(size) : null });
   }
@@ -126,14 +129,47 @@ function damageOf(x) {
 const NO_FORMAT = 'Do not format this card.';
 const filesN = (n) => n + (n === 1 ? ' file' : ' files');
 function filesDamaged(n) { return filesN(n) + ' damaged'; }
-// The lead of a roll with damaged files. For those known from an
-// earlier roll nothing is said about these copies: mostly they do not hold them.
-function damagedLead(dmg, copies, verified) {
+// The lead of a roll with damaged files. Those known from an earlier roll are mostly not in
+// these copies, so the new roll has a sentence of its own (line: newRollLine).
+function damagedLead(dmg, copies, verified, line) {
   const c = copies === 1 ? '1 copy' : copies + ' copies';
   if (dmg.own.length) return NO_FORMAT + ' ' + c + (verified ? ' verified, with the same damage.' : ' made, not verified.');
-  return NO_FORMAT + ' ' + knownLine(dmg.known.length);
+  return NO_FORMAT + ' ' + knownLine(dmg.known.length) + line;
+}
+// The new roll, after damaged files that only earlier ones copied; roll '': several rolls.
+// copies 0: it copied nothing, so nothing is said. The panel says the same words
+// (popover/logic.js; compared in scripts/test-damage-return.js).
+function newRollLine(roll, copies, verified) {
+  return !copies ? '' : ' ' + (roll || 'New rolls') + ': ' + (copies === 1 ? '1 copy' : copies + ' copies') + (roll ? '' : ' of each') + (verified ? ' verified.' : ' made, not verified.');
 }
 function knownLine(n) { return filesN(n) + ' offloaded earlier ' + (n === 1 ? 'is' : 'are') + ' damaged and may still be recovered from it.'; }
+
+// ── A list the engine could not write ──────────────────────────────────────
+// The copies were read back and match, the ASC MHL or another list of a destination is not
+// there (`sidecarFailed` of its result): the roll stays Verified, its look is yellow. The
+// sentence names what is missing and where, '' when nothing is. The panel says the same
+// words before main has answered (popover/logic.js; scripts/test-older-nolist.js compares).
+const LIST_NAMES = [['ASC MHL manifest', 'ASC MHL'], ['MHL manifest', 'MHL'], ['checksum list', 'checksum list']];
+const NOLIST = 'Verified, no checksum file';
+function listsMissing(results) {
+  const by = new Map();
+  (Array.isArray(results) ? results : []).forEach((r, i) => {
+    const f = [...new Set(r && Array.isArray(r.sidecarFailed) ? r.sidecarFailed : [])];
+    if (!f.length) return;
+    const names = LIST_NAMES.filter(x => f.includes(x[0])).map(x => x[1]).concat(f.filter(k => !LIST_NAMES.some(x => x[0] === k)));
+    const what = 'The checksum file' + (names.length > 1 ? 's (' + names.slice(0, -1).join(', ') + ' and ' : ' (') + names[names.length - 1] + ') could not be written on ';
+    by.set(what, (by.get(what) || []).concat(i ? 'Backup' : 'Main'));
+  });
+  return [...by].map(([what, on]) => what + on.join(' and ') + '.').join(' ');
+}
+// Of several rolls. parts: [{ roll, text: listsMissing() }]; the same sentence is said once.
+function listsMissingIn(parts) {
+  const by = new Map();
+  for (const p of parts) if (p.text) by.set(p.text, (by.get(p.text) || []).concat(p.roll));
+  return [...by].map(([t, rolls]) => rolls.join(', ') + ': ' + t);
+}
+function lacksAscMhl(r) { return !!r && Array.isArray(r.sidecarFailed) && r.sidecarFailed.includes('ASC MHL manifest'); }
+function nolistLead(copies, missing) { return (copies === 1 ? 'The copy matches' : 'The copies match') + ' the card. ' + missing; }
 
 const WRONG = { empty: 'empty file', beginning: 'the beginning is missing', end: 'the end is missing', open: 'recording not finished', 'empty-sound': 'empty recording' };
 function wrongShort(f) { return Object.prototype.hasOwnProperty.call(WRONG, f.what) ? WRONG[f.what] : 'damaged'; }
@@ -281,6 +317,19 @@ tr{break-inside:avoid;}
 // the line (as addPath in the panel): a roll name cut in two ("A0" and "03") reads as another one.
 function pathParts(p) { return (String(p || '').match(/[^/]*\/|[^/]+$/g) || []).map(x => `<span class="part">${h(x)}</span>`).join(''); }
 
+// The failed files, one row for each with every destination it failed on: [{ dest, file,
+// errors, folder }]. Where the drives say different things, each reason names its drive.
+function failedRows(list) {
+  const by = new Map(), and = (l) => (l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1]);
+  for (const e of list) { if (!by.has(e.file)) by.set(e.file, []); by.get(e.file).push(e); }
+  return [...by].map(([file, es]) => {
+    const dests = [...new Set(es.map(e => e.dest).filter(Boolean))], why = new Map();
+    for (const e of es) why.set(e.error, (why.get(e.error) || new Set()).add(e.dest));
+    const errors = [...why].map(([t, on]) => ([...why.values()].every(s => s.size === dests.length) || !dests.length ? t : and([...on].filter(Boolean)) + ': ' + t));
+    return { dest: and(dests), file, errors, folder: es.some(e => e.folder) };
+  });
+}
+
 // What one destination ended as. 'Verified' needs the run's own word that it
 // read the copies back, never the verdict alone.
 function destState(r, d, i) {
@@ -303,21 +352,29 @@ function destState(r, d, i) {
 function rollReportHtml(d) {
   const R = d.results || [];
   const r0 = R[0] || {};
-  const word = { verified: 'ok', damaged: 'warn', copied: 'warn', failed: 'bad', cancelled: 'bad', refused: 'warn' }[d.verdict && d.verdict.kind] || '';
-  const files = r0.totalFiles || 0, size = r0.totalBytes || 0;
+  const word = { verified: 'ok', nolist: 'warn', damaged: 'warn', copied: 'warn', failed: 'bad', cancelled: 'bad', refused: 'warn' }[d.verdict && d.verdict.kind] || '';
+  const files = Math.max(0, ...R.map(r => (r && r.totalFiles) || 0));
+  // A stopped roll: how many of the card's files each drive has. The smallest number counts.
+  const stopped = R.some(r => r && r.canceled), kept = (r) => (r && r.onDrive) || { files: (r && r.copiedFiles) || 0, bytes: (r && r.copiedBytes) || 0 }, has = (r) => kept(r).files;
+  const least = R.reduce((a, r) => (has(r) < has(a) ? r : a), r0);
+  const size = !stopped ? r0.totalBytes || 0 : has(least) ? kept(least).bytes : 0;
+  // Not said of a stopped roll: its size can be of two runs, the time is of the last.
   const secs = Math.max(0.001, ((d.endedAt || 0) - (d.startedAt || 0)) / 1000);
   const skippedN = Number.isFinite(d.skippedCount) ? d.skippedCount : (d.skipped || []).length;
   const destRows = R.map((r, i) => {
     const dest = (d.destinations || [])[i] || {};
     const state = destState(r, d, i);
     const sc = state === 'Verified' ? 'ok' : state.startsWith('Copied') ? 'warn' : 'bad';
-    return `<tr><td>${h(dest.role || (i ? 'Backup' : 'Main'))}</td><td class="mono">${pathParts(r.destPath || dest.path)}</td><td class="${sc}">${h(state)}${r.errors ? ' (' + r.errors + ' errors)' : ''}</td></tr>`;
+    return `<tr><td>${h(dest.role || (i ? 'Backup' : 'Main'))}</td><td class="mono">${pathParts(r.destPath || dest.path)}</td><td class="${sc}">${h(state)}${stopped && !r.refused ? ', ' + has(r) + ' of ' + files + ' files' : ''}${r.errors ? ' (' + r.errors + ' errors)' : ''}</td></tr>`;
   }).join('');
   // A plain warning (the card came from memory, a cache that could not be cleared) is no
-  // failed file, and a file that failed on both drives is one.
-  const told = R.flatMap((r, i) => (r.errorList || []).map(e => ({ dest: ((d.destinations || [])[i] || {}).role || '', file: e.file || '', error: e.error || '', warning: e.phase === 'warning' })));
-  const fails = told.filter(e => !e.warning), warnings = told.filter(e => e.warning), failedN = new Set(fails.map(e => e.file)).size;
-  const errorTable = (title, list) => (list.length ? `<h2>${title}</h2><table><thead><tr><th>Destination</th><th>File</th><th>Error</th></tr></thead><tbody>${list.slice(0, 200).map(f => `<tr><td>${h(f.dest)}</td><td class="mono">${h(f.file)}</td><td>${h(f.error)}</td></tr>`).join('')}</tbody></table>` : '');
+  // failed file, and a file that failed on both drives is one. A list that could not be
+  // written is none either: the footage is there, and a note of its own says what is missing.
+  const told = R.flatMap((r, i) => (r.errorList || []).map(e => ({ dest: ((d.destinations || [])[i] || {}).role || '', file: e.file || '', error: e.error || '', folder: e.folder === true, warning: e.phase === 'warning' || e.phase === 'sidecar' })));
+  const fails = failedRows(told.filter(e => !e.warning)), warnings = told.filter(e => e.warning).map(e => ({ dest: e.dest, file: e.file, errors: [e.error] })), failedN = fails.length;
+  // A refused folder is one entry, however many files it holds: they were never counted.
+  const withFolder = fails.some(f => f.folder), failedWord = withFolder ? (failedN === 1 ? 'entry' : 'entries') : failedN === 1 ? 'file' : 'files';
+  const errorTable = (title, list) => (list.length ? `<h2>${title}</h2><table><thead><tr><th>Destination</th><th>File</th><th>Error</th></tr></thead><tbody>${list.slice(0, TABLE_MAX).map(f => `<tr><td>${h(f.dest)}</td><td class="mono">${h(f.file)}</td><td>${f.errors.map(h).join('<br>')}</td></tr>`).join('')}</tbody></table>${list.length > TABLE_MAX ? `<p class="under">${list.length - TABLE_MAX} more ${list.length - TABLE_MAX === 1 ? 'is' : 'are'} not listed here.</p>` : ''}` : '');
   const dmg = damageOf(d.damage), checkLines = dmg ? damageLines(dmg, skippedN) : [];
   const notes = [];
   // A roll of a sound card split by recording date (PLAN section 11): which
@@ -336,7 +393,8 @@ function rollReportHtml(d) {
     notes.push(`<div class="note warn">${t}</div>`);
   } else if (d.partialDays && d.partialDays.length) notes.push(`<div class="note warn"><b>PARTIAL.</b> Only media recorded on ${h(d.partialDays.map(displayDate).join(', '))} was copied; media from other dates stayed on the card. Do not format the card from this result.</div>`);
   else if (d.partial) notes.push('<div class="note warn"><b>PARTIAL.</b> Media from dates that were not ticked stayed on the card. Do not format the card from this result.</div>');
-  if (fails.length) notes.push(`<div class="note bad"><b>Do not format this card.</b> ${failedN} file${failedN === 1 ? '' : 's'} failed; listed below.</div>`);
+  if (stopped) notes.push(`<div class="note bad"><b>${NO_FORMAT}</b> The roll is incomplete.</div>`);
+  if (fails.length) notes.push(`<div class="note bad"><b>Do not format this card.</b> ${failedN} ${failedWord} failed; listed below.${withFolder ? ' A folder counts as one.' : ''}</div>`);
   if (dmg && dmg.n) {
     // What the copies are is said only when all of them are there.
     const states = R.map((r, i) => destState(r, d, i)), all = (s) => states.length > 0 && states.every(x => x === s);
@@ -348,7 +406,16 @@ function rollReportHtml(d) {
     // First of all, but under the files that failed.
     notes[fails.length ? 'push' : 'unshift'](`<div class="note warn"><b>${NO_FORMAT}</b> ${h(t)}</div>`);
   }
-  if (d.verdict && d.verdict.kind === 'verified' && R.length === 1 && destState(R[0], d, 0) === 'Verified') notes.push('<div class="note">One verified copy. Make a second copy before formatting the card; Netflix asks for three before a card is wiped.</div>');
+  const missing = listsMissing(R);
+  if (missing) notes.push(`<div class="note warn">${d.verdict && d.verdict.kind === 'nolist' ? `<b>${NOLIST}.</b> ${h(nolistLead(R.length, missing))}` : h(missing)}</div>`);
+  // What the engine noted beside the copy, such as a damaged ASC MHL index on the card. Not
+  // OF-1: that is the PARTIAL above.
+  for (const t of new Set(R.flatMap(r => r.notes || []).filter(n => n && n.text && n.code !== 'OF-1').map(n => [n.text, n.detail].filter(Boolean).join(' ')))) notes.push(`<div class="note">${h(t)}</div>`);
+  if (d.verdict && (d.verdict.kind === 'verified' || d.verdict.kind === 'nolist') && R.length === 1 && destState(R[0], d, 0) === 'Verified') notes.push('<div class="note">One verified copy. Make a second copy before formatting the card; Netflix asks for three before a card is wiped.</div>');
+  // An ascmhl folder can be there without a manifest of this roll in it.
+  const noAsc = R.map((r, i) => (lacksAscMhl(r) ? (i ? 'Backup' : 'Main') : '')).filter(Boolean);
+  const manifest = noAsc.length && noAsc.length === R.length ? 'None, the ASC MHL could not be written'
+    : d.manifest ? 'ASC MHL, ascmhl folder at the root of the roll' + (noAsc.length ? ', not on ' + noAsc.join(' and ') : '') : 'None (not verified)';
   const body = `
 <header><div><div class="prod">${h(d.project)}</div>
 <div class="sub">Shooting Day ${h(d.dayNo)}, ${h(displayDate(d.shootDate))}</div>
@@ -359,13 +426,13 @@ ${notes.join('\n')}
 <dt>Roll</dt><dd>${h(d.roll)}${d.media === 'sound' ? ' (sound)' : ''}</dd>
 <dt>Camera</dt><dd>${h([d.cameraLetter, d.camera].filter(Boolean).join(', ') || '-')}</dd>
 <dt>Card</dt><dd>${h(d.source && d.source.name)} <span class="mono">${h(d.source && d.source.path)}</span></dd>
-<dt>Files</dt><dd>${files} files, ${h(bytes(size))}${Number.isFinite(r0.clips) && r0.clips != null ? ', ' + r0.clips + ' clips' : ''}${skippedN ? `; ${skippedN} already offloaded, not copied again` : ''}</dd>
+<dt>Files</dt><dd>${stopped ? has(least) + ' of ' : ''}${files} files, ${h(bytes(size))}${!stopped && Number.isFinite(r0.clips) && r0.clips != null ? ', ' + r0.clips + ' clips' : ''}${skippedN ? `; ${skippedN} already offloaded, not copied again` : ''}</dd>
 <dt>Started</dt><dd>${h(stamp(d.startedAt))}${d.autoStarted ? ' (started automatically)' : ''}</dd>
-<dt>Finished</dt><dd>${h(stamp(d.endedAt))}, ${h(dur((d.endedAt || 0) - (d.startedAt || 0)))}, ${h(bytes(size / secs))}/s on average</dd>
+<dt>Finished</dt><dd>${h(stamp(d.endedAt))}, ${h(dur((d.endedAt || 0) - (d.startedAt || 0)))}${stopped ? '' : `, ${h(bytes(size / secs))}/s on average`}</dd>
 <dt>Verification</dt><dd>${h(d.verifyLabel)}</dd>
 <dt>Checksum</dt><dd>${h(checksumText(d))}</dd>
 ${checkLines.length > 1 || (dmg && (dmg.off || dmg.files)) ? `<dt>Damage check</dt><dd class="lines">${checkLines.map(t => `<div>${h(t)}</div>`).join('')}</dd>` : ''}
-<dt>Manifest</dt><dd>${d.manifest ? 'ASC MHL, ascmhl folder at the root of the roll' : 'None (not verified)'}</dd>
+<dt>Manifest</dt><dd>${manifest}</dd>
 <dt>Operator</dt><dd>${h([d.operator, d.role].filter(Boolean).join(', '))}</dd>
 ${d.note ? `<dt>Note</dt><dd>${h(d.note)}</dd>` : ''}
 </dl>
@@ -375,7 +442,7 @@ ${errorTable('Failures', fails)}
 ${errorTable('Warnings', warnings)}
 ${dmg ? damagedSection(dmg, d.csvName) : ''}
 <h2>Files</h2>
-<p>${files} files. The list with every file's size, date, checksum and state on each destination is in ${h(d.csvName || 'the CSV report')} beside this report.</p>
+<p>${stopped ? `${has(least)} of ${files} files were copied${R.length > 1 ? ' to every drive' : ''} before the stop.` : `${files} files. The list with every file's size, date, checksum and state on each destination is in ${h(d.csvName || 'the CSV report')} beside this report.`}</p>
 <footer>${h(HIDDEN_LINE)}<br>${h(d.appName || 'Offload')}, a fork of ingesto by Just Edit.</footer>`;
   return page(`${d.roll} ${d.project} report`, body, d.fontUrl);
 }
@@ -391,6 +458,10 @@ function csvCell(v) { const s = String(v == null ? '' : v); return /[",\n\r]/.te
 // engine names it in unstableFiles, or, once the card has gone silent, only in errorList
 // with the phase 'source'. It is 'copied' on a destination that names it itself, and
 // nowhere else. One file, one line, however its accents are written (nfc).
+//
+// An entry the engine refused (notTaken) is in none of those lists either. It has its line,
+// 'not copied' on every destination: who checks the delivery by this list alone has to see
+// that something stayed on the card.
 function rollCsv(d) {
   const R = d.results || [];
   const roles = (d.destinations || []).map((x, i) => x.role || (i ? 'Backup' : 'Main'));
@@ -413,12 +484,13 @@ function rollCsv(d) {
   for (const r of R) for (const f of (r.fileList || [])) add(f);
   for (const r of R) for (const rel of (r.failedFiles || [])) add({ path: rel, size: '', mtime: null });
   for (const rel of unproven.flat().concat(dmg ? [...dmg.other] : [])) add({ path: rel, size: (hashes.get(nfc(rel)) || {}).size, mtime: null });
+  for (const r of R) for (const e of (r.errorList || [])) if (e && e.notTaken && e.file) add({ path: String(e.file), size: '', mtime: null, left: true });
   all.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const verified = d.verifies === true;
   for (const f of all) {
     const k = nfc(f.path), hh = hashes.get(k);
     const mt = Number.isFinite(f.mtime) && f.mtime ? new Date(f.mtime * 1000).toISOString() : '';
-    rows.push([f.path, f.size, mt, hh ? hh.hash : ''].concat(md5 ? [hh ? hh.md5 : ''] : []).concat(R.map((r, i) => failed[i].has(k) ? 'failed'
+    rows.push([f.path, f.size, mt, hh ? hh.hash : ''].concat(md5 ? [hh ? hh.md5 : ''] : []).concat(R.map((r, i) => f.left ? 'not copied' : failed[i].has(k) ? 'failed'
       : named[i].has(k) ? 'copied' : listed[i].has(k) ? (verified ? 'verified' : 'copied') : 'missing')).concat(['no'], last(f.path, listed.concat(named).some(l => l.has(k)))).map(csvCell).join(','));
   }
   // A skipped file: a path, or { path, size, mtime (seconds) } from the run's skip keys.
@@ -457,7 +529,7 @@ function dayReportHtml(d) {
     const copies = results.filter(x => x.state === 'Verified').length;
     return { roll: o.roll || e.rec.n, camera: [o.cameraLetter, e.rec.cam].filter(Boolean).join(', '), files: e.rec.files || 0, bytes: e.rec.bytes || 0,
       clips: e.rec.clips, results, copies, ok: e.rec.rclass === 'r-ok', result: e.rec.result, time: e.ts, partial: !!o.partial, media: o.media,
-      damaged: Number.isInteger(o.damaged) && o.damaged > 0 ? o.damaged : 0,
+      damaged: Number.isInteger(o.damaged) && o.damaged > 0 ? o.damaged : 0, missing: typeof o.listsMissing === 'string' ? o.listsMissing : '',
       split: o.split && Array.isArray(o.split.rolls) ? o.split : null };
   });
   const byCam = new Map(), byDest = new Map();
@@ -474,6 +546,7 @@ function dayReportHtml(d) {
 <div class="big">${h(d.dayFolder.replace(/^\d{8}_/, ''))}</div></header>
 ${failures.length ? `<div class="note bad"><b>${failures.length} roll${failures.length === 1 ? '' : 's'} not verified:</b> ${h(failures.map(f => f.roll + ' (' + f.result + ')').join(', '))}. Do not format those cards.</div>` : ''}
 ${hurt.length ? `<div class="note warn"><b>${hurt.length} roll${hurt.length === 1 ? '' : 's'} with damaged files:</b> ${h(hurt.map(r => r.roll + ' (' + filesN(r.damaged) + ')').join(', '))}. Do not format ${hurt.length === 1 ? 'that card' : 'those cards'}.</div>` : ''}
+${listsMissingIn(rolls.map(r => ({ roll: r.roll, text: r.missing }))).map(t => `<div class="note warn">${h(t)}</div>`).join('')}
 <dl><dt>Rolls</dt><dd>${rolls.length}</dd><dt>Files</dt><dd>${total.files} files, ${h(bytes(total.bytes))}</dd></dl>
 <h2>Rolls</h2>
 <table><thead><tr><th>Roll</th><th>Camera</th><th class="n">Files</th><th class="n">Size</th><th>Destinations</th><th class="n">Copies</th><th>Time</th></tr></thead><tbody>
@@ -515,4 +588,4 @@ function splitNote(r) {
   return t;
 }
 
-module.exports = { damageOf, filesDamaged, damagedLead, knownLine, rollReportHtml, rollCsv, dayReportHtml, manifestHashes, names, dayNames, dayFolderOf, ALGO, HIDDEN_LINE };
+module.exports = { listsMissing, listsMissingIn, nolistLead, lacksAscMhl, NOLIST, damageOf, filesDamaged, damagedLead, newRollLine, knownLine, rollReportHtml, rollCsv, dayReportHtml, manifestHashes, manifestNames, names, dayNames, dayFolderOf, ALGO, HIDDEN_LINE };

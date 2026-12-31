@@ -307,12 +307,19 @@ function kioskAfterIngest(R){
   if(!okAll){
     // Card fault and drive fault are opposite conclusions: a card fault must
     // not name a healthy drive. Same split as the desktop window.
-    if(R.some(r=>r.scanIncomplete)){
+    const T=R.map(cardTrouble);
+    if(T.some(t=>t.scan)){
       kioskShowResult('fail','Keep this card','Part of the card could not be read.', K_BOSS);
       return;
     }
-    if(R.some(r=>(r.errorList||[]).some(e=>e.origin==='source'))){
+    if(T.some(t=>t.src)){
       kioskShowResult('fail','Keep this card','The card could not be read in full.', K_BOSS);
+      return;
+    }
+    // Offload: refused entries are all that went wrong. Before "nothing to copy": a card with
+    // nothing else on it is not an empty one.
+    if(T.some(t=>t.left.length) && T.every(t=>!t.others)){
+      kioskShowResult('fail','Keep this card','Part of the card was not copied.', K_BOSS);
       return;
     }
     // "Nothing to copy" is only sayable once the card itself has been cleared
@@ -333,12 +340,12 @@ function kioskAfterIngest(R){
         'Check what you loaded, then start again.', 'none');
       return;
     }
-    const bad = R.filter(r=>(r.failedFiles&&r.failedFiles.length)||r.errors);
+    const bad = R.filter((r,i)=>T[i].others>0);   // Offload: refused entries accuse no drive
     const drives = [...new Set(bad.map(driveNameOf))];
     // One file failing on two drives is ONE file: a plain sum would count it
     // twice.
-    const n = [...new Set(bad.flatMap(r=>r.failedFiles||[]))].length
-              || bad.reduce((a,r)=>a+(r.errors||0),0);
+    const n = [...new Set(T.flatMap(t=>t.failed))].length
+              || T.reduce((a,t)=>a+t.others,0);
     kioskShowResult('fail','Keep this card',
       `${n} file${n>1?'s':''} failed on ${drives.length===1?drives[0]:drives.length+' drives'}.`, K_BOSS);
     return;

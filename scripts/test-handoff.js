@@ -162,8 +162,9 @@ console.log('\nthe document and the window never contradict each other');
     extractFn(REND, 'fmtSize'), extractFn(REND, 'fmtSpd'), extractFn(REND, 'fmtEta'),
     extractFn(REND, 'esc'), extractFn(REND, 'renderSummaryNotes'),
     extractFn(REND, 'humanErrno'), extractFn(REND, 'isUnlistedFolder'), extractFn(REND, 'isSmbSignature'), extractFn(REND, 'unlistedReason'), extractFn(REND, 'buildFailureGroups'),
-    extractFn(REND, 'tr'), extractFn(REND, 'driveNameOf'), extractFn(REND, 'failureVerdict'),
+    extractFn(REND, 'tr'), extractFn(REND, 'driveNameOf'), extractFn(REND, 'failureVerdict'), extractFn(REND, 'cardTrouble'),
     extractFn(REND, 'setupEjectButtons').replace('const shown=[];', 'ejectOffered = true; const shown=[];'),
+    extractFn(REND, 'openSet'), extractFn(REND, 'beforeStart'),   // Offload
     extractFn(REND, 'showSummary'),
   ].join('\n'), wctx);
 

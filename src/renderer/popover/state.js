@@ -9,6 +9,7 @@ const P = {
   back: 'idle',        // where Settings goes back to
   busy: false,         // an ingest runs (started here or in the full window)
   cards: [],           // mounted cards, from cards-current and the card events
+  unread: {},          // by card path: the last reading could not read all of it, in words (logic.js unreadText, bindings.js keepUnread)
   prefs: null,         // offload-prefs (with operatorDefault)
   drive: null,         // main's last answer which folder the main copy goes to; null without a second choice
   pickRefused: '',     // Settings: why the folder just picked was not taken
@@ -18,7 +19,8 @@ const P = {
   su: null,            // the setup of one card, see newSetup()
   run: null,           // the offload in progress: { su, plan, state, started }
   open: [],            // the runs that are not over yet, their last reports included
-  done: null,          // { results, summary, finish }
+  done: null,          // { results, summary, finish }; null as soon as it is not on hand any more
+  waiting: [],         // paths of the cards that came in while a result was held: the first one's setup opens after Done
 };
 
 function newSetup(card) {
@@ -37,7 +39,7 @@ function newSetup(card) {
     fresh: false,      // that project was picked: its proposal's numbers are taken with its answer
     starting: false,   // Offload was pressed and its questions are not answered yet
     rev: 0,            // bumped by every change, so a press on Offload under way notices one
-    media: 'camera', letter: 'A', letterSource: 'free', rollNo: 1, rollSource: 'M', reel: '',
+    media: 'camera', letter: 'A', letterSource: 'free', rollNo: 1, rollSource: 'M', reel: '', sameAs: '',
     onlyNew: false, dayAnchor: '',
     collision: null, cardGone: false, destMissing: '',
     refused: '',       // what the last press on Offload was refused for, until the next change or press
@@ -48,6 +50,8 @@ function newSetup(card) {
     damagedBefore: [], // what earlier offloads found on this card: [{ project, roll, n }]
     damageAsked: 0, damageTaken: 0,   // questions for it so far, and the one whose answer is on screen
     damagePrint: '',   // the card that answer was about
+    walks: 0, walkTaken: 0,   // readings of the card asked for so far, and the latest one that said what could not be read
+    readAgain: false,  // the card was read once more by itself, because a later reading found nothing wrong
     seq: 0,            // bumped by every reload, so a late answer of an older one is dropped
   };
 }

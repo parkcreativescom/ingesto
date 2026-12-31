@@ -58,7 +58,7 @@ console.log('\nan unsubscribe removes its own listener, not the others');
 console.log('\nthe panel\'s calls hand over what they are given');
 {
   const DOES = {
-    popoverRendered: 'popover-rendered', popoverResize: 'popover-resize', popoverHold: 'popover-hold', popoverRun: 'popover-run', popoverCard: 'popover-card', popoverHide: 'popover-hide',
+    popoverRendered: 'popover-rendered', popoverResize: 'popover-resize', popoverHold: 'popover-hold', popoverRun: 'popover-run', popoverCard: 'popover-card', popoverResult: 'popover-result', popoverHide: 'popover-hide',
     openFullWindow: 'open-full-window', ingestRunning: 'ingest-running', skipDamageCheck: 'skip-damage-check', cardsCurrent: 'cards-current', cardsRefresh: 'cards-refresh', offloadPrefsLoad: 'offload-prefs-load', offloadPrefsSave: 'offload-prefs-save',
     cardDays: 'card-days', checkRollCollision: 'check-roll-collision', projectsList: 'projects-list', projectState: 'project-state', projectCardCheck: 'project-card-check', projectEnsure: 'project-ensure',
     resumeRefusal: 'resume-refusal', projectRememberCamera: 'project-remember-camera', mainDrive: 'main-drive-now', offloadFinish: 'offload-finish', offloadFinishRun: 'offload-finish-run', offloadEject: 'offload-eject',
@@ -66,7 +66,7 @@ console.log('\nthe panel\'s calls hand over what they are given');
     appearance: 'appearance-get', setAppearance: 'appearance-set',
   };
   // As many arguments as the page gives at most; the switches take true or false.
-  const GIVES = { popoverResize: [300], popoverHold: [true], popoverRun: [['/Volumes/A', '/Volumes/B']], offloadPrefsSave: [{ a: 1 }], cardDays: ['/c', 4], checkRollCollision: [['/a'], 'A', [1], 't'], projectState: ['N'],
+  const GIVES = { popoverResize: [300], popoverHold: [true], popoverRun: [['/Volumes/A', '/Volumes/B']], popoverResult: [true, false], offloadPrefsSave: [{ a: 1 }], cardDays: ['/c', 4], checkRollCollision: [['/a'], 'A', [1], 't'], projectState: ['N'],
     projectCardCheck: ['N', '/c', 4], projectEnsure: ['N', '/c', '/folder'], resumeRefusal: [['/a', '/b'], '/c'], projectRememberCamera: ['N', 'Sony FX3', 'A'], offloadFinish: [{ p: 1 }], offloadFinishRun: [{ p: 2 }], offloadEject: [{ path: '/c', print: 'x' }], openReport: ['/r'], pickedCard: ['/p'], setLoginItem: [true], setAppearance: ['dark'] };
   const dir = path.join(__dirname, '..', 'src', 'renderer', 'popover');
   const page = ['bindings.js', 'screens.js'].map(n => fs.readFileSync(path.join(dir, n), 'utf8')).join('\n');

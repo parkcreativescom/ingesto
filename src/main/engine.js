@@ -3,8 +3,8 @@
 'use strict';
 
 const { ctl, pauseGate, resetPausedMs } = require('./run-control');
-const { FAILED_SUFFIX, OS_LITTER_DIRS, PART_SUFFIX, copyFanOut, fsyncFile, holdsForeignContent, probeCacheEviction, stillBeingWritten, sweepPartFiles } = require('./copy-io');
-const { fmtBytes, freeName } = require('./util');
+const { ATOMIC_TMP_SUFFIX, FAILED_SUFFIX, OS_LITTER_DIRS, PART_SUFFIX, copyFanOut, fsyncFile, holdsForeignContent, probeCacheEviction, stillBeingWritten, sweepPartFiles } = require('./copy-io');
+const { LINE_BREAK, fmtBytes, freeName, nameKey, nfc } = require('./util');
 const { countClips } = require('./clips');
 const { hashPro, newProHasher } = require('./hashing');
 const { isHdeSource } = require('../shared/sources');
@@ -12,7 +12,7 @@ const { isVirtualSource } = require('./mounts');
 const folderNames = require('../shared/folder-names');
 const { MAX_FOLDER_DEPTH, buildFolderSegments, cleanSegment, resolveTemplateVars, templateLeaf, templateSegments } = folderNames;
 const { MODE, MODES } = require('../shared/modes');
-const { NOTE_HEADER, isAppleDouble, mdEscapeText, writeAscMhl, writeChecksumList, writeFileAtomic, writeMHL } = require('./manifests');
+const { NOTE_HEADER, inHistory, isAppleDouble, mdEscapeText, ownSidecarStem, writeAscMhl, writeChecksumList, writeFileAtomic, writeMHL } = require('./manifests');
 const { pathContains, safeRename, safeUnlink } = require('./source-lock');
 const { SOURCE_STALL_MS, settleWithin, stallError, statWithin } = require('./io-deadline');
 const fs = require('fs');
@@ -25,7 +25,116 @@ const { isCardBookkeeping, isCardNameFolded } = require('./sentinel');
 const { dayOf, isMediaFile } = require('../shared/days');
 const offloadEngine = require('./offload-engine');
 const { createSideHash } = require('./side-hash');
+const { fileSample } = require('./card-days');
 const mediaCheck = require('./media-check');
+
+// Offload: why a retry must not write this file, or null. The roll was made of ordinary
+// folders and files, and a write through a link that came later would land on another file.
+// theirs: a file that is there under the real name was not left by this offload.
+function linkInTheWay(root, destRel, theirs) {
+  const target = path.join(root, destRel), dir = path.dirname(target);
+  const look = (p) => { try { return fs.lstatSync(p); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; } };
+  try {
+    if (!pathContains(root, dir)) return 'not copied, because its folder on the drive leads out of this roll.';
+    let at = path.resolve(root);
+    for (const level of path.relative(at, dir).split(path.sep).filter(Boolean)) {
+      at = path.join(at, level);
+      const st = look(at);
+      if (st && st.isSymbolicLink()) return 'not copied, because its folder on the drive is a link.';
+    }
+    if (theirs && look(target)) return 'not copied, because the drive already has something with this name here that the first run did not leave. It was not replaced. Check that this is the drive of the first run.';
+    const part = look(target + PART_SUFFIX);
+    if (part && (!part.isFile() || part.nlink > 1)) return `not copied, because a link or something else that is not an ordinary file has the name of its temporary file on the drive (${path.basename(target)}${PART_SUFFIX}).`;
+    return null;
+  } catch (e) { return `not copied, because its place on the drive could not be looked at: ${e.message}`; }
+}
+
+// Offload: what tells the card of a first run again, for a retry of its failed files. Taken from
+// the card itself and early: the roll may hold a damaged copy, and the card may be gone at the
+// end. The bytes at a few places of its three largest media files; a camera writes its index
+// files anew, so another file is taken only when there is no media at all. main.js (markCards)
+// asks once more for the files that failed. Another card may be in the reader by then: a sample
+// counts only while its file has the size and date of the scan, and one taken before is read again
+// first. A sample that cannot be had is simply none: the copy says itself what is wrong with a
+// card. Not from a virtual volume: its sizes are not the ones that arrive.
+const SAMPLES = 3, GONE = ['ENOENT', 'ENXIO', 'ENODEV'];
+async function sampleCard(run, files) {
+  if (run.hdeSource || run.sourceStalled) return;
+  const media = run.allFiles.some(f => f.size > 0 && isMediaFile(f.rel));
+  const large = files.filter(f => f.size > 0 && isMediaFile(f.rel) === media && !run.samples.has(f.rel)).sort((a, b) => b.size - a.size).slice(0, SAMPLES);
+  const take = async (f) => {   // null: no answer, or stopped
+    if (ctl.cancelCopy) return null;
+    let poll;   // Stop does not wait for a silent card
+    const stopped = new Promise(res => { poll = setInterval(() => { if (ctl.cancelCopy) res({ timeout: true }); }, 50); });
+    const x = await Promise.race([settleWithin('sample:' + f.src, async () => {
+      const sample = await fileSample(f.src), st = await fs.promises.stat(f.src);
+      return st.size === f.size && st.mtimeMs === f.mtimeMs && !sample.startsWith('err:') ? sample : '';
+    }, SOURCE_STALL_MS), stopped]);
+    clearInterval(poll);
+    return x.timeout ? null : x.v || '';
+  };
+  const known = large.length ? run.allFiles.find(f => run.samples.has(f.rel)) : null;
+  if (known && await take(known) !== run.samples.get(known.rel)) return;
+  for (const f of large) {
+    const sample = await take(f);
+    if (sample === null) return;
+    if (sample) run.samples.set(f.rel, sample);
+  }
+}
+
+// Offload: is the card in the reader the one of the first run? Asked by a retry before anything
+// on the drive is touched: another card can mount at the same place with files of the same
+// names. options.sameCard (main.js, markCards): `seen`, size and date of the failed files as the
+// first scan had them; `proven`, the files sampled then (sampleCard), with size and date.
+//   other bytes under the same size and date, or no media sample that fits: another card
+//   one that is missing or has another size or date, beside one that fits: this card, on which a
+//     clip was deleted or written again since
+//   no media in the first run and one that does not fit, or no sample at all: not known. Nor when
+//     no media is left on the card: its clips were deleted, or it is another one
+// The dates of a FAT card all move when the clocks change, so a difference that the files with
+// the right bytes have as well is none.
+//   -> Map(rel -> [the error of that file, its mark for the window]), empty when all is well
+const OTHER_CARD = ['this is not the same card, so nothing was copied from it. Put in the card of the first run and re-copy again.', { notSame: 'other' }];
+const UNKNOWN_CARD = ['not copied, because nothing tells whether this is the same card. Offload the card again.', { notSame: 'unknown' }];
+// `again`: a sample is there to know the card by, so the right card, or this one read without
+// trouble, still answers (summary.js openSet). Without one no card can ever be known.
+const UNSURE_CARD = ['not copied, because nothing tells whether this is the card of the first run. Put in that card and re-copy again. If this is that card, offload it again.', { notSame: 'unknown', again: true }];
+const NO_CLIPS_CARD = ['not copied, because there is no clip on this card to know it by. Put in the card of the first run and re-copy again. If this is that card, its clips were deleted: do not format it, they may still be recovered.', { notSame: 'unknown', again: true }];
+const UNREAD_CARD = ['not copied, because this card could not be read to tell whether it is the one of the first run. Put it in another reader and re-copy again.', { notSame: 'unknown', again: true }];
+const CHANGED_FILE = ['this file has another size or date now than in the first run, so it was not copied. Offload the card again.', { notSame: 'changed' }];
+const SAME_DATE_MS = 1000, SAMPLE = { sample: true };   // sample: the error is of a sample, not of a file that was to be copied
+async function notSameCard(run, onlyRel, allFiles, { scanFail, scanStalled }) {
+  const no = new Map(), all = (why) => { for (const rel of onlyRel) no.set(rel, why); return no; };
+  if (run.sourceStalled) return no;   // nothing more is asked of it, or copied from it
+  const given = run.options.sameCard || {}, list = (v) => (Array.isArray(v) ? v : []).filter(f => f && typeof f.rel === 'string');
+  const seen = new Map(list(given.seen).map(f => [f.rel, f])), proven = list(given.proven).filter(p => typeof p.sample === 'string'), fits = [], off = [];
+  for (const p of proven) {
+    const at = path.join(run.source.path, p.rel);
+    const x = await settleWithin('sample:' + at, async () => {
+      const st = await fs.promises.stat(at), sample = st.isFile() ? await fileSample(at) : 'err:ENOENT';   // a pipe would hold the read for ever
+      if (sample.startsWith('err:')) throw Object.assign(new Error(sample.slice(4)), { code: sample.slice(4) });
+      return { sample, size: st.size, mtimeMs: st.mtimeMs };
+    }, SOURCE_STALL_MS);
+    if (x.timeout) { scanStalled(at, 'a file could not be read', SAMPLE); return all(UNREAD_CARD); }
+    if (x.err && !['ENOENT', 'ENOTDIR'].includes(x.err.code)) { scanFail(at, x.err, 'entry', SAMPLE); return all(UNREAD_CARD); }
+    if (x.v && x.v.sample === p.sample) fits.push(x.v.mtimeMs - p.mtimeMs); else off.push([x.v, p]);
+  }
+  const shift = fits.length && fits.every(d => Math.abs(d - fits[0]) <= SAME_DATE_MS) ? fits[0] : 0;
+  const asBefore = (now, was) => { const d = now.mtimeMs - was.mtimeMs; return now.size === was.size && (Math.abs(d) <= SAME_DATE_MS || Math.abs(d - shift) <= SAME_DATE_MS); };
+  if (off.length && !proven.some(p => isMediaFile(p.rel))) return all(UNSURE_CARD);
+  if (off.length && !fits.length && !run.seenMedia && off.every(([now]) => !now)) return all(NO_CLIPS_CARD);
+  if (off.length && (!fits.length || off.some(([now, was]) => now && asBefore(now, was)))) return all(OTHER_CARD);
+  // Empty files have no bytes to ask for; a virtual volume gives no samples.
+  if (!proven.length && !run.hdeSource && ([...onlyRel].some(rel => seen.has(rel) && seen.get(rel).size > 0) || allFiles.some(f => f.size > 0))) return all(given.virtual ? UNSURE_CARD : UNKNOWN_CARD);
+  for (const f of allFiles) {
+    const s = seen.get(f.rel);
+    if (!s || !Number.isFinite(s.size) || !Number.isFinite(s.mtimeMs)) { no.set(f.rel, UNKNOWN_CARD); continue; }
+    if (asBefore(f, s)) continue;
+    if (!fits.length) return all(run.hdeSource ? OTHER_CARD : UNKNOWN_CARD);   // no bytes speak for it
+    no.set(f.rel, CHANGED_FILE);
+  }
+  return no;
+}
 
 // A folder name the destination's filesystem accepts (Windows device names are
 // refused on Windows only).
@@ -182,6 +291,8 @@ async function startRun(source, destinations, options, onProgress) {
     // (side-hash.js), at the levels that read back. Started by the first file.
     side: options.extraHash === 'md5' && hasher && cksumAlgo !== 'md5' ? createSideHash({ canceled: () => ctl.cancelCopy }) : null,
     links: new Set(),       // Offload: files of the card that are links (scanCard)
+    samples: new Map(),     // Offload: rel -> fileSample (sampleCard)
+    seenMedia: 0,           // Offload: media files on the card, taken or not
     nothingToCopy: false,   // set by scanCard: the card holds nothing to copy
   };
 }
@@ -425,21 +536,36 @@ async function scanCard(run) {
   // A scan failure is by definition a read of the CARD. Without `origin` the
   // interface would group it under "On the destination", which is the opposite
   // conclusion: change the drive, versus stop using this card.
-  const scanFail = (p, e, what) => scanErrors.push({
+  const scanFail = (p, e, what, mark) => scanErrors.push({
     file: (path.relative(source.path, p) || '.').replace(/\\/g,'/'),
     error: `${what} could not be read on the source: ${e && e.message ? e.message : e}`,
     phase: 'scan', origin: 'source',
+    // Offload: the card itself is not there, so nothing of it was read (summary.js openSet).
+    ...(p === source.path && e && GONE.includes(e.code) ? { cardGone: true } : {}), ...mark,
   });
-  // Offload: a name with a backslash, a link that leads off the card or an entry
-  // with the name of the app's own files that is not one of them is an error of
-  // that file, under its name as it is on the card.
-  const notTaken = (p, error) => scanErrors.push({ file: path.relative(source.path, p), error, phase: 'scan', origin: 'source', notTaken: true });
+  // Offload: a name with a backslash or a line break, a link that leads off the card
+  // or to a folder, anything else that is not an ordinary file, or an entry with the
+  // name of the app's own files that is not one of them is an error of that file,
+  // under its name as it is on the card.
+  // `folder`: one entry that stands for all that is in it (the report counts entries then).
+  const notTaken = (p, error, isFolder) => scanErrors.push({ file: path.relative(source.path, p), error: (isFolder ? 'this folder was ' : '') + error, phase: 'scan', origin: 'source', notTaken: true, ...(isFolder ? { folder: true } : {}) });
   // Asynchronous, with a deadline on every call: a synchronous scan freezes
   // the whole application on a card that stops answering.
-  const scanStalled = (p, what) => {
+  const scanStalled = (p, what, mark) => {
     run.sourceStalled = stallError(what);
     scanErrors.push({ file: (path.relative(source.path, p) || '.').replace(/\\/g,'/'),
-      error: `${run.sourceStalled.message}. The rest of the card was not read.`, phase: 'scan', origin: 'source', stalled: true });
+      error: `${run.sourceStalled.message}. The rest of the card was not read.`, phase: 'scan', origin: 'source', stalled: true, ...mark });
+  };
+  // Offload: a sound roll per date: the date of a take refused for its name counts too, or
+  // the side files beside it belong to no date and go into every roll. Measured, not
+  // opened, and only an ordinary file. false when the card has gone silent.
+  const dateOfRefused = async (dir, e) => {
+    if (!run.mediaDays || !e.isFile() || !isMediaFile(e.name)) return true;
+    const full = path.join(dir, e.name), sr = await statWithin(full, SOURCE_STALL_MS);
+    if (sr.timeout) { scanStalled(full, 'a file could not be measured'); return false; }
+    // A backslash in the name is no folder: it would hide which folder the file lies in.
+    if (sr.v && sr.v.isFile()) run.mediaDays.push({ rel: path.join(path.relative(source.path, dir), e.name.replace(/\\/g, '_')).split(path.sep).join('/'), media: true, day: dayOf(sr.v.mtimeMs, DF.rollover) });
+    return true;
   };
   await (async function scan(dir) {
     if (run.sourceStalled) return;
@@ -456,10 +582,28 @@ async function scanCard(run) {
       // such a name is passed over; anything else the disk takes for one is named.
       const full = path.join(dir, e.name);
       if (dir === source.path && isCardNameFolded(e.name)) {   // Offload
-        if (!e.isFile() || !isCardBookkeeping(e.name) || e.name.includes('\\')) notTaken(full, 'not copied, because this app uses that name for its own files.');   // Offload
+        if (!e.isFile() || !isCardBookkeeping(e.name) || e.name.includes('\\') || LINE_BREAK.test(e.name)) {   // Offload
+          notTaken(full, 'not copied, because this app uses that name for its own files. Copy it by hand.', e.isDirectory());
+          if (!await dateOfRefused(dir, e)) return;
+        }
         continue;
       }
-      if (path.sep === '/' && e.name.includes('\\')) { notTaken(full, `${e.isDirectory() ? 'this folder was ' : ''}not copied, because its name has a backslash (\\). Copy it by hand.`); continue; }   // Offload
+      if (path.sep === '/' && e.name.includes('\\')) {   // Offload
+        notTaken(full, 'not copied, because its name has a backslash (\\). Copy it by hand.', e.isDirectory());
+        if (!await dateOfRefused(dir, e)) return;
+        continue;
+      }
+      if (LINE_BREAK.test(e.name)) {   // Offload: a checksum list has one line per file
+        // The Finder's "Icon\r" (a folder with an icon of its own) is empty: passed over like .DS_Store.
+        if (e.name === 'Icon\r' && e.isFile()) {
+          const icon = await statWithin(full, SOURCE_STALL_MS);
+          if (icon.timeout) { scanStalled(full, 'a file could not be measured'); return; }
+          if (icon.v && icon.v.size === 0) continue;
+        }
+        notTaken(full, 'not copied, because its name has a line break. Copy it by hand.', e.isDirectory());
+        if (!await dateOfRefused(dir, e)) return;
+        continue;
+      }
       try {
         if (e.isDirectory()) { allDirs.push(full); await scan(full); }
         else {
@@ -472,9 +616,13 @@ async function scanCard(run) {
             if (to.timeout) { scanStalled(full, 'a link could not be followed'); return; }
             if (to.err) throw to.err;
             if (!pathContains(source.path, to.v)) { notTaken(full, 'not copied, because it is a link to something that is not on this card.'); continue; }
+            if (s.isDirectory()) { notTaken(full, 'not copied, because it is a link to a folder.'); continue; }
           }
+          // Offload: a pipe or a device would hold the read for ever. Nothing is opened before this.
+          if (!s.isFile()) { notTaken(full, 'not copied, because it is not an ordinary file.'); continue; }
           const rel = path.relative(source.path, full).replace(/\\/g, '/');
           run.seenFiles++;
+          if (isMediaFile(e.name)) run.seenMedia++;   // Offload: for notSameCard
           if (run.mediaDays && isMediaFile(e.name)) run.mediaDays.push({ rel, media: true, day: dayOf(s.mtimeMs, DF.rollover) });   // Offload: every media file's date, kept or not
           if (onlyRel && !onlyRel.has(rel)) continue;
           if (skipKeys.size) {
@@ -507,6 +655,33 @@ async function scanCard(run) {
       } catch(e) { scanFail(full, e, 'entry'); }
     }
   })(source.path);
+  // Offload: a retry answers for the files it was asked for. A refused entry it was not asked
+  // for is no error of it, but it is still on the card: the window has to know (stillOnCard).
+  // Compared as the card has the name: "A\B.MOV" is not the file "A/B.MOV". Everything else
+  // that could not be read counts as before: a card that is failing now is no good card.
+  run.stillOnCard = [];
+  if (onlyRel) {
+    const asked = new Set(options.onlyRel);
+    run.stillOnCard = scanErrors.filter(e => e.notTaken && !asked.has(e.file));
+    for (const e of run.stillOnCard) scanErrors.splice(scanErrors.indexOf(e), 1);
+  }
+  // Offload: what is not known to be of the first run's card is not copied. What else is wrong
+  // with another card says nothing about this one.
+  const troubled = () => scanErrors.some(e => !e.notTaken);
+  let cardGone = !!onlyRel && scanErrors.some(e => e.cardGone);
+  let notSame = onlyRel && !cardGone && (run.seenFiles || !troubled()) ? await notSameCard(run, onlyRel, allFiles, { scanFail, scanStalled }) : new Map();
+  // A card that drops out while it is read is no other card, and says nothing about its files.
+  if (onlyRel && !cardGone && !run.sourceStalled && (troubled() || [...notSame.values()].some(why => why !== CHANGED_FILE))) {
+    const root = await statWithin(source.path, SOURCE_STALL_MS);
+    if (root.err && GONE.includes(root.err.code)) { cardGone = true; scanErrors.length = 0; scanFail(source.path, root.err, 'folder'); }
+  }
+  if (cardGone) { notSame = new Map(); allFiles.length = 0; run.totalBytes = 0; run.stillOnCard = []; }
+  if (notSame.size) {
+    const keep = allFiles.filter(f => !notSame.has(f.rel));
+    allFiles.length = 0; run.totalBytes = 0;
+    for (const f of keep) { allFiles.push(f); run.totalBytes += f.size; }
+    if ([...notSame.values()].includes(OTHER_CARD)) { scanErrors.length = 0; run.stillOnCard = []; }
+  }
   if (run.mediaDays) offloadEngine.keepOwnDays(run, DF, allFiles, allDirs, source.path);   // Offload: other dates' sidecars and folders stay out
   { const why = offloadEngine.mediaCountRefusal(run, DF, scanErrors); if (why) return abort('OF-E2', why, { card: source.name }); }   // Offload: fewer media files of this date than the panel read
   run.totalFiles = allFiles.length;
@@ -518,11 +693,26 @@ async function scanCard(run) {
   // button gone, and the third clip unrecoverable from the interface.
   if (onlyRel) {
     const found = new Set(allFiles.map(f => f.rel));
+    // Offload: one asked for that is refused now has its error already, with the reason; it
+    // only stays on the list of files to be copied again, under its name on the card.
+    const refused = new Map(scanErrors.filter(e => e.notTaken).map(e => [e.file.replace(/\\/g, '/'), e.file]));
     for (const rel of onlyRel) {
       if (found.has(rel)) continue;
+      if (refused.has(rel) && !notSame.has(rel)) {
+        const f = refused.get(rel), to = options.destRelOverride && options.destRelOverride[rel];
+        for (const r of R) { r.failedFiles.push(f); if (to) r.failedMap[f] = to; }
+        continue;
+      }
       for (const r of R) {
         r.errors++;
-        r.errorList.push({ file: rel, error: 'this file is no longer on the card, so it could not be re-copied', phase: 'scan' });
+        // Offload: `gone` only from the right card, read in full. nothingSeen: no sample says
+        // that it is (a virtual volume, or files without a byte), so another one can have it.
+        const [error, mark] = notSame.get(rel)
+          || (cardGone ? ['not copied, because the card is not connected. Put it in and re-copy again.', { absent: true }]
+            : troubled() ? ['this file could not be looked for, because part of the card could not be read', { notFound: true }]
+            : run.hdeSource || !run.seenFiles ? ['this file is not on this card. Put in the card of the first run and re-copy again', { gone: true, nothingSeen: true }]
+            : ['this file is no longer on the card, so it could not be re-copied', { gone: true }]);
+        r.errorList.push({ file: rel, error, phase: 'scan', ...mark });
         r.failedFiles.push(rel);
         if (options.destRelOverride && options.destRelOverride[rel]) r.failedMap[rel] = options.destRelOverride[rel];
       }
@@ -538,7 +728,9 @@ async function scanCard(run) {
     // also needs to know WHICH of the two ("no file on the card" and "the
     // filter excluded all of them" call for opposite instructions).
     run.nothingToCopy = !!why;
-    if (why && !scanErrors.length) for (const r of R) {   // Offload: a card with scan errors is not called empty
+    // Offload: a card with scan errors is not called empty. Nor is one in a retry: the files it
+    // was asked for are lost from the card, each an error above, and "empty" says nothing is.
+    if (why && !scanErrors.length && !(onlyRel && onlyRel.size)) for (const r of R) {
       r.errors++;
       r.emptyReason = run.seenFiles === 0 ? 'no-files' : byDay ? 'dates-out' : 'filtered-out';   // Offload: dates-out
       r.seenFiles = run.seenFiles;
@@ -581,11 +773,11 @@ async function scanCard(run) {
     const stem = base.slice(0, base.length - ext.length);
     let candidate = f.cat + '/' + base;
     let n = 1;
-    while (usedNames.has(candidate.toLowerCase())) {
+    while (usedNames.has(nameKey(candidate))) {
       n++;
       candidate = f.cat + '/' + stem + '_' + n + ext;
     }
-    usedNames.add(candidate.toLowerCase());
+    usedNames.add(nameKey(candidate));
     f.destRel = candidate;
   }
   // Retry runs pin each file to the destination path it FAILED at (recorded by
@@ -593,7 +785,8 @@ async function scanCard(run) {
   if (options.destRelOverride) {
     for (const f of allFiles) {
       const o = options.destRelOverride[f.rel];
-      if (typeof o === 'string' && o && !o.includes('..')) f.destRel = o;
+      // Offload: a ".." level, not the characters: "A..1.MOV" is an ordinary name.
+      if (typeof o === 'string' && o && !o.split(/[\\/]/).includes('..')) f.destRel = o;
     }
   }
 
@@ -607,17 +800,30 @@ async function scanCard(run) {
   // patched over: the operator has to decide which of the two is the footage.
   // Checked on destRel, the name actually written, so Reorganize is covered.
   {
-    const relSet = new Set(allFiles.map(f => f.destRel));
-    const clash = [];
-    for (const rel of relSet) {
-      for (const suffix of [PART_SUFFIX, FAILED_SUFFIX]) {
-        if (rel.endsWith(suffix) && relSet.has(rel.slice(0, -suffix.length))) clash.push(rel);
-      }
-    }
+    // Offload: names are compared as the drive compares them (nameKey), and a file this
+    // run passes over counts too when its copy lies in the very folder that is written to.
+    const roots = skippedRels.length ? R.map(r => r.destPath).filter(d => fs.existsSync(d)) : [];
+    const there = skippedRels.filter(rel => roots.some(d => fs.existsSync(path.join(d, rel))));
+    const byKey = new Map();
+    const names = allFiles.map(f => ({ rel: f.rel, destRel: f.destRel, copied: true })).concat(there.map(rel => ({ rel, destRel: rel, copied: false })));
+    for (const n of names) { const k = nameKey(n.destRel); if (byKey.has(k)) byKey.get(k).push(n); else byKey.set(k, [n]); }
+    const twins = new Set();
+    for (const n of names) for (const suffix of [PART_SUFFIX, FAILED_SUFFIX])
+      for (const t of byKey.get(nameKey(n.destRel + suffix)) || []) if (n.copied || t.copied) twins.add(t.destRel);
+    const clash = [...twins];
     if (clash.length) {
       return abort('PF-E10',
         `This card holds ${clash.length} file${clash.length > 1 ? 's' : ''} whose name collides with the temporary name ingesto uses while copying (${clash.slice(0, 3).join(', ')}). Nothing was written.`,
         { card: source.name, files: clash.slice(0, 20), count: clash.length });
+    }
+    // Offload: two files that are one on the drive: the second would replace the first,
+    // under a green result at the levels that do not read back.
+    const same = [...byKey.values()].filter(g => g.length > 1 && g.some(n => n.copied));
+    if (same.length) {
+      const count = same.reduce((a, g) => a + g.length, 0);
+      return abort('OF-E3',
+        `This card holds ${count} files whose names are the same on most drives (${same.slice(0, 3).map(g => g.map(n => n.rel).join(' and ')).join(', ')}). Nothing was written.`,
+        { card: source.name, files: same.flat().slice(0, 20).map(n => n.rel), count });
     }
   }
   // Offload: a roll that left media on the card says so on every destination,
@@ -676,7 +882,7 @@ async function prepareDestinations(run) {
       // The folder dates are a nicety: a card that does not answer is not
       // asked (and the copy below reports it).
       let st=null;
-      if (!run.sourceStalled) { const sr = await statWithin(d, SOURCE_STALL_MS); if (sr.timeout) run.sourceStalled = stallError('a folder could not be measured'); else st = sr.v || null; }
+      if (!run.sourceStalled && !ctl.cancelCopy) { const sr = await statWithin(d, SOURCE_STALL_MS); if (sr.timeout) run.sourceStalled = stallError('a folder could not be measured'); else st = sr.v || null; }
       for (const r of R) {
         if (!r.active) continue;
         try {
@@ -718,10 +924,23 @@ async function copyCard(run) {
       if (ctl.cancelCopy) break;
       await pauseGate();
       if (ctl.cancelCopy) break;
-      const act = R.filter(r=>r.active);
+      let act = R.filter(r=>r.active);
       if (!act.length) break;
       if (run.sourceStalled) { failRemaining(i, act); break; }
       const file=allFiles[i], rel=file.rel;
+      // Offload: a retry writes into a folder that has been out of our hands. Asked before
+      // its folder is made; what lies there is neither written to nor removed.
+      if (options.fixedDestPath) {
+        act = act.filter(r => {
+          const why = linkInTheWay(r.destPath, file.destRel, !(options.leftThere && options.leftThere.has(rel)));
+          if (!why) return true;
+          // ownReason: the sentence is the reason, no code of the system to be translated.
+          r.errors++; r.errorList.push({ file: rel, error: why, phase: 'copy', origin: 'destination', ownReason: true });
+          r.failedFiles.push(rel); r.failedMap[rel] = file.destRel;
+          return false;
+        });
+        if (!act.length) continue;
+      }
       // A resume: the destinations that already hold this file whole (`have`)
       // are not written again; the others (`need`) get it as usual. The card
       // is read once either way in SECURE and PRO, so the copy already there
@@ -798,7 +1017,7 @@ async function copyCard(run) {
         if ((isPro || isSecure) && !hdeSource) {
           let purged = false;
           try { purged = nocache.purgeFileCache(file.src); } catch(_) {}
-          if (!purged) run.copyPurgeFails++;
+          if (!purged && !(await statWithin(file.src, SOURCE_STALL_MS)).err) run.copyPurgeFails++;   // Offload: a file that is gone is in no memory
         }
         side = run.side ? run.side.begin() : null;
         const { digest, failed, complete } = await copyFanOut(file.src, destTmpAbs, onB, hasher, SOURCE_STALL_MS, side);
@@ -841,6 +1060,7 @@ async function copyCard(run) {
         // measure once read is still refused.
         if (hdeSource && !ctl.cancelCopy && !readWasCutShort && st) {
           run.totalBytes += fileBytes - (Number(file.size) || 0);
+          file.announced = file.size;   // Offload: what a retry will see again
           file.size = fileBytes;
         }
         if (!ctl.cancelCopy && !readWasCutShort) {
@@ -856,6 +1076,7 @@ async function copyCard(run) {
           else if (file.mtimeMs && Math.abs(st.mtimeMs - file.mtimeMs) > 1)
             why = 'it was written again while ingesto was reading it';
           if (why) {
+            run.samples.delete(rel);   // Offload: a file that was still being written tells no card again
             if (side) side.discard();
             // Nothing has been promoted yet: the copies still carry the
             // temporary name, so dropping them leaves no half-file behind.
@@ -1006,16 +1227,21 @@ function finishCopy(run) {
       // recognises our own note by a name ending in "_note.md", so a note
       // called "001_note.md-2" would be reported as a stranger for ever.
       let notePath = path.join(r.destPath, noteFileName);
-      if (r.copied.some(c => c.dest === notePath)) {
+      // Offload: compared as the drive compares names, and the note's temporary name counts too.
+      // A file that failed keeps its place: a retry can still bring it.
+      const cardNames = new Map(run.allFiles.map(f => [nameKey(f.destRel), f.destRel]));
+      const cardHas = (name) => cardNames.get(nameKey(name)) || cardNames.get(nameKey(name + ATOMIC_TMP_SUFFIX));
+      const inTheWay = cardHas(noteFileName);
+      if (inTheWay) {
         const stem = counterSafe;
         notePath = path.join(r.destPath, `${stem}-${Date.now()}_note.md`);
         for (let i = 2; i < 1000; i++) {
           const cand = path.join(r.destPath, `${stem}-${i}_note.md`);
-          if (!fs.existsSync(cand) && !r.copied.some(c => c.dest === cand)) { notePath = cand; break; }
+          if (!fs.existsSync(cand) && !cardHas(path.basename(cand))) { notePath = cand; break; }
         }
         (r.notes || (r.notes = [])).push({
           code: 'CV-10',
-          text: `This card already held a file called ${noteFileName}.`,
+          text: `This card already held a file called ${inTheWay}.`,
           detail: `Your shooting note was saved next to it as ${path.basename(notePath)}. The card's own file was not touched.` });
       }
       try { writeFileAtomic(notePath, noteContent); }
@@ -1148,7 +1374,9 @@ async function verifyEachDestination(run, pass) {
             // The bad copy is still sitting there under its REAL name. Left
             // silent, a later Verify would list it merely as an "extra file"
             // and still report "Verification passed". Say it explicitly.
-            r.errorList.push({ file:c.rel, phase:'verify', origin:'destination', notQuarantined:true,
+            // Offload: only when it is there. A drive that was unplugged has the good copies
+            // of before on it, and nobody may be told to delete those.
+            if (fs.existsSync(c.dest)) r.errorList.push({ file:c.rel, phase:'verify', origin:'destination', notQuarantined:true,
               destRel:c.destRel||c.rel,
               error:'this file failed verification and could NOT be set aside. A bad copy is still in the destination under its real name. Delete it by hand or re-copy the card.' });
           }
@@ -1217,7 +1445,7 @@ async function rereadCard(run, pass) {
         if (!silent) {
           let purged = false;
           try { purged = nocache.purgeFileCache(c.src); } catch(_) {}
-          if (!purged) run.dblPurgeFails++;
+          if (!purged && !(await statWithin(c.src, SOURCE_STALL_MS)).err) run.dblPurgeFails++;   // Offload: as in the copy
           try { stable = (await hashPro(c.src, hasher, { stallMs: SOURCE_STALL_MS }) === c.srcHash); }
           catch(e){ stable=false; unread = e; if (e && e.stalled) silent = run.sourceStalled = e; }
         }
@@ -1285,7 +1513,7 @@ async function rereadCard(run, pass) {
       // Wording is aimed at non-technical operators: what happened, and that
       // their footage is fine.
       R[0].errorList.push({ file: '(card double-check)', phase: 'warning',
-        error: `skipped: the card could not be read a second time, the computer answered from its memory. All files are still fully verified (SECURE level).` });
+        error: `skipped: the card could not be read a second time, the computer answered from its memory.${R.some(r => r.errors || r.unstableFiles.length) ? '' : ' All files are still fully verified (SECURE level).'}` });   // Offload: never under a file that failed
     }
   }
 }
@@ -1323,14 +1551,17 @@ async function writeManifests(run) {
   // so the window can say it and the EJECT button can refuse.
   for (const r of R) {
     const wantCk = !ctl.cancelCopy && !options.fixedDestPath && options.writeChecksum !== false
-                   && (isPro || isSecure) && r.cksumEntries.length;
+                   && (isPro || isSecure) && r.cksumEntries.some(e => !inHistory(e.rel));   // Offload: that history is in none of the lists
+    // Offload: a list or manifest the card brought keeps its name, ours takes another one.
+    // Every file this run takes counts, a failed one too: a retry can still bring it.
+    const cardRels = run.allFiles.map(f => f.destRel), stem = ownSidecarStem(r.destPath, cardRels);
     if (wantCk && options.cksumList !== false) {
-      const ckName = writeChecksumList(r.destPath, cksumAlgo, r.cksumEntries);
+      const ckName = writeChecksumList(r.destPath, cksumAlgo, r.cksumEntries, stem);
       if (!ckName) { r.errorList.push({ file:'(checksum list)', error:'could not be written to destination', phase:'sidecar' });
                        r.sidecarFailed = (r.sidecarFailed||[]).concat(['checksum list']); }
     }
     if (wantCk && isPro && options.cksumMhl === true && (proAlgo==='xxh64'||proAlgo==='md5')) {
-      const mhlName = writeMHL(r.destPath, proAlgo, r.cksumEntries, { startMs:t0 });
+      const mhlName = writeMHL(r.destPath, proAlgo, r.cksumEntries, { startMs:t0, stem });
       if (!mhlName) { r.errorList.push({ file:'(MHL manifest)', error:'could not be written to destination', phase:'sidecar' });
                        r.sidecarFailed = (r.sidecarFailed||[]).concat(['MHL manifest']); }
     }
@@ -1338,7 +1569,11 @@ async function writeManifests(run) {
     // algorithm ingesto can produce — not only the two the 2005 format knew.
     if (wantCk && options.ascMhl === true) {
       // Offload: creator info (author, comment) only for a run the panel started.
-      const ascName = await writeAscMhl(r.destPath, cksumAlgo, r.cksumEntries, Object.assign({ startMs:t0 }, offloadEngine.creatorInfo(run)));
+      const asc = Object.assign({ startMs:t0, cardRels }, offloadEngine.creatorInfo(run));
+      const ascName = await writeAscMhl(r.destPath, cksumAlgo, r.cksumEntries, asc);
+      if (asc.setAside) (r.notes || (r.notes = [])).push({ code: 'OF-3',
+        text: 'The ASC MHL history on this card has a damaged index.',
+        detail: `The index of the card was kept as ascmhl/${asc.setAside}, and a new one was written from the manifests beside it.` });
       if (!ascName) { r.errorList.push({ file:'(ASC MHL manifest)', error:'could not be written to destination', phase:'sidecar' });
                        r.sidecarFailed = (r.sidecarFailed||[]).concat(['ASC MHL manifest']); }
     }
@@ -1425,6 +1660,16 @@ async function verifyDestinations(run) {
   }
 }
 
+// Offload: what a stopped roll has whole on a drive. More than was copied now, when a Resume was
+// stopped before it had come to the files of the first time; and never the bytes of the clip
+// the stop broke off.
+function onDrive(run, r) {
+  const sizes = new Map((r.copied || []).filter(c => !c._quarantined).map(c => [c.destRel, c.size]));
+  if (r._have) for (const f of run.allFiles) if (r._have.has(f.destRel) && !sizes.has(f.destRel)) sizes.set(f.destRel, f.size);
+  for (const c of r.copied || []) if (c._writeOk === false) sizes.delete(c.destRel);   // Offload: nor a copy that failed its read-back
+  return { files: sizes.size, bytes: [...sizes.values()].reduce((a, n) => a + (n || 0), 0) };
+}
+
 // One result object per destination: what the window, the reports and the
 // card journal read.
 function buildResults(run) {
@@ -1435,7 +1680,7 @@ function buildResults(run) {
     // that left the copy with neither a copy nor an error is not a success.
     success: !ctl.cancelCopy && !r.errors && !scanErrors.length
              && r.copiedFiles === run.totalFiles,
-    canceled: ctl.cancelCopy,
+    canceled: ctl.cancelCopy, ...(ctl.cancelCopy && options.offload ? { onDrive: onDrive(run, r) } : {}),   // Offload: a roll of the panel
     // Stopped, and its folder carries the marker: the window may offer to
     // resume. `resumed`: this run was itself a resume; resumedFiles are the
     // files it found whole on this destination and did not write again.
@@ -1505,7 +1750,11 @@ function buildResults(run) {
     // contradict each other on screen.
     duration: Math.max(0, (Date.now()-t0) - ctl.pausedMs),
     _copiedForSentinel: r.copiedForSentinel,
+    _left: r.copied.filter(c => !c._quarantined).map(c => c.rel),   // Offload: what this run left under its real name (main.js leftThere)
+    _scan: run,   // Offload: for main.js markCards, which takes it out
     partial: run.excludedByDay > 0,   // Offload: see the OF-1 note
+    // Offload: only on a retry: refused entries of the card it was not asked for.
+    ...(run.stillOnCard && run.stillOnCard.length ? { stillOnCard: run.stillOnCard } : {}),
   }));
 }
 
@@ -1524,6 +1773,8 @@ async function performCopyMulti(source, destinations, options, onProgress) {
   if (run.nothingToCopy) return buildResults(run);
   const noResume = await resumeOrRefuse(run);
   if (noResume) return noResume;
+  if (!run.onlyRel) await sampleCard(run, run.allFiles);   // Offload
+  await offloadEngine.noteBrought(run);   // Offload: before the first byte
   await prepareDestinations(run);
   try {
     await copyCard(run);
@@ -1546,9 +1797,10 @@ async function probeResume(source, destinations, options) {
   if (!run.resume) return { ok: false, why: 'nothing', reason: RESUME_REFUSED.nothing, file: '', dest: '' };
   if (refuseBeforeStart(run)) return { ok: false, why: 'refused', reason: '', file: '', dest: '' };
   initDestinationResults(run);
-  if (await scanCard(run) || run.nothingToCopy || run.scanErrors.length) return { ok: false, why: 'unreadable', reason: RESUME_REFUSED.unreadable, file: '', dest: '' };
+  // Offload: an entry that is never taken (notTaken) says nothing against the rest of the card.
+  if (await scanCard(run) || run.nothingToCopy || run.scanErrors.some(e => !e.notTaken)) return { ok: false, why: 'unreadable', reason: RESUME_REFUSED.unreadable, file: '', dest: '' };
   const v = await resumeVerdict(run);
   return v.ok ? { ok: true } : { ok: false, why: v.why, reason: v.reason, file: v.file, dest: v.dest, absPath: v.absPath };
 }
 
-module.exports = { groupByDevice, emptyRunReason, performCopyMulti, probeResume, RESUME_REFUSED };
+module.exports = { groupByDevice, emptyRunReason, performCopyMulti, probeResume, sampleCard, RESUME_REFUSED };

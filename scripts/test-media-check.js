@@ -6,8 +6,8 @@
 // each file names is read again, by a reader that shares no code with it, and
 // the bytes are held against checksums, so they are the same on every machine.
 // Second part: src/main/media-check-child.js judges them, damaged in every way
-// step 1 promises to find (docs/plans/damage-check.md), and whole in every way
-// that must stay silent; then the same as a process of its own.
+// step 1 promises to find (empty, without its beginning, cut short, never
+// finished), and whole in every way that must stay silent; then the same as a process of its own.
 //
 //   node scripts/test-media-check.js
 //

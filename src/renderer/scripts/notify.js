@@ -22,13 +22,16 @@ function ntfyCard(rs, num, runSources, runDests){
   const canceled = rs.every(r=>r.canceled);
 
   const refused  = rs.every(r=>r.refused);
-  const empty    = rs.every(r=>(r.totalFiles||0)===0) && !refused && !canceled;
+  // Offload: with entries the engine refused, or a folder that could not be read, no file was
+  // taken either, but the card is not empty.
+  const T = rs.map(cardTrouble), left = T.some(t=>t.left.length);
+  const empty    = rs.every(r=>(r.totalFiles||0)===0) && !refused && !canceled && !left && !T.some(t=>t.scan||t.src);
   // Three marks instead of words, readable without reading:
   //   ✓ it is done   ⚠ there is a problem   ■ it did not happen
   // And the card is named in the line itself: "⚠ 1 error" on a lock screen,
   // with eight cards in the day, allows no decision at all.
   const dests = rs.map(driveNameOf);
-  const badDests = rs.filter(r => (r.errors||0) || (r.failedFiles&&r.failedFiles.length))
+  const badDests = rs.filter((r,i) => T[i].others>0)   // Offload: refused entries accuse no drive
                      .map(driveNameOf);
   const okDests  = rs.filter(r => !(r.errors||0) && !(r.failedFiles&&r.failedFiles.length))
                      .map(driveNameOf);
@@ -44,16 +47,19 @@ function ntfyCard(rs, num, runSources, runDests){
   } else if(unstable>0){
     result=trf(unstable>1?'⚠ {name}. Suspect card, do not erase · {n} files unstable':'⚠ {name}. Suspect card, do not erase · {n} file unstable', {name, n:unstable});
     tags='warning'; priority='high';
-  } else if(rs.some(r=>r.scanIncomplete)){
+  } else if(T.some(t=>t.scan)){
     result=trf('⚠ {name}. Part of the card could not be read, do not erase', {name});
     tags='warning'; priority='high';
-  } else if(rs.some(r=>(r.errorList||[]).some(e=>e.origin==='source'))){
+  } else if(T.some(t=>t.src)){
     result=trf('⚠ {name}. The card could not be read in full, do not erase', {name});
+    tags='warning'; priority='high';
+  } else if(left && T.every(t=>!t.others)){   // Offload: refused entries are all that went wrong
+    result=trf('⚠ {name}. Part of the card was not copied, do not erase', {name});
     tags='warning'; priority='high';
   } else if(errors||failed){
     // One file that failed on two drives is ONE file, and both drives are worth
     // naming: badDests[0] alone would silently drop the second.
-    const n=[...new Set(rs.flatMap(r=>r.failedFiles||[]))].length || errors;
+    const n=[...new Set(T.flatMap(t=>t.failed))].length || T.reduce((a,t)=>a+t.others,0);
     const bd=[...new Set(badDests)].filter(Boolean);
     const okd=[...new Set(okDests)].filter(Boolean);
     result=trf(n>1?'⚠ {name}. {n} files failed on {drives}':'⚠ {name}. {n} file failed on {drives}', {name, n, drives:bd.length?bd.join(', '):tr('a drive')})+

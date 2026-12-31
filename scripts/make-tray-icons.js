@@ -17,7 +17,7 @@ const OUT = path.join(__dirname, '..', 'build-resources');
 
 // ── The glyph, in points on a 16 x 16 grid ──────────────────────────────────
 // Card body: a portrait rectangle with the top right corner cut, as SD cards
-// are. Square corners, as everything in the panel: R only takes the point off.
+// are. Square corners: R only takes the point off.
 const BODY = [[3, 1], [10, 1], [13, 4], [13, 15], [3, 15]];
 const R = 0.3;        // corner radius
 const STROKE = 1.35;  // outline weight

@@ -232,7 +232,7 @@ const sent = (log) => log.engine.flatMap(p => p.sources).map(s => s.counter + ':
   console.log('\nthe end-of-ingest window offers Resume when it can settle everything');
   {
     const sum = extractFn(REND, 'showSummary');
-    const block = sum.slice(sum.indexOf('// A stopped ingest the engine says can be resumed'), sum.indexOf('setupEjectButtons(R, G, { ok });'));
+    const block = sum.slice(sum.indexOf('// A stopped ingest the engine says can be resumed'), sum.indexOf('if(!missingSidecars.length && !retryOf) setupEjectButtons(R, G, { ok });'));
     const shown = {};
     const mk = (S, canceled, R) => { const c = vm.createContext({ S, canceled, R, Set, Array, document: { getElementById: (id) => (shown[id] = shown[id] || { style: {} }) } }); vm.runInContext(block, c); return S._resumeFrom; };
     const run = { base: 7, counters: [7, 8, 9], sources: [{ path: '/A' }, { path: '/B' }, { path: '/C' }] };

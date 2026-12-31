@@ -1,17 +1,19 @@
 /* Offload, a fork of ingesto (Copyright (C) 2026 Just Edit). Fork code Copyright (C) 2026 Park Creatives. GPL-3.0-or-later, see LICENSE. */
-/* The one file with the colors, fonts, type sizes and spacing of both windows, loaded
-   before the sheet of each: popover/popover.css (the panel) and styles.css (the full
-   window). The colors are the Park Creatives design system's (bp 2026-12-29), the fonts
-   ingesto's own. The pages know only light and dark; which of the two is main's
+/* The one file with the colors, fonts, type sizes, spacing and corners of both windows,
+   loaded before the sheet of each: popover/popover.css (the panel) and styles.css (the
+   full window). The colors are the Park Creatives design system's (bp 2026-12-29), the
+   font is Atkinson Hyperlegible Next (bp 2026-12-31). The pages know only light and dark; which of the two is main's
    business (src/main/appearance.js).
      light   off-white ground, sand bands, park-blue type
      dark    the app's near black, charcoal bands, white type
      --act   what to press: park-blue, in the dark studio-sky
      --pick  what is chosen: studio-sky, in the dark park-blue
-     --ok    verified. --warn: needs attention. --bad: failed or stopped.
-             Green is the one color the brand does not have.
-   Each of these three is a fill (--night type on it), a type color (-t) and a soft
-   ground (-s). Text has 4.5:1 on every ground it is used on (test-panel-setup.js). */
+     --ok    verified. Green is the one color the brand does not have.
+     --warn  needs attention: dates left on the card, copies not verified, damaged files.
+     --bad   failed or stopped: do not format the card.
+   Green, yellow and signal are for results and warnings only. Each of the three is a
+   fill (--night type on it), a type color (-t, not on --pick in light: under 4.5:1) and
+   a soft ground (-s). Text has 4.5:1 on every ground it is used on (test-panel-setup.js). */
 :root{
 color-scheme:light dark;
 --bg:#FBFAF7;                        /* paper: the ground. appearance.js has it too, for the windows */
@@ -34,17 +36,24 @@ color-scheme:light dark;
 --m-size:var(--text);   --m-size-f:var(--hover);
 --m-secure:var(--text); --m-secure-f:var(--pick);
 --m-pro:var(--on-act);  --m-pro-f:var(--act);
-/* type. Poppins has one weight here, 700. */
---font:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',system-ui,sans-serif;
+/* type: one family, extra bold in titles. Paths stay in the system's mono. */
+--font-sys:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
+--font:'Atkinson Next',var(--font-sys);
 --mono:ui-monospace,'SF Mono','JetBrains Mono',Menlo,monospace;
---font-display:'Poppins',-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',system-ui,sans-serif;
+--font-display:'Atkinson Title',var(--font-sys);
 --font-logo:var(--font-display);
 /* one spacing scale and one type scale, used everywhere */
 --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px;
 --edge:24px;                         /* from the window's edge to anything in it, on every side and in every band */
+--inset:8px;                         /* from the window's edge to an area of the panel; 16 inside it make the edge */
+/* corners. A bar takes --r-mark: more than half its height, so its ends are round. */
+--r-area:12px;                       /* bands, cards, tiles, dialogs, chosen rows */
+--r-ctl:8px;                         /* what is pressed or typed in, and what floats */
+--r-mark:6px;                        /* badges, notices, buttons of 24 px */
+--r-small:4px;                       /* boxes to tick, the smallest tags */
 --t-xs:11px; --t-sm:12px; --t-md:13px; --t-cap:15px; --t-lg:20px; --t-xl:28px; --t-roll:40px;
 --ctl:32px;
-/* state glyphs, square cornered, tinted by the text around them */
+/* state glyphs, tinted by the text around them */
 --g-check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 8.5l4 4 8-9' fill='none' stroke='%23000' stroke-width='3'/%3E%3C/svg%3E");
 --g-cross:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 2.5l11 11M13.5 2.5l-11 11' fill='none' stroke='%23000' stroke-width='3'/%3E%3C/svg%3E");
 --g-stop:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 2h12v12H2z'/%3E%3C/svg%3E");
@@ -64,7 +73,7 @@ color-scheme:light dark;
 --blue:var(--act);       --blue-d:var(--hover);
 --pro:var(--act);        --pro-d:var(--pick);
 --grey:var(--text2);     --grey-d:var(--hover);    --grey-g:var(--text2);
---r:0; --r-sm:0; --r-lg:0; --rs:0;
+--r:0; --r-sm:0; --r-lg:0; --rs:0;   /* its corners: window.css sets them all */
 }
 @media (prefers-color-scheme:dark){:root{
 --bg:#0E0F13; --band:#1E2329; --field:#1E2329; --hover:#183252; --pick:#1F3F66; --line:#3C5A80;
@@ -73,10 +82,12 @@ color-scheme:light dark;
 --ok-t:#8FD6A8; --ok-s:#1C3A2A; --warn-t:#E3B23C; --warn-s:#3D3214; --bad-t:#FF9A8A; --bad-s:#47201A;
 --third:#E4D9C6; --veil:rgba(14,15,19,.78);
 }}
-@font-face{font-family:'Poppins';src:url('fonts/Poppins-Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap;}
+/* One file, two faces: a title asks for 700 and gets the font's 800. 103%: beside SF Mono it looks small at the same size. */
+@font-face{font-family:'Atkinson Title';src:url('fonts/AtkinsonHyperlegibleNext.ttf') format('truetype');font-weight:800;font-style:normal;font-display:block;size-adjust:103%;}
+@font-face{font-family:'Atkinson Next';src:url('fonts/AtkinsonHyperlegibleNext.ttf') format('truetype');font-weight:200 800;font-style:normal;font-display:block;size-adjust:103%;}
 
 /* the segmented control, in both windows */
-.seg{display:inline-flex;height:var(--ctl);border:1px solid var(--text);background:var(--field);}
+.seg{display:inline-flex;height:var(--ctl);border:1px solid var(--text);border-radius:var(--r-ctl);overflow:hidden;background:var(--field);}
 .seg-btn{border:none;border-radius:0;background:transparent;padding:0 var(--s3);color:var(--text);font-family:inherit;font-size:var(--t-md);cursor:pointer;}
 .seg-btn:hover{background:var(--hover);}
 .seg-btn[aria-checked="true"]{background:var(--pick);color:var(--text);font-weight:700;}

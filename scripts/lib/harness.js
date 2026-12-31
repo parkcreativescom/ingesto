@@ -57,6 +57,13 @@ function card(dir, files) {
   }
   return dir;
 }
+// Offload: what a result says of its failed files (main.js markCards), for a retry of files that
+// did not fail: size, date and sample as they are on the card now.
+async function sameCard(dir, rels) {
+  const { fileSample } = require('../../src/main/card-days');
+  const seen = rels.map(rel => { const s = fs.statSync(path.join(dir, rel)); return { rel, size: s.size, mtimeMs: s.mtimeMs }; });
+  return { seen, proven: await Promise.all(seen.map(async f => ({ ...f, sample: await fileSample(path.join(dir, f.rel)) }))) };
+}
 // A card the way a camera leaves it: nested folders, big and small files, an
 // empty folder, the litter macOS adds, a file with an accent in its name.
 const CARD_CLASSIC = {
@@ -85,7 +92,7 @@ function loadMain(opts = {}) {
   // Offload: stand-ins for what the menu bar front end uses (tray, windows,
   // Dock, notifications), each keeping a record of what was done with it, so a
   // test can run the ready path (opts.ready) and look at the result.
-  const made = { blocks: [], windows: [], trays: [], dock: [], notifications: [], appEvents: {}, menus: [] };
+  const made = { blocks: [], windows: [], trays: [], dock: [], notifications: [], notes: [], noteSays: 'show', focus: 0, appEvents: {}, menus: [] };
   class FakeWindow {
     constructor(o) {
       this.opts = o || {}; this.visible = false; this.destroyed = false; this.events = {}; this.bounds = { x: 0, y: 0, width: (o && o.width) || 0, height: (o && o.height) || 0 };
@@ -99,7 +106,7 @@ function loadMain(opts = {}) {
     once(ev, fn) { return this.on(ev, fn); }
     emit(ev, ...a) { for (const fn of (this.events[ev] || [])) fn(...a); }
     loadFile(f) { this.file = f; return Promise.resolve(); }
-    show() { this.visible = true; } hide() { this.visible = false; } focus() {}
+    show() { this.visible = true; } showInactive() { this.visible = true; this.inactive = (this.inactive || 0) + 1; } hide() { this.visible = false; } focus() { this.focused = (this.focused || 0) + 1; }
     isVisible() { return this.visible; } isDestroyed() { return this.destroyed; } isMinimized() { return false; }
     restore() {} minimize() {} maximize() {} unmaximize() {} isMaximized() { return false; }
     close() { this.destroyed = true; this.emit('closed'); }
@@ -110,12 +117,16 @@ function loadMain(opts = {}) {
   class FakeTray {
     constructor(img) { this.image = img; this.title = ''; this.titles = []; this.events = {}; made.trays.push(this); }
     on(ev, fn) { (this.events[ev] = this.events[ev] || []).push(fn); }
-    setToolTip() {} setImage(img) { this.image = img; } setTitle(t) { this.title = t; this.titles.push(t); }
+    setToolTip(t) { this.toolTip = t; } setImage(img) { this.image = img; } setTitle(t) { this.title = t; this.titles.push(t); }
     getBounds() { return { x: 1200, y: 0, width: 24, height: 24 }; } popUpContextMenu(m) { made.menus.push(m); }
   }
+  // made.noteSays: the event macOS answers with, 'show', 'failed' or '' for none.
   class FakeNotification {
-    constructor(o) { this.o = o; } show() { made.notifications.push(this.o); }
-    on() {} static isSupported() { return true; }
+    constructor(o) { this.o = o; this.events = {}; made.notes.push(this); }
+    show() { made.notifications.push(this.o); if (made.noteSays) setImmediate((ev) => this.emit(ev), made.noteSays); }
+    on(ev, fn) { (this.events[ev] = this.events[ev] || []).push(fn); return this; }
+    emit(ev, ...a) { for (const fn of (this.events[ev] || [])) fn({}, ...a); }
+    static isSupported() { return true; }
   }
   const electron = {
     app: { whenReady: () => (opts.ready ? Promise.resolve() : new Promise(() => {})),
@@ -124,7 +135,7 @@ function loadMain(opts = {}) {
            getVersion: () => opts.version || 'test', getPath: () => userData, getName: () => 'ingesto',
            isPackaged: false, setAboutPanelOptions: () => {},
            dock: { hide: () => made.dock.push('hide'), show: () => { made.dock.push('show'); return Promise.resolve(); } },
-           focus: () => {}, getLoginItemSettings: () => ({ openAtLogin: false }), setLoginItemSettings: () => {} },
+           focus: () => { made.focus++; }, getLoginItemSettings: () => ({ openAtLogin: false }), setLoginItemSettings: () => {} },
     BrowserWindow: FakeWindow,
     Tray: FakeTray,
     Notification: FakeNotification,
@@ -178,4 +189,4 @@ function snapshotTree(dir, normalise) {
   return out;
 }
 
-module.exports = { ROOT, TMP, fresh, cleanup, bytes, card, CARD_CLASSIC, FIXED_MTIME, loadMain, snapshotTree, sha };
+module.exports = { ROOT, TMP, fresh, cleanup, bytes, card, sameCard, CARD_CLASSIC, FIXED_MTIME, loadMain, snapshotTree, sha };

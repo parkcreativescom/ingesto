@@ -19,8 +19,8 @@
 //       model  the camera as a RAW photo or a JPG names it (tag 0x0110), else ''
 //   judge(file)  the same answer without the id, for tests; it never throws
 //
-// The rules stand in docs/plans/damage-check.md, section 3. When none of them
-// fits, the answer is 'noend' or 'start', never 'damaged'.
+// The rules are look() below and the tests of each format in media-formats/. When
+// none of them fits, the answer is 'noend' or 'start', never 'damaged'.
 'use strict';
 
 const fs = require('fs');

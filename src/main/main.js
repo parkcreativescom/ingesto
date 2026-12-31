@@ -27,13 +27,14 @@ const { makeCounterMatcher } = require('../shared/folder-names');
 const { isHdeSource } = require('../shared/sources');
 const { MODE, modeVerifiesContents } = require('../shared/modes');
 // The engine and its tools, one file per job (see ETAT_PROJET, « Architecture en bref »).
-const { performCopyMulti, probeResume } = require('./engine');
+const { performCopyMulti, probeResume, sampleCard } = require('./engine');
 const { findStopped } = require('./resume');
 const { ctl, pauseEnd } = require('./run-control');
 const { checkOnePath, getMountedVolumes, volumeIdentity } = require('./volumes');
 const { FAILED_SUFFIX, resetFsyncBusyState } = require('./copy-io');
 const { hashPro, newProHasher } = require('./hashing');
-const { isIngestoResidue, isIngestoSidecar, isIngestoTemp, makeManifestHas, readChecksumListFile, readMHLFile, scanDirFiles, writeAscMhl, writeChecksumList, writeFileAtomic, writeMHL } = require('./manifests');
+const { driveName } = require('./main-drive');   // Offload
+const { inHistory, cameWithCard, historyIsOurs, isHistoryIndex, isIngestoResidue, isIngestoSidecar, isIngestoTemp, makeManifestHas, readChecksumListFile, readMHLFile, scanDirFiles, writeAscMhl, writeChecksumList, writeFileAtomic, writeMHL } = require('./manifests');
 const { isVirtualMountType, isVirtualSource, mountOfPath, readMountTable } = require('./mounts');
 const { lockSource, pathContains, safeRename, safeRmTree, safeUnlink, unlockSource } = require('./source-lock');
 const { execFileP, nfc, tryExecFile } = require('./util');
@@ -118,7 +119,9 @@ async function verifyFolder(event, destPath, run) {
   // rewriting those sidecars on the destination, so hashing them yields a
   // false "corrupted ._*.m4v". They're metadata, never footage: ignore them on
   // read too.
-  manifest.entries = manifest.entries.filter(e => !path.basename(e.rel).startsWith('._'));
+  // Offload: and the index of the ASC MHL history, which grows with every generation. A list
+  // from an earlier version, or one the card brought, can still name it.
+  manifest.entries = manifest.entries.filter(e => !path.basename(e.rel).startsWith('._') && !isHistoryIndex(e.rel));
   const hasher = await newProHasher(manifest.algo);
   const total = manifest.entries.length;
   const matched=[], corrupted=[], missing=[];
@@ -557,6 +560,45 @@ ipcMain.handle('resolve-path', async (_, p) => {
 function refuseIfCopying() {
   if (ctl.activeCopyCount > 0) throw new Error('another ingest is already running');
 }
+// Offload: the lists an ingest could not write, by roll folder: one array for all the folders
+// of a card, [{ on: roll folder, what }]. A retry never makes a list that is not there, so its
+// result says again what is missing; otherwise it would end green. A drive on which no file
+// came through got no list either: nothing was tried, so sidecarFailed is empty there.
+const listsMissing = new Map();
+function listsWanted(o) {
+  if (!o || o.writeChecksum === false || !modeVerifiesContents(o.mode)) return [];
+  const pro = o.mode === MODE.PRO, algo = o.proAlgo || 'xxh128';
+  return [o.cksumList !== false && 'checksum list', pro && o.cksumMhl === true && (algo === 'xxh64' || algo === 'md5') && 'MHL manifest', o.ascMhl === true && 'ASC MHL manifest'].filter(Boolean);
+}
+function keepMissing(results, options) {
+  const ran = results.filter(r => r && r.destPath && !r.refused);
+  const none = (r) => !r.canceled && r.totalFiles > 0 && !(r._cksumEntries || []).length;
+  const lost = ran.flatMap(r => { const no = none(r) ? listsWanted(options) : r.sidecarFailed || [], some = listsWanted(options).some(what => !no.includes(what)); return no.map(what => ({ on: r.destPath, what, some })); });
+  for (const r of ran) { listsMissing.delete(r.destPath); if (lost.length) listsMissing.set(r.destPath, lost); }
+  while (listsMissing.size > 200) listsMissing.delete(listsMissing.keys().next().value);
+}
+// Offload: a missing list for the window. some: that drive has another list of the roll.
+// verify: Verify takes the folder all the same (verifyFolder).
+const lackOf = (m) => ({ what: m.what, on: m.on, some: m.some, verify: !!(readChecksumListFile(m.on) || readMHLFile(m.on)) });
+// Offload: how a retry knows the card again (engine.js, sampleCard and notSameCard). It goes to
+// the window with the failed files and comes back with them: size and date of each as the scan
+// saw them, and the samples of the card. results: of one card, a first run.
+// leftThere: roll folder -> the files that are not proven and lie there under their real name,
+// left by that run or by a re-copy that was stopped. A re-copy replaces those and no others.
+const leftThere = new Map();
+async function markCards(results) {
+  const ran = results.filter(r => r && r._scan), run = ran.length && ran[0]._scan, failed = new Set(ran.flatMap(r => r.failedFiles));
+  for (const r of ran) {
+    const left = new Set(r._left || []); delete r._scan; delete r._left;
+    leftThere.delete(r.destPath); if (r.failedFiles.length) leftThere.set(r.destPath, new Set(r.failedFiles.filter(f => left.has(f) || (r.destPath && fs.existsSync(path.join(r.destPath, r.failedMap[f] || f))))));   // or a list of ours has its name: the card's own ascmhl_chain.xml
+  }
+  while (leftThere.size > 200) leftThere.delete(leftThere.keys().next().value);
+  if (!failed.size) return;
+  await sampleCard(run, run.allFiles.filter(f => failed.has(f.rel)));
+  const facts = (f) => ({ rel: f.rel, size: f.announced === undefined ? f.size : f.announced, mtimeMs: f.mtimeMs });
+  const proven = run.allFiles.filter(f => run.samples.has(f.rel)).map(f => ({ ...facts(f), sample: run.samples.get(f.rel) }));
+  for (const r of ran) if (r.failedFiles.length) { const own = new Set(r.failedFiles); r.sameCard = { seen: run.allFiles.filter(f => own.has(f.rel)).map(facts), proven, virtual: run.hdeSource === true }; }
+}
 ipcMain.handle('start-copy', async (event, { sources, destinations, options }) => {
   refuseIfCopying();
   ctl.cancelCopy = false;
@@ -584,8 +626,10 @@ ipcMain.handle('start-copy', async (event, { sources, destinations, options }) =
     const sourceResults = await performCopyMulti(source, destinations, options,
       prog => offload.relay(event, 'copy-progress', prog)   // Offload: to the window that started the run
     );
+    keepMissing(sourceResults, options);   // Offload
     // Offload: the damage check ends before anything is said about this roll. Never throws.
     await offload.checkDamage(event, source, destinations, sourceResults, options);
+    await markCards(sourceResults);   // Offload
     allResults.push(...sourceResults);
 
     // ── Write sentinel on the source card after successful ingest ────────
@@ -621,6 +665,7 @@ ipcMain.handle('start-copy', async (event, { sources, destinations, options }) =
           const sent = await appendIngest(source.path, allDests, common, app.getVersion(),
             { mode: options.mode, verified: modeVerifiesContents(options.mode) });
           if (!sent || sent.ok !== true) throw new Error(sent && sent.reason ? String(sent.reason) : 'unknown reason');
+          for (const r of sourceResults) if (r.failedFiles.length) r.tracked = true;   // Offload: the window of a re-copy may name COPY NEW
         } catch (e) {
           // A sentinel write failure must never break the ingest result, but it
           // must not disappear either: without this log, the next ingest's
@@ -639,8 +684,9 @@ ipcMain.handle('start-copy', async (event, { sources, destinations, options }) =
   // Strip internal _copiedForSentinel from results before sending to renderer,
   // but expose the verified file list publicly as fileList for the ingest report.
   const cleaned = allResults.map(r => {
-    const { _copiedForSentinel, _cksumEntries, ...rest } = r || {};
+    const { _copiedForSentinel, _cksumEntries, _left, ...rest } = r || {};
     rest.fileList = (_copiedForSentinel || []).map(f => ({ path: f.d || f.p, size: f.s, mtime: f.m }));
+    if ((rest.sidecarFailed || []).length) rest.missingLists = (listsMissing.get(rest.destPath) || []).filter(m => m.on === rest.destPath).map(lackOf);   // Offload
     return rest;
   });
   offload.relay(event, 'copy-complete', cleaned);   // Offload: to the window that started the run
@@ -651,7 +697,7 @@ ipcMain.handle('cancel-copy', async () => { ctl.cancelCopy = true; ctl.pauseCopy
 ipcMain.handle('pause-copy',  async () => { ctl.pauseCopy = true;  return true; });
 ipcMain.handle('resume-copy', async () => { ctl.pauseCopy = false; pauseEnd(); return true; });
 // ─── Re-copy only the files that failed verification, into the SAME folder ───
-ipcMain.handle('recopy-failed', async (event, { sourcePath, sourceName, destPath, mode, proAlgo, proDoubleRead, files, destRelMap, destIndex, destName, quarantined }) => {
+ipcMain.handle('recopy-failed', async (event, { sourcePath, sourceName, destPath, mode, proAlgo, proDoubleRead, files, destRelMap, destIndex, destName, quarantined, sameCard }) => {
   refuseIfCopying();
   ctl.cancelCopy = false;
   ctl.pauseCopy = false;
@@ -665,25 +711,40 @@ ipcMain.handle('recopy-failed', async (event, { sourcePath, sourceName, destPath
     // Without it, a retry after a "Reorganize" run would rewrite the file under
     // its source tree (destPath/100CANON/CLIP.MOV), report success, and leave
     // the corrupted VIDEO/CLIP.MOV untouched in the delivered folder.
-    { mode, proAlgo, proDoubleRead, fixedDestPath: destPath, onlyRel: files,
+    { mode, proAlgo, proDoubleRead, fixedDestPath: destPath, onlyRel: files, sameCard, leftThere: leftThere.get(destPath),
       destRelOverride: (destRelMap && typeof destRelMap === 'object') ? destRelMap : null },
     prog => sendUI('copy-progress', { ...prog, destIndex: destIndex||0, destName: destName||'' })
   );
-  const { _copiedForSentinel, _cksumEntries, ...rest } = results[0] || {};   // not re-writing the sentinel on a retry
+  const { _copiedForSentinel, _cksumEntries, _scan, _left, ...rest } = results[0] || {};   // not re-writing the sentinel on a retry
+  // Offload: what is proven now is no longer replaced.
+  { const left = new Set([...(leftThere.get(destPath) || []), ...(_left || [])]); for (const f of _copiedForSentinel || []) left.delete(f.p); leftThere.set(destPath, left); }
+  rest.sameCard = sameCard;   // Offload: the first run's, for the next retry too
   rest.fileList = (_copiedForSentinel || []).map(f => ({ path: f.p, size: f.s, mtime: f.m }));
 
   // Refresh the checksum sidecar with the entries that just verified, so a
   // later "Verify folder" covers the recopied files instead of listing them as
   // never-checksummed extras. Only when a matching-algo list already exists —
   // we never create a partial sidecar out of a retry.
+  // Offload: what the ingest could not write, and what cannot be written now: that list still
+  // describes the state before this retry.
+  // One that could not be renewed keeps the entries it lacks: the next retry on this drive
+  // writes them with its own, and only then is the list no longer missing. One the ingest
+  // never wrote has none, and stays missing.
+  const lost = listsMissing.get(destPath) || [], owed = (what) => lost.find(m => m.on === destPath && m.what === what);
+  const due = (what) => ((owed(what) || {}).entries || []).concat(_cksumEntries);
+  const lose = (what) => { const m = owed(what); if (!m) lost.push({ on: destPath, what, some: true, entries: due(what) }); else if (m.entries) m.entries = due(what); };
+  const renewed = (what) => { const m = owed(what); if (m && m.entries) lost.splice(lost.indexOf(m), 1); };
   try {
     if (modeVerifiesContents(mode) && Array.isArray(_cksumEntries) && _cksumEntries.length) {
       const existing = readChecksumListFile(destPath);
       const algo = mode === MODE.PRO ? (proAlgo || 'xxh128') : 'xxh64';
-      if (existing && existing.algo === algo) {
+      // Offload: written under the name it was read from, and never when it is the card's own.
+      const came = existing && existing.algo === algo ? await cameWithCard(sourcePath, destPath, existing.file) : true;
+      if (came === null) lose('checksum list');   // nobody knows whose it is: left as it is, and said
+      if (came === false) {
         const byRel = new Map(existing.entries.map(e => [e.rel, e.hash]));
-        for (const e of _cksumEntries) byRel.set(nfc(String(e.rel).replace(/\\/g,'/')), e.hash);
-        writeChecksumList(destPath, algo, [...byRel].map(([rel, hash]) => ({ rel, hash })));
+        for (const e of due('checksum list')) byRel.set(nfc(String(e.rel).replace(/\\/g,'/')), e.hash);   // Offload
+        if (!writeChecksumList(destPath, algo, [...byRel].map(([rel, hash]) => ({ rel, hash })), existing.stem)) lose('checksum list'); else renewed('checksum list');   // Offload
       }
       // The MHL manifest needs the same treatment. Without it a retried file is
       // added to the checksum list but never to the .mhl, so Silverstack,
@@ -695,22 +756,39 @@ ipcMain.handle('recopy-failed', async (event, { sourcePath, sourceName, destPath
       // blocks carrying md5 or xxhash64be, so rewriting a manifest that also
       // holds other hash types (or blocks we don't parse) would DELETE them.
       // Refuse to touch a manifest we cannot reproduce faithfully.
-      if (mhl && mhl.complete && mhl.algo === algo && (algo === 'xxh64' || algo === 'md5')) {
+      const mhlCame = mhl && mhl.complete && mhl.algo === algo && (algo === 'xxh64' || algo === 'md5')
+        ? await cameWithCard(sourcePath, destPath, mhl.file) : true;   // Offload
+      if (mhlCame === null) lose('MHL manifest');
+      if (mhlCame === false) {
         const byRel = new Map(mhl.entries.map(e => [e.rel, e]));
-        for (const e of _cksumEntries) {
+        for (const e of due('MHL manifest')) {   // Offload
           byRel.set(nfc(String(e.rel).replace(/\\/g,'/')),
                     { rel: e.rel, hash: e.hash, size: e.size, mtimeMs: e.mtimeMs });
         }
-        writeMHL(destPath, algo, [...byRel.values()], { startMs: Date.now() });
+        if (!writeMHL(destPath, algo, [...byRel.values()], { startMs: Date.now(), stem: mhl.stem })) lose('MHL manifest'); else renewed('MHL manifest');   // Offload
       }
       // ASC MHL: a retry is a new GENERATION, which is exactly what the format's
       // chain is for. Without this the history keeps describing the state before
       // the retry, and omits precisely the files that had been at risk.
-      if (fs.existsSync(path.join(destPath, 'ascmhl'))) {
-        await writeAscMhl(destPath, algo, _cksumEntries, { startMs: Date.now() });
+      // Offload: not for a history that is only the card's, and not when the ingest could not
+      // write its own: a first generation with the retried files alone would pass for the roll's.
+      const asc = fs.existsSync(path.join(destPath, 'ascmhl')) && !(owed('ASC MHL manifest') && !owed('ASC MHL manifest').entries) && await historyIsOurs(sourcePath, destPath);
+      if (asc === null) lose('ASC MHL manifest');
+      if (asc) {
+        const add = [...new Map(due('ASC MHL manifest').map(e => [e.rel, e])).values()];   // Offload: a file once
+        const wrote = await writeAscMhl(destPath, algo, add, { startMs: Date.now() });
+        if (wrote) renewed('ASC MHL manifest'); else if (add.some(e => !inHistory(e.rel))) lose('ASC MHL manifest');   // Offload
       }
     }
   } catch (_) { /* sidecar refresh is best-effort; the copy result stands */ }
+  // Offload: the window takes sidecarFailed for "no manifest written": yellow, and no EJECT. A
+  // list missing on another drive of the same card counts, because only this result is shown.
+  if (lost.length) {
+    listsMissing.set(destPath, lost);
+    rest.sidecarFailed = [...new Set((rest.sidecarFailed || []).concat(lost.map(m => (m.on === destPath ? m.what : m.what + ' of the copy on ' + driveName(m.on)))))];
+    rest.missingLists = lost.map(lackOf);   // the same with the roll folder, so that the window can name the drive
+    rest.errorList = (rest.errorList || []).concat(lost.filter(m => m.on === destPath).map(m => ({ file: '(' + m.what + ')', error: 'could not be written to destination', phase: 'sidecar' })));
+  }
   // Drop the quarantined bad copies that this retry replaced with a good one.
   // Driven by _copiedForSentinel, not _cksumEntries: the latter is only filled
   // in SECURE/PRO, so a VERIFIED retry would leave the .ingesto-failed file
@@ -1238,10 +1316,11 @@ ipcMain.handle('history-export', async (_, files) => {
 });
 // What a card holds, shown as soon as it is loaded: its files, their total
 // size, and its clips (null when the format is not one countClips knows).
+// Offload: unread, the folders and files of it that could not be read.
 ipcMain.handle('card-facts', async (_, p) => {
   try {
-    const files = listAllFiles(p);
-    return { files: files.length, bytes: files.reduce((a, f) => a + (f.s || 0), 0), clips: countClips(files.map(f => f.p)) };
+    const unread = { folders: 0, files: 0 }, files = listAllFiles(p, undefined, unread);
+    return { unread, files: files.length, bytes: files.reduce((a, f) => a + (f.s || 0), 0), clips: countClips(files.map(f => f.p)) };
   } catch (_) { return null; }
 });
 // ─── PRO: force a genuinely physical source re-read ─────────────────────────

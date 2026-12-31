@@ -44,10 +44,28 @@ function clipsWord(facts, media) {
   if (media === 'sound' && !facts.clips) return '';
   return facts.clips + (facts.clips === 1 ? ' clip' : ' clips');
 }
+// What to say of a card that could not be read, or not all of it; '' when nothing is wrong.
+// days, facts: main's answers about the card (card-days, card-facts), days null when that
+// one failed. Both count what they could not read, each in a walk of its own: the higher
+// number is said.
+function unreadText(days, facts) {
+  const num = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const missed = (what) => Math.max(...[days, facts].map(a => num(a && a.unread && a.unread[what])));
+  const NONE = 'This card could not be read. Do not format it.';
+  if (!days) return NONE;
+  const folders = missed('folders'), files = missed('files');
+  if (!folders && !files) return '';
+  if (!num(days.total && days.total.files)) return NONE;
+  const parts = [folders ? folders + (folders === 1 ? ' folder' : ' folders') : '', files ? filesWord(files) : ''].filter(Boolean);
+  return parts.join(' and ') + ' could not be read. Do not format this card.';
+}
 // Where the roll number came from, under it.
 function rollSourceText(su) {
   if (su.rollSource === 'A') return 'From the card name ' + su.reel + ' (A)';
-  return su.media === 'sound' ? 'Next sound roll in the project (M)' : 'Next roll for this camera in the project (M)';
+  if (su.media === 'sound') return 'Next sound roll in the project (M)';
+  if (su.letterSource === 'roll') return 'Same card as ' + su.sameAs + ': next roll for this camera (M)';
+  if (su.letterSource === 'free' && su.card && !cameraLabel(su.card.camera)) return 'Camera not recognized: next free letter (M)';
+  return 'Next roll for this camera in the project (M)';
 }
 // The Shooting Days two dates share, said once: "Day01, Day02 and Day03 are
 // already used for other dates." / "Day03 is already used for another date."
@@ -67,7 +85,16 @@ const RETRY_NOTE = 'To try again, set up the card once more: dates already offlo
 // '' when the result offers no Resume. Both done screens use it.
 function resumeNote(dn, cardMounted) {
   if (!holdsResume(dn)) return '';
-  return cardMounted ? RESUME_NOTE : BACK_NOTE;
+  const note = cardMounted ? RESUME_NOTE : BACK_NOTE;
+  // A roll that failed is behind the one Resume goes on with: it is not copied again. One
+  // whose refused entries are all that failed has nothing another try would bring.
+  const out = (dn.run && dn.run.outcome) || {}, from = dn.resume.from;
+  // The same goes for one that was not started because the engine refused it.
+  const rows = dn.multi ? dn.summary.rows : [], list = (xs) => (xs.length > 1 ? xs.slice(0, -1).join(', ') + ' and ' : '') + xs[xs.length - 1];
+  const lost = rows.filter((r, i) => i < from && (r.kind === 'refused' || (r.kind === 'failed' && !onlyRefused([out[i]], null))));
+  if (!lost.length) return note;
+  return (!cardMounted ? BACK_NOTE + ' ' : lost.some(r => r.kind === 'refused') ? 'Resume copies ' + list(rows.slice(from).map(r => r.roll)) + '. ' : 'Resume copies the rolls that were not started or not finished. ')
+    + list(lost.map(r => r.roll)) + (lost.length > 1 ? ' have' : ' has') + ' to be offloaded again.';
 }
 function rollName(su) {
   const L = su.media === 'sound' ? 'S' : su.letter;
@@ -101,8 +128,9 @@ function startedWith(payload, prefs) {
 // only what the lead says about the copies changes.
 function withMainVerdict(summary, fin) {
   if (summary && summary.kind === 'damaged' && fin && fin.verified === false) return Object.assign({}, summary, { lead: summary.leadMade });
-  if (!summary || summary.kind !== 'verified' || !fin || fin.verified !== false) return summary;
-  return Object.assign({}, summary, { kind: 'copied', title: 'Copied, not verified', lead: 'The copies were not read back. Verify them before formatting the card.' });
+  if (!summary || (summary.kind !== 'verified' && summary.kind !== 'nolist') || !fin || fin.verified !== false) return summary;
+  // A list that is missing was in the lead, which goes: it is a line then.
+  return Object.assign({}, summary, summary.missing ? { lines: [summary.missing].concat(summary.lines) } : null, { kind: 'copied', title: 'Copied, not verified', lead: 'The copies were not read back. Verify them before formatting the card.' });
 }
 // Main's answer to a finish step, put into what the done screen holds already
 // (null: nothing yet). A card ejected with the button stays ejected, whatever an
@@ -112,8 +140,8 @@ function mergeFinish(before, fin) {
   if ((before && before.ejected) || out.ejected) { out.ejected = true; out.ejectError = null; }
   return out;
 }
-// "Also write MD5" in Settings: on unless it was switched off. "Look for damaged files" too.
-function md5On(prefs) { return !prefs || prefs.alsoMd5 !== false; }
+// "Also write MD5" in Settings: off unless it was switched on. "Look for damaged files": on unless it was switched off.
+function md5On(prefs) { return !!prefs && prefs.writeMd5 === true; }
 function damageCheckOn(prefs) { return !prefs || prefs.damageCheck !== false; }
 function levelLabel(prefs) { return (VERIFY_LEVELS.find(l => l.key === levelOf(prefs)) || VERIFY_LEVELS[0]).label; }
 
@@ -162,7 +190,7 @@ function shootingDate(su, today) {
 function workOut(su) {
   const S = SH();
   if (!su.hand) su.hand = emptyHand();
-  const h = su.hand, state = su.state || {}, cam = su.card && su.card.camera, label = cameraLabel(cam);
+  const h = su.hand, state = su.state || {}, cam = su.card && su.card.camera;
   su.media = h.media || (cam && cam.audio ? 'sound' : 'camera');
   // Every date ticked, except a date whose media files are all in the project
   // already (a card not formatted since an earlier day).
@@ -172,19 +200,24 @@ function workOut(su) {
   su.fileUnder = date.day; su.datePicked = date.picked;
   const own = handDay(su, su.fileUnder);
   su.dayNo = own || (su.fileUnder ? S.nextDayNumber(projectDays(su), su.fileUnder).n : 1); su.dayTouched = own > 0;
-  // The letter: by hand, from the card's name (A003), the one the project remembers
-  // for this camera, or the first free one.
+  // The letter: by hand, from the card's name (A003), of the roll that has this card's files
+  // (the first of main's list), the one the project remembers for this camera, or the first
+  // free one. The roll before the memory: that is one letter per model, and there can be two bodies.
   const reel = S.rollFromVolumeName(su.card && (su.card.label || su.card.name));
-  su.reel = reel ? reel.reel : '';
+  const same = ((su.check && su.check.cameraRolls) || [])[0];
+  su.reel = reel ? reel.reel : ''; su.sameAs = same ? same.letter + pad3(same.n) : '';
   if (h.letter) { su.letter = h.letter; su.letterSource = 'manual'; }
   else if (reel) { su.letter = reel.letter; su.letterSource = 'reel'; }
-  else if (label && state.cameras && state.cameras[label]) { su.letter = state.cameras[label]; su.letterSource = 'memory'; }
+  else if (same) { su.letter = same.letter; su.letterSource = 'roll'; }
+  else if (rememberedLetter(su)) { su.letter = rememberedLetter(su); su.letterSource = 'memory'; }
   else { su.letter = S.firstFreeLetter(state.byLetter, state.cameras); su.letterSource = 'free'; }
   const L = rollLetter(su), named = !!reel && su.media === 'camera' && reel.letter === L && !h.roll[L];
   su.rollNo = h.roll[L] || (named ? reel.n : ((state.byLetter && state.byLetter[L]) || 0) + 1);
   su.rollSource = named ? 'A' : 'M';
   return su;
 }
+// The letter the project remembers for this card's camera, '' for none.
+function rememberedLetter(su) { const c = cameraLabel(su.card && su.card.camera); return (c && su.state && su.state.cameras && su.state.cameras[c]) || ''; }
 function rollLetter(su) { return su.media === 'sound' ? 'S' : su.letter; }
 // What is proposed for a card before anything is set by hand. ctx: { card (volume),
 // days (card-days), state (project-state, or an empty one for a new project), check
@@ -193,7 +226,7 @@ function proposeFor(ctx) {
   const days = ctx.days || { days: [], latestDay: '' };
   const su = workOut({ card: ctx.card, days, allDays: days.days || [], state: ctx.state, check: ctx.check, today: ctx.today, onlyNew: false });
   const out = {};
-  for (const k of ['ticked', 'fileUnder', 'dayNo', 'media', 'letter', 'letterSource', 'rollNo', 'rollSource', 'reel']) out[k] = su[k];
+  for (const k of ['ticked', 'fileUnder', 'dayNo', 'media', 'letter', 'letterSource', 'rollNo', 'rollSource', 'reel', 'sameAs']) out[k] = su[k];
   return out;
 }
 // The operator's changes: each is kept as it was set, then the rest is worked out.
@@ -570,7 +603,7 @@ async function runRolls(rolls, from, api, opts) {
     }
     let results;
     try { results = await api.start(i, rolls[i].payload); }
-    catch (e) { results = [{ refused: true, refusalCode: '', errorList: [{ error: String((e && e.message) || e) }] }]; }
+    catch (e) { results = [thrownResult(e)]; }
     if (!Array.isArray(results)) results = [];
     done.push({ i, results });
     // A finish step that throws ends the offload: this roll is copied, its reports are
@@ -593,6 +626,16 @@ async function runRolls(rolls, from, api, opts) {
   }
   return { done, next: -1, halt: null };
 }
+// The result of a roll whose copy step gave no answer but an error. Nothing was written only
+// when main did not begin, because another ingest runs; else nobody knows how far the copy
+// came, so it has failed (threw). Electron puts the name of the call before main's text.
+function thrownResult(e) {
+  const error = String((e && e.message) || e).replace(/^Error invoking remote method '[^']*': (Error: )?/, '') || 'no reason given';
+  if (/another ingest is already running/.test(error)) return { refused: true, refusalCode: '', errorList: [{ error }] };
+  return { threw: true, success: false, errors: 1, errorList: [{ error }] };
+}
+const THREW = 'The copy ended with an error. Do not format this card.';
+const threwText = (R) => { const r = (R || []).find(x => x && x.threw); return r ? r.errorList[0].error : ''; };
 // Whether the card in the slot is the one the offload began with: a fresh
 // card-days answer against the one the setup read, by their `print` (main
 // hashes every file's path, size and date and a sample of the bytes of the
@@ -719,9 +762,9 @@ function stopText(rolls, i, ended, stopping) {
   return ask + r.roll + ' stays unfinished' + (skips ? '' : ' and can be resumed') + (later.length ? '; ' + wait(later) : '.');
 }
 
-// ── The damage check, in words (docs/plans/damage-check.md, section 5) ──────
+// ── The damage check, in words ─────────────────────────────────────────────
 // main puts the same answer on every result of a roll, as `damage` (its fields:
-// docs/plans/damage-step1-build.md, "Contract between the packages"). It is never
+// src/main/media-check.js, "The answer"). It is never
 // trusted to be whole: whatever is missing or of another kind counts as nothing, so
 // that the check can never take the result of a finished copy down.
 function damageOf(results) {
@@ -781,12 +824,21 @@ function errorLine(e, name) {
 function errorLines(r, d, name) {
   return ((r && r.errorList) || []).filter(e => e && !(e.phase !== 'copy' && d.copyOnly.some(x => x.path === (e.file || e.path)))).map(e => errorLine(e, name));
 }
+// How many copies each of these results has of its roll; 0 when one of them copied nothing
+// (every file was passed over), so nothing is said about copies then.
+const newCopies = (each) => (each.every(R => R.every(r => r && r.totalFiles > 0)) ? Math.min(...each.map(R => R.length)) : 0);
+// The new roll, after damaged files that only earlier ones copied; roll '': several rolls.
+// Main says the same words in the notification (src/main/offload-report.js; compared in
+// scripts/test-damage-return.js).
+function newRollLine(roll, copies, verified) {
+  return !copies ? '' : ' ' + (roll || 'New rolls') + ': ' + (copies === 1 ? '1 copy' : copies + ' copies') + (roll ? '' : ' of each') + (verified ? ' verified.' : ' made, not verified.');
+}
 // The lead of a result whose copies are complete and whose card has damaged files. each:
 // several rolls. Files that earlier offloads found, and none of this one, have a lead of
-// their own.
-function damagedLead(own, known, copies, verified, each) {
+// their own, with a last sentence about the new roll (line: newRollLine).
+function damagedLead(own, known, copies, verified, each, line) {
   const keep = 'Do not format this card. ', still = ' may still be recovered from it.';
-  if (!own) return keep + (known === 1 ? '1 file offloaded earlier is damaged and' : known + ' files offloaded earlier are damaged and') + still;
+  if (!own) return keep + (known === 1 ? '1 file offloaded earlier is damaged and' : known + ' files offloaded earlier are damaged and') + still + line;
   return keep + (own + known === 1 ? 'This file' : 'These files') + still + ' ' + (copies === 1 ? '1 copy' : copies + ' copies') + (each ? ' of each' : '')
     + (verified ? ' verified, with the same damage.' : ' made, not verified.');
 }
@@ -847,8 +899,28 @@ function greyLines(list, name) {
   for (const [k, n] of sum('whole')) out.push(n + ' ' + kindFiles(k, n) + ': only checked for empty or cut short.');
   return out.slice(0, MAX_GREY);
 }
-// Whether a result names a damaged file: it stays on screen until Done.
+// Whether a result names a damaged file.
 function holdsDamage(dn) { return !!(dn && dn.summary && dn.summary.namesDamage); }
+
+// Whether a result must not be missed: the panel opens for it and the mark stays beside the
+// icon (bindings.js tellResult). Not for a verified one, for a Stop that the person pressed
+// when no roll failed or lacks its checksum file (byHand), nor for an offload of which
+// nothing ran because it was refused; a copy step that ended with an error is no refusal
+// (thrownResult). broke: a step of the panel or main after the copy failed.
+function badResult(dn) {
+  const s = dn && dn.summary;
+  if (!s || !s.kind) return false;
+  if (dn.broke || s.namesDamage) return true;
+  if (s.kind === 'verified' || s.kind === 'refused') return false;
+  const kinds = (s.rows || []).map(r => r.kind);
+  if (s.kind === 'cancelled') return dn.byHand ? kinds.includes('failed') || kinds.includes('nolist') : !(kinds.includes('refused') && kinds.every(k => k === 'refused' || k === 'none'));
+  // Stopped before the engine had begun: it answers with nothing at all.
+  return !(dn.byHand && dn.results && !dn.results.length);
+}
+// Whether a result stays on screen until Done or Resume when the next card comes in: one that
+// offers Resume, names a damaged file, or is bad. Not one without verification because that is
+// the level chosen in Settings: every offload ends like that then.
+function holdsResult(dn) { return holdsResume(dn) || holdsDamage(dn) || (badResult(dn) && (!!dn.broke || !dn.summary.byLevel)); }
 
 // The card on the setup: what earlier offloads found on it, one line per roll with damaged
 // files, whatever project is on the screen. before: `damagedBefore` of the card's dates.
@@ -880,6 +952,35 @@ function damagedBeforeLines(before) {
 // Under a date of the picked project, after how many of its files are offloaded already.
 function damagedOfThem(n) { return n > 0 ? n + (n === 1 ? ' of them is' : ' of them are') + ' damaged. Do not format this card.' : ''; }
 
+// ── A list the engine could not write ───────────────────────────────────────
+// The copies were read back and match, the ASC MHL or another list of a destination is not
+// there (`sidecarFailed` of its result): kind 'nolist', yellow and never green. The
+// sentence names what is missing and where, '' when nothing is. Main says the same words in
+// the notification and the report (src/main/offload-report.js).
+const LIST_NAMES = [['ASC MHL manifest', 'ASC MHL'], ['MHL manifest', 'MHL'], ['checksum list', 'checksum list']];
+const NOLIST = 'Verified, no checksum file', ONE_COPY = 'Verified on one copy. Make a second copy before formatting.';
+function listsMissing(results) {
+  const by = new Map();
+  (Array.isArray(results) ? results : []).forEach((r, i) => {
+    const f = [...new Set(r && Array.isArray(r.sidecarFailed) ? r.sidecarFailed : [])];
+    if (!f.length) return;
+    const names = LIST_NAMES.filter(x => f.includes(x[0])).map(x => x[1]).concat(f.filter(k => !LIST_NAMES.some(x => x[0] === k)));
+    const what = 'The checksum file' + (names.length > 1 ? 's (' + names.slice(0, -1).join(', ') + ' and ' : ' (') + names[names.length - 1] + ') could not be written on ';
+    by.set(what, (by.get(what) || []).concat(i ? 'Backup' : 'Main'));
+  });
+  return [...by].map(([what, on]) => what + on.join(' and ') + '.').join(' ');
+}
+// Of several rolls. parts: [{ roll, text: listsMissing() }]; the same sentence is said once.
+function listsMissingIn(parts) {
+  const by = new Map();
+  for (const p of parts) if (p.text) by.set(p.text, (by.get(p.text) || []).concat(p.roll));
+  return [...by].map(([t, rolls]) => rolls.join(', ') + ': ' + t);
+}
+function nolistLead(copies, missing) { return (copies === 1 ? 'The copy matches' : 'The copies match') + ' the card. ' + missing; }
+// What the engine noted beside the copy, such as a damaged ASC MHL index on the card. Not
+// OF-1: that is the PARTIAL line.
+const noteLines = (results) => (results || []).flatMap(r => (r && Array.isArray(r.notes) ? r.notes : [])).filter(n => n && n.text && n.code !== 'OF-1').map(n => n.text);
+
 // How a roll of a split ended, in the words of the done screen.
 function rollState(R) {
   const L = Array.isArray(R) ? R : null;
@@ -889,16 +990,25 @@ function rollState(R) {
   if (L.some(r => !r || !r.success || (r.errors || 0) > 0) || damageOf(L).fails) return { kind: 'failed', word: 'Failed' };
   return { kind: 'ok', word: '' };
 }
+// Whether entries the engine refuses on every try (`notTaken`: their names, links, what is no
+// ordinary file) are all that went wrong in an offload whose rolls all ran. each: the results
+// of every roll. A warning and a missing checksum file are no failed file.
+function onlyRefused(each, halt) {
+  if (halt || !each || each.some(R => !Array.isArray(R) || !R.length || R.some(r => !r || r.refused || r.canceled) || damageOf(R).fails)) return false;
+  const bad = each.flat().filter(r => !r.success || (r.errors || 0) > 0), errs = (r) => (r.errorList || []).filter(e => e && e.phase !== 'warning' && e.phase !== 'sidecar');
+  return bad.length > 0 && bad.every(r => errs(r).length > 0 && errs(r).every(e => e.notTaken));
+}
 // A result for an offload whose own result could not be worked out (a fault in the
 // panel): which rolls were copied, as the engine said, and nothing called verified.
 function plainResult(rolls, outcome, text) {
   const good = (R) => Array.isArray(R) && R.length > 0 && R.every(r => r && r.success && !r.canceled && !(r.errors > 0));
   const names = (want) => rolls.filter((x, i) => good(outcome && outcome[i]) === want).map(x => x.roll).join(', ');
   const copied = names(true), rest = names(false);
+  const missing = rolls.length > 1 ? listsMissingIn(rolls.map((x, i) => ({ roll: x.roll, text: listsMissing(outcome && outcome[i]) }))) : [listsMissing(outcome && outcome[0])];
   return { roll: rolls.length ? rolls[0].roll + (rolls.length > 1 ? ' to ' + rolls[rolls.length - 1].roll : '') : '', kind: 'failed', title: 'Reports missing',
     namesDamage: rolls.some((x, i) => { const d = damageOf(outcome && outcome[i]); return d.n + d.copyOnly.length > 0; }),
     lead: 'Do not format this card.', copies: '',
-    lines: [copied ? 'Copied, not verified: ' + copied + '.' : '', rest ? 'Not copied, or not completely: ' + rest + '.' : '', 'The reports are missing: ' + text].filter(Boolean) };
+    lines: [copied ? 'Copied, not verified: ' + copied + '.' : '', rest ? 'Not copied, or not completely: ' + rest + '.' : '', ...missing, 'The reports are missing: ' + text].filter(Boolean) };
 }
 // The done screen of a split: one row per roll and one verdict. outcome:
 // { [i]: results } of the rolls that ran. halt: why the offload ended when it
@@ -906,7 +1016,8 @@ function plainResult(rolls, outcome, text) {
 function summarizeRun(rolls, outcome, su, prefs, halt, finishes) {
   const out = { multi: true, roll: rolls.length ? rolls[0].roll + ' to ' + rolls[rolls.length - 1].roll : '', kind: 'failed', title: '', lead: '', rows: [], lines: [], copies: '' };
   let nDest = 0;
-  const kinds = [];   // how each roll was copied, whatever its files are like
+  const kinds = [];   // how each roll was copied, whatever its files and its lists are like
+  const missing = listsMissingIn(rolls.map((x, i) => ({ roll: x.roll, text: listsMissing(outcome && outcome[i]) })));
   const parts = rolls.map((x, i) => ({ roll: x.roll, d: damageOf(outcome && outcome[i]) }));
   const name = shortNames(parts.flatMap(p => damagePaths(p.d)).concat(...rolls.map((x, i) => errorPaths(outcome && outcome[i]))));
   // A file that failed on Main and on Backup is one line, said once.
@@ -925,13 +1036,15 @@ function summarizeRun(rolls, outcome, su, prefs, halt, finishes) {
     kinds.push(kind);
     // Damaged files are said in the row of a roll whose copies are complete.
     const d = parts[i].d, hurt = st.kind === 'ok' && d.n > 0;
+    const nolist = kind === 'verified' && !hurt && !!listsMissing(R);
     const r0 = (R || []).find(r => r && !r.refused) || {};
     out.rows.push({ roll: rolls[i].roll, day: rolls[i].day, dayNo: rolls[i].dayNo, files: r0.totalFiles || 0, bytes: r0.totalBytes || 0,
-      skipped: r0.skippedFiles || 0, copies: okN, state: hurt ? damagedTitle(d.n) : word, kind: hurt ? 'damaged' : kind });
+      skipped: r0.skippedFiles || 0, copies: okN, state: hurt ? damagedTitle(d.n) : nolist ? 'No checksum file' : word, kind: hurt ? 'damaged' : nolist ? 'nolist' : kind });
     for (const r of (R || [])) {
       if (r && r.refused) { say(rolls[i].roll + ': ' + (r.refusalCode ? r.refusalCode + ': ' : '') + refusalText(r)); break; }
     }
-    if (st.kind === 'failed') {
+    if (threwText(R)) say(rolls[i].roll + ': ' + threwText(R));
+    else if (st.kind === 'failed') {
       for (const r of (R || [])) for (const t of errorLines(r, d, name).slice(0, 3)) say(rolls[i].roll + ': ' + t);
       for (const t of d.other.map(p => otherLine(p, name)).concat(d.copyOnly.map(e => copyOnlyLine(e, name))).slice(0, 3)) say(rolls[i].roll + ': ' + t);
     }
@@ -944,13 +1057,18 @@ function summarizeRun(rolls, outcome, su, prefs, halt, finishes) {
   const head = n + ' rolls on ' + days + (days === 1 ? ' recording date' : ' recording dates');
   if (copied && own + known) {
     out.kind = 'damaged'; out.title = damagedTitle(own + known);
-    out.lead = damagedLead(own, known, nDest, kinds.every(k => k === 'verified'), true);
+    const verified = kinds.every(k => k === 'verified');
+    out.lead = damagedLead(own, known, nDest, verified, true, newRollLine('', newCopies(rolls.map((x, i) => outcome[i])), verified));
+  } else if (kinds.every(k => k === 'verified') && missing.length) {
+    out.kind = 'nolist'; out.title = NOLIST; out.lead = nolistLead(nDest, missing.join(' '));
+    if (nDest === 1) out.lines.push(ONE_COPY);
   } else if (kinds.every(k => k === 'verified')) {
     out.kind = 'verified'; out.title = 'Verified';
     out.lead = nDest === 1 ? head + ', verified on one copy. Make a second copy before formatting.' : head + ', ' + nDest + ' copies of each verified.';
   } else if (copied) {
     out.kind = 'copied'; out.title = 'Copied, not verified';
     out.lead = head + '. The copies were not read back. Verify them before formatting the card.';
+    out.byLevel = !missing.length && rolls.every(x => !LEVEL_ENGINE[levelOf(startedWith(x.payload, prefs))].verifies);
   } else if (kinds.some(k => k === 'cancelled' || k === 'none') || (halt && halt.kind === 'refused' && kinds.includes('refused'))) {
     out.kind = 'cancelled'; out.title = 'Stopped';
     // A roll refused is one that was not started, said with those that were not.
@@ -960,19 +1078,22 @@ function summarizeRun(rolls, outcome, su, prefs, halt, finishes) {
   } else if (kinds.every(k => k === 'refused')) {
     out.kind = 'refused'; out.title = 'Not started'; out.lead = 'Nothing was written. Your card is untouched.';
   } else {
-    out.kind = 'failed'; out.title = 'Failed'; out.lead = 'Do not format this card.';
+    out.kind = 'failed'; out.title = 'Failed'; out.lead = rolls.some((x, i) => threwText(outcome && outcome[i])) ? THREW : 'Do not format this card.';
   }
-  if (out.kind === 'verified' || out.kind === 'copied') out.copies = nDest === 1 ? '1 copy. Netflix asks for three before a card is wiped.' : nDest + ' copies. Netflix asks for three before a card is wiped.';
+  if (out.kind === 'verified' || out.kind === 'nolist' || out.kind === 'copied') out.copies = nDest === 1 ? '1 copy. Netflix asks for three before a card is wiped.' : nDest + ' copies. Netflix asks for three before a card is wiped.';
   out.files = damage.files;
   out.lines.push(...damage.files);
   if (out.kind === 'damaged') { out.hint = damage.hint; out.lines.push(damage.hint); }
+  if (out.kind !== 'nolist') missing.forEach(say);
   if (halt && halt.text) say(halt.text);
   // Only under a Failed verdict (a roll refused in the middle included). A
   // stopped result offers Resume, which says the opposite.
-  if (out.kind === 'failed') say(RETRY_NOTE);
+  // Not when refused entries are all that failed: the next try refuses them again.
+  if (out.kind === 'failed' && !onlyRefused(outcome && rolls.map((x, i) => outcome[i]), halt)) say(RETRY_NOTE);
   if (leftOnCard(su).length) out.lines.push('PARTIAL: media from other recording dates stayed on the card. Do not format the card from this result.');
   const skipped = out.rows.reduce((a, r) => a + r.skipped, 0);
   if (skipped) out.lines.push(skippedLine(skipped));
+  for (let i = 0; i < rolls.length; i++) for (const t of noteLines(outcome && outcome[i])) say(rolls[i].roll + ': ' + t);
   out.lines.push(...damage.notes, ...(copied ? damage.grey : []));
   return out;
 }
@@ -1121,11 +1242,11 @@ function forgetDates(su) {
 function isNewCard(view, path) { return !!path && !view.known && !view.running; }
 // Which screen a new card finds: true, its setup opens. view: { screen, back, done,
 // shown }; shown: the panel was on screen when it came. The setup of another card stays,
-// and so does a result that still offers Resume or names a damaged file (the card is
-// listed), on screen or behind Settings; other Settings stay when they were on screen.
+// and so does a result that is held (holdsResult; the card is listed), on screen or behind
+// Settings; other Settings stay when they were on screen.
 function opensSetup(view) {
   const v = view || {}, at = v.screen === 'settings' && !v.shown ? v.back : v.screen;
-  return at === 'idle' || (at === 'done' && !holdsResume(v.done) && !holdsDamage(v.done));
+  return at === 'idle' || (at === 'done' && !holdsResult(v.done));
 }
 // After main looked at the cards again (the panel opens): the paths the panel
 // still holds that are not mounted any more. known: the panel's card paths;
@@ -1142,7 +1263,8 @@ function autoStartOk(su, prefs, ctx) {
   if (su.touched) return false;                                         // the operator is at it
   if (prefs.drive && prefs.drive.choice !== 1) return false;            // onto the first choice only
   if (!prefs.autoStart || !prefs.lastProject || su.projectName !== prefs.lastProject || !su.projectExists) return false;
-  if (su.letterSource !== 'memory') return false;                       // a known camera of this project
+  // A known camera of this project, also when its letter is that of a roll with this card's files.
+  if (su.letterSource !== 'memory' && !(su.letterSource === 'roll' && rememberedLetter(su))) return false;
   const days = (c.days && c.days.days) || [];
   if (!days.length || days.some(d => d.day !== c.today)) return false;  // only today's media
   if (c.check && c.check.totalIngested > 0) return false;               // nothing already offloaded
@@ -1168,11 +1290,13 @@ function summarize(results, su, prefs) {
     for (const r of R) say((r.refusalCode ? r.refusalCode + ': ' : '') + refusalText(r));
     return out;
   }
+  if (threwText(R)) { out.title = 'Failed'; out.lead = THREW; say(threwText(R)); return out; }
   if (R.some(r => r.canceled)) {
     out.kind = 'cancelled'; out.title = 'Stopped';
     out.lead = 'Do not format this card. The roll is incomplete.';
     return out;
   }
+  const missing = listsMissing(R);
   out.namesDamage = d.n + d.copyOnly.length > 0;
   out.files = damage.files;
   const bad = R.filter(r => !r.success || (r.errors || 0) > 0);
@@ -1184,26 +1308,36 @@ function summarize(results, su, prefs) {
     const more = new Set(lists.flat()).size - out.lines.length;
     if (more > 0) out.lines.push(more + ' more in the report.');
     // Damaged files are lines here, no more: the copy is what failed.
-    out.lines.push(...damage.files, ...damage.notes);
+    out.lines.push(...damage.files);
+    if (missing) out.lines.push(missing);
+    noteLines(R).forEach(say);
+    out.lines.push(...damage.notes);
     return out;
   }
   const n = R.length;
   if (d.n) {
     out.kind = 'damaged'; out.title = damagedTitle(d.n);
-    out.lead = damagedLead(d.own.length, d.known.length, n, lv.verifies);
-    out.leadMade = damagedLead(d.own.length, d.known.length, n, false);
+    const lead = (verified) => damagedLead(d.own.length, d.known.length, n, verified, false, newRollLine(roll, newCopies([R]), verified));
+    out.lead = lead(lv.verifies); out.leadMade = lead(false);
     out.hint = damage.hint; out.lines.push(...damage.files, damage.hint);
+    if (missing) out.lines.push(missing);
+  } else if (lv.verifies && missing) {
+    out.kind = 'nolist'; out.title = NOLIST; out.missing = missing; out.lead = nolistLead(n, missing);
+    if (n === 1) out.lines.push(ONE_COPY);
   } else if (lv.verifies) {
     out.kind = 'verified'; out.title = 'Verified';
-    out.lead = n === 1 ? 'Verified on one copy. Make a second copy before formatting.' : n + ' copies verified.';
+    out.lead = n === 1 ? ONE_COPY : n + ' copies verified.';
   } else {
     out.kind = 'copied'; out.title = 'Copied, not verified';
     out.lead = 'The copies were not read back. Verify them before formatting the card.';
+    out.byLevel = !missing;   // gives way to the next card, but not when a list is missing
+    if (missing) out.lines.push(missing);
   }
   if (!d.n) out.copies = n === 1 ? '1 copy. Netflix asks for three before a card is wiped.' : n + ' copies. Netflix asks for three before a card is wiped.';
   if (out.partial) out.lines.push('PARTIAL: media from other recording dates stayed on the card. Do not format the card from this result.');
   const skipped = R[0].skippedFiles || 0;
   if (skipped) out.lines.push(skippedLine(skipped));
+  noteLines(R).forEach(say);
   out.lines.push(...damage.notes, ...damage.grey);
   return out;
 }

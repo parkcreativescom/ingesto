@@ -35,10 +35,10 @@ for (const m of html.matchAll(/<script src="\.\.\/shared\/([^"]+)"><\/script>/g)
 vm.runInContext(fs.readFileSync(path.join(H.ROOT, 'src', 'renderer', 'popover', 'logic.js'), 'utf8'), ctx);
 const L = (name) => vm.runInContext(name, ctx);
 const win = vm.createContext({});
-vm.runInContext(['humanErrno', 'isUnlistedFolder', 'isSmbSignature', 'unlistedReason', 'buildFailureGroups'].map(n => SRC.extractFn(SRC.RENDERER, n)).join('\n'), win);
+vm.runInContext(['humanErrno', 'isUnlistedFolder', 'isSmbSignature', 'unlistedReason', 'cardTrouble', 'buildFailureGroups'].map(n => SRC.extractFn(SRC.RENDERER, n)).join('\n'), win);
 
 const DAY = '2026-12-05', NAME = 'not copied, because its name has a backslash (\\). Copy it by hand.';
-const FOLDER = 'this folder was ' + NAME, LINK = 'not copied, because it is a link to something that is not on this card.', OWN = 'not copied, because this app uses that name for its own files.';
+const FOLDER = 'this folder was ' + NAME, LINK = 'not copied, because it is a link to something that is not on this card.', OWN = 'not copied, because this app uses that name for its own files. Copy it by hand.';
 const GOOD = { 'DCIM/100/CLIP1.MOV': 300000, 'DCIM/100/CLIP2.MOV': 5000, 'DCIM/100/CLIP1.XML': 700 };
 
 // A folder of its own per case: the card, a drive with an earlier roll, a second drive and
@@ -72,8 +72,9 @@ function plant(w, steps) {
 // them such a file; and one that is, passed over without a word.
 function plantOwn(w) {
   const c = w.card, out = [];
-  const add = (rel, make) => { make(path.join(c, rel)); out.push([rel, OWN]); };
+  const add = (rel, make) => { make(path.join(c, rel)); out.push([rel, (fs.lstatSync(path.join(c, rel)).isDirectory() ? 'this folder was ' : '') + OWN]); };
   add('.INGESTO-RESUME.JSON', p => file(p, 'x'));
+  add('.INGESTO-RESUME.JSON.INGESTO-TMP', p => file(p, 'x'));
   add('.Ingesto_wtest_1', p => file(p, 'x'));
   add('.INGESTO.JSON.E\u0301', p => file(p, 'x'));
   add('.inge\uFB06o.json.x', p => file(p, 'x'));
@@ -190,9 +191,11 @@ async function silentLink() {
       check('not its files', w, await call('start-copy', make(w)), before, bad);
     }
     {
-      const w = place(); for (const n of ['.ingesto.json.old', '.ingesto-resume.json', '.ingesto_wtest_1', TMP]) file(path.join(w.card, n), 'old');
+      const w = place(); for (const n of ['.ingesto.json.old', '.ingesto-resume.json', '.ingesto-resume.json.ingesto-tmp', '.ingesto_wtest_1', TMP]) file(path.join(w.card, n), 'old');
+      const below = ['DCIM/.ingesto.json.x', 'DCIM/.INGESTO-RESUME.JSON'];   // only at the root is such a name the app's own
+      for (const n of below) file(path.join(w.card, n), 'ordinary');
       const before = around(w, []), [r] = await call('start-copy', make(w)), other = differs(w, before, [r.destPath]).sort();
-      ok(r.success === true && r.errorList.length === 0 && !noted(r) && rollIs(r.destPath, w.card, Object.keys(GOOD)), 'its files: passed over without a word, a success');
+      ok(r.success === true && r.errorList.length === 0 && !noted(r) && rollIs(r.destPath, w.card, Object.keys(GOOD).concat(below)), 'its files: passed over without a word, a success; the same names in a folder are copied');
       ok(JSON.stringify(other) === JSON.stringify(tracks ? ['card/' + LOG, 'card/' + TMP] : []) && (!tracks || S.readSentinel(w.card).ingests.length === 1), tracks ? 'its files: the log is written over an old .tmp' : 'its files: the card is as it was');
     }
     for (const [what, to] of [['a clip on the card', w => path.join(w.card, 'DCIM/100/CLIP1.MOV')], ['a file off the card', w => w.at('home', 'mine.txt')]]) {
@@ -264,8 +267,8 @@ async function silentLink() {
     ok(R[0].failedFiles.length === 0, 'none of them is offered to be copied again');
     fs.unlinkSync(path.join(dir, 'DCIM/100/CLIP2.MOV'));
     const before = around(w, [dir]), rel = up(6) + 'home\\mine.txt', slashed = rel.replace(/\\/g, '/');
-    const r = await call('recopy-failed', { sourcePath: w.card, sourceName: 'CARD', destPath: dir, mode: 'slow', files: ['DCIM/100/CLIP2.MOV', rel, 'DCIM/100/INFO.XML'], destRelMap: { [slashed]: slashed, [rel]: rel }, destIndex: 0, destName: 'PROJECT', quarantined: [] });
-    ok(r.success === false && r.copiedFiles === 1 && rollIs(dir, w.card, Object.keys(GOOD)) && bad.every(([f, why]) => r.errorList.some(e => e.file === f && e.error === why)), 'asked for by name: only the good file is copied, the others are errors');
+    const r = await call('recopy-failed', { sourcePath: w.card, sourceName: 'CARD', destPath: dir, mode: 'slow', files: ['DCIM/100/CLIP2.MOV', rel, 'DCIM/100/INFO.XML'], destRelMap: { [slashed]: slashed, [rel]: rel }, destIndex: 0, destName: 'PROJECT', quarantined: [], sameCard: await H.sameCard(w.card, ['DCIM/100/CLIP2.MOV']) });
+    ok(r.success === false && r.copiedFiles === 1 && rollIs(dir, w.card, Object.keys(GOOD)) && bad.every(([f, why]) => (f === rel || f === 'DCIM/100/INFO.XML' ? r.errorList : r.stillOnCard).some(e => e.file === f && e.error === why)) && r.stillOnCard.length === bad.length - 2, 'asked for by name: only the good file is copied, the others are errors; those not asked for are named as still on the card');
     ok(differs(w, before, [dir]).length === 0, 'nothing beside the roll is made or changed');
   }
 
@@ -279,6 +282,18 @@ async function silentLink() {
     const R2 = await call('start-copy', again);
     ok(R2[0].resumed === true && R2[0].destPath === R[0].destPath, 'resumed in its folder');
     check('resumed', w, R2, before, bad);
+  }
+
+  console.log("\nthe marker's temporary name on the card, stopped and resumed");
+  for (const [label, make] of LEVELS) {
+    const w = place(); file(path.join(w.card, '.ingesto-resume.json.ingesto-tmp'), 'left by a power cut');
+    // Pressed Stop: at the second clip, whichever way the level reads it.
+    const real = fs.renameSync; let done = false;
+    fs.renameSync = (from, to) => { real(from, to); if (!done && String(from).endsWith('.ingesto-part')) { done = true; call('cancel-copy'); } };
+    let r; try { [r] = await call('start-copy', make(w)); } finally { fs.renameSync = real; }
+    const req = make(w); req.sources[0].resume = { relFolder: r.relFolder };
+    const [r2] = await call('start-copy', req);
+    ok(r.resumable === true && r2.success === true && r2.resumed === true && r2.totalFiles === Object.keys(GOOD).length && rollIs(r2.destPath, w.card, Object.keys(GOOD)), label + ': it is no file of the card, the resumed roll is whole');
   }
 
   console.log('\na sound card split by date');
